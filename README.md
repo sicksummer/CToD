@@ -3,6 +3,8 @@
 CToD 是一个用 PySide6 + QtQuick/QML 编写的待办事项应用，界面参考 iOS 提醒事项，数据存放在本地 SQLite。
 当前在 Windows 上开发和打包；代码按 iOS/Android 可移植的方式编写，Android 版本的系统提醒由 `android/` 中的 Java 代码配合 `AlarmManager` 实现（详见文末）。
 
+本文件是本项目功能与实现的说明文档（另有 [AGENTS.md](AGENTS.md) 只规定改动流程）：功能、架构、平台约束和构建方式都以这里为准，改动代码时必须同步更新这里。
+
 ## 功能
 
 - 两种视图，在 “•••” 菜单中切换（启动时为列表视图）：
@@ -30,7 +32,7 @@ CToD 是一个用 PySide6 + QtQuick/QML 编写的待办事项应用，界面参�
     - 顶部搜索框输入地名后回车，地图移到搜索结果；也可以直接拖动/缩放地图，把中心的红色大头针对准目标。地图停下约 0.8 秒后查询大头针处的地址，显示在底部。位置里已有经纬度时，打开地图会直接查询该处地址。
     - 右上角 “✓” 把该地址填入位置；查不到地址时填入经纬度。左上角 “✕” 或 Esc 取消。
     - 底部“在地图中打开”：在高德地图（Windows 为浏览器网页，手机上为高德 App）中打开当前搜索词、地址或坐标。外部地图无法把选中的地址传回应用，如需使用请手动复制。
-    - 右下角定位按钮把地图移到当前位置并查询地址（Windows 使用系统定位服务，需在“设置 → 隐私和安全性 → 位置”中开启；iOS 使用 GPS）；没有权限或定位失败时底部提示“无法获取当前位置”。
+    - 右下角定位按钮把地图移到当前位置并查询地址（Windows 使用系统定位服务，需在“设置 → 隐私和安全性 → 位置”中开启；iOS 使用 GPS；Android 需要系统的“位置信息”开关打开并已授予定位权限）。定位失败时底部按原因提示：“请先在系统设置中打开‘位置信息’，然后重试”（系统定位关闭）、“CToD 没有定位权限，请在系统设置中允许”、“还没有定位结果，请到能看到天空的地方重试”（超时），其他原因是“无法获取当前位置”。
     - 搜索和大头针处地址需要高德 Key；没有 Key 时地图仍可拖动选点（✓ 填入经纬度），底部提示先在 “•••” 菜单中设置 Key。
     - 地图图块和地址查询需要联网，使用系统代理设置（含 PAC）。
   - “闹钟”：打开后默认为该任务上次设置的闹钟时间（关闭闹钟后仍会记住），从未设置过则为当前时间（下一分钟）；展开时间滚轮设置时间。新设置或修改的闹钟时间已过时，下方提示“该时间已过，不能设置”，此时不能保存。关闭后不提醒（任务仍在原来的日期）。不再提供“紧急”。
@@ -153,6 +155,7 @@ todo_app/
 ├── tests/                   # pytest 单元测试
 ├── deploy.sh                # 打包脚本：Windows（默认）/ Android / iOS
 ├── pysidedeploy.spec        # pyside6-deploy / pyside6-android-deploy / pyside6-ios-deploy 配置
+├── AGENTS.md                # 仓库约定：README 必须随代码更新、成对修改的文件、架构不变量、验证方法
 └── requirements.txt
 ```
 
@@ -186,7 +189,7 @@ todo_app/
 - Windows 64 位，Python 3.9 及以上
 - 依赖：`pip install -r requirements.txt`（PySide6、windows-toasts、pytest）
 
-本仓库根目录已有 `.venv`，下面的命令都用它，在 `todo_app` 目录下执行：
+文档里的 `..\.venv\Scripts\...` 指**仓库外**自己创建的虚拟环境（仓库根目录是 `todo_app`，所以它在 `todo_app` 的上一级，即 `D:\dev\projects\.venv`）。虚拟环境不提交到仓库；没有的话先用 `python -m venv ..\.venv` 建一个，或把命令里的 `..\.venv\Scripts\python.exe` 换成任意已安装依赖的 Python（再把 `..\.venv\Scripts\pyside6-*.exe` 换成该 Python 的 Scripts 目录里的同名工具）。下面的命令都在 `todo_app` 目录下执行：
 
 ```powershell
 ..\.venv\Scripts\python.exe -m pip install -r requirements.txt
@@ -227,7 +230,7 @@ PIP_INDEX=https://mirrors.aliyun.com/pypi/simple ./todo_app/start.sh   # 换 pip
 ./deploy.sh --console             # 显示命令行黑框（可与 --dist / --onefile 组合）
 ./deploy.sh --skip-tests          # 跳过测试
 ./deploy.sh windows --onefile     # 目标平台也可以显式写出（同 ./deploy.sh --onefile）
-PYTHON=/path/to/python.exe ./deploy.sh   # 指定 Python，默认用仓库根目录的 .venv
+PYTHON=/path/to/python.exe ./deploy.sh   # 指定 Python；不指定时依次找 ../.venv 和仓库内的 .venv
 ```
 
 脚本会按选项临时修改 `pysidedeploy.spec`，打包完恢复原样，避免把本机绝对路径写进去。也可以手动执行：
@@ -385,7 +388,7 @@ adb install -r CToD-*-arm64-v8a-debug.apk
   - 与系统闹钟的区别：它走的是系统闹钟 API，所以状态栏有闹钟图标、出现在“下一个闹钟”里、Doze 下也准点；但**不会**出现在「时钟」App 的闹钟列表里（那是时钟 App 私有数据，没有公开写入 API）。铃声用的是系统的闹钟提示音，音量取“闹钟”音量；静音/DND 下要穿透需另行授予免打扰例外。
   - 国内 ROM（MIUI/HyperOS 等）会冻结后台应用并缓存普通闹钟（logcat 里是 `GreezeManager: cached alarm!`），所以用 `setAlarmClock`；若仍收不到，请在系统设置中给 CToD 打开“自启动”、把省电策略设为“无限制”，并允许通知。
 - 导航图标 / “在地图中打开”在 Android 上用 `MapLinkActivity` 把高德 App 直接拉起来（`androidamap://route/plan`、`androidamap://viewMap`、`androidamap://keywordNavi`，并 `setPackage("com.autonavi.minimap")`）；没装高德时回退到高德的网页。之所以要 Java 中转：Qt 只能把 URL 交给系统（于是进了浏览器 Edge/Chrome），而 `QUrl` 会把 host 小写化，高德的端点 `viewMap`/`keywordNavi` 又是大小写敏感的，`openUrl` 也没法指定包名。Python 只发 `ctod-map://navigate|show|search?...`。
-- 地图、定位、返回键和图片选择尚未在 Android 真机上验证；如果地图空白，先检查生成工程的 `libs` 中是否包含 `geoservices` 插件。
+- 已在 Redmi K50（HyperOS / Android 14）真机上验证：启动、增删改查、地图选点与定位、导航图标打开高德 App、提醒（闹钟准时响铃 + 全屏提醒界面）。尚未验证：返回键、Android 原生文件选择器（`content://` 图片）、全屏提醒在锁屏上的自动弹出（依赖 MIUI 的“后台弹出界面”权限）。如果地图空白，先检查生成工程的 `libs` 中是否包含 `geoservices` 插件。
 - WSL2 内无法直接访问 Windows 的 USB 设备：可在 Windows 侧执行 `adb install`（把 APK 从 WSL 拷贝出来），或用 usbipd-win / Wi-Fi adb。
 
 详见官方文档 <https://doc.qt.io/qtforpython-6/deployment/deployment-pyside6-android-deploy.html>。
