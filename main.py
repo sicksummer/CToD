@@ -104,7 +104,10 @@ def main() -> int:
     preferences.sortModeChanged.connect(apply_sort_mode)
     preferences.sortReversedChanged.connect(apply_sort_mode)
     languages = LanguageManager(QSettings())
-    reminders = ReminderScheduler(model, create_notifier(notification_icon(Path(db_path).parent)))
+    reminders = ReminderScheduler(
+        model,
+        create_notifier(notification_icon(Path(db_path).parent), Path(db_path).parent),
+    )
     location = LocationService()
     amap = AmapService(QSettings())
     lunar = LunarCalendar()

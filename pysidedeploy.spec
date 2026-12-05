@@ -56,7 +56,10 @@ wheel_pyside =
 wheel_shiboken = 
 
 # plugins to be copied to libs folder of the packaged application. comma separated
-plugins = 
+# platforms/position are added automatically; the rest come from <bundled> entries in the
+# dependency XMLs, which the tool does not expand: geoservices (map tiles via the osm plugin),
+# tls (https to the amap API), networkinformation, and the image formats used by picked photos.
+plugins = platforms_qtforandroid,position_qtposition_android,geoservices_qtgeoservices_osm,tls_qopensslbackend,networkinformation_qandroidnetworkinformation,imageformats_qjpeg,imageformats_qgif,imageformats_qwebp
 
 [nuitka]
 

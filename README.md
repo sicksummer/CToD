@@ -1,7 +1,7 @@
 # CToD (PySide6 + QML)
 
 CToD 是一个用 PySide6 + QtQuick/QML 编写的待办事项应用，界面参考 iOS 提醒事项，数据存放在本地 SQLite。
-当前在 Windows 上开发和打包；代码按 iOS/Android 可移植的方式编写（Android 暂不支持系统提醒，详见文末）。
+当前在 Windows 上开发和打包；代码按 iOS/Android 可移植的方式编写，Android 版本的系统提醒由 `android/` 中的 Java 代码配合 `AlarmManager` 实现（详见文末）。
 
 ## 功能
 
@@ -127,7 +127,7 @@ todo_app/
 │   ├── notes.py             # NotesEditor：备注编辑器中图文混排的读写（图片位置用 U+FFFC 标记）
 │   ├── location.py          # LocationService：定位权限、当前位置、反向地理编码（地图选点的定位按钮）
 │   ├── amap.py              # AmapService：高德 Web服务（搜索、逆地理编码、导航链接）、WGS-84 ↔ GCJ-02 坐标转换
-│   ├── reminders.py         # ReminderScheduler：按模型变化同步系统提醒；Windows / iOS 通知实现（Android 暂无系统通知）
+│   ├── reminders.py         # 提醒：按模型变化同步系统提醒；Windows / iOS 通知实现、Android 提醒表（reminders.json）
 │   ├── i18n.py              # LanguageManager：选择语言、加载翻译、切换后实时刷新界面
 │   ├── prefs.py             # Preferences：座右铭、排序方式（保存在 QSettings）
 │   ├── lunar.py             # 农历：农历日期、节气、节日（LunarCalendar 供日期视图使用）
@@ -149,6 +149,7 @@ todo_app/
 │   └── maps.js              # 解析位置中的“纬度, 经度”文字
 ├── i18n/                    # 翻译：todo_zh_CN.ts（源文件）、todo_zh_CN.qm（编译结果）、translations.qrc
 ├── res/                     # 应用图标：wawaj.png（原图）、wawaj.ico（Windows）、ios/（iOS）、android/（Android）、make_icons.py
+├── android/src/org/ctod/ctod/  # Android 提醒：CtodActivity（同步闹钟）、ReminderScheduler、ReminderReceiver
 ├── tests/                   # pytest 单元测试
 ├── deploy.sh                # 打包脚本：Windows（默认）/ Android / iOS
 ├── pysidedeploy.spec        # pyside6-deploy / pyside6-android-deploy / pyside6-ios-deploy 配置
@@ -369,12 +370,19 @@ adb install -r CToD-*-arm64-v8a-debug.apk
 
 注意：
 
-- 不要把 `[qt] modules` 或 `[android] plugins` 写死：`pyside6-android-deploy` 会根据 Python import 和 QML 自动计算；显式填写会覆盖自动结果。定位权限由工具根据 QtPositioning 的依赖信息加入 AndroidManifest。
+- 不要把 `[qt] modules` 写死：`pyside6-android-deploy` 会根据 Python import 和 QML 自动计算；显式填写会覆盖自动结果。`[android] plugins` 里的 geoservices / tls / networkinformation / imageformats 需要显式列出（它们在依赖 XML 里是 `<bundled>`，工具不会展开），platforms、position 会自动加上；定位权限也由工具根据 QtPositioning 的依赖信息加入 AndroidManifest。
 - 生成的 `buildozer.spec`、`.buildozer/`、`*.apk`、`*.aab` 已在 `.gitignore` 中，不要提交。
+- APK/AAB 的版本号取自 `todo/__init__.py` 的 `__version__`：脚本会把它写进生成的 `buildozer.spec` 的 `[app] version`，覆盖 `pyside6-android-deploy` 写入的默认值 0.1。
 - 应用图标由 `res/make_icons.py` 生成 `res/android/icon.png`（512×512）。
 - Android 返回键通过 `Main.qml` 中的 `"Back"` 快捷键处理：先关闭图片查看或详细信息页，再退出应用。
 - 文件选择器是 Android 原生对话框，可能返回 `content://` URI；`ImageStore` 已使用 `QFile` 复制这类图片，需在真机上验证。
-- **提醒（闹钟）在 Android 上不会触发**：`create_notifier()` 只实现了 Windows 和 iOS，Android 上返回空实现。要支持系统提醒，需要 pyjnius、广播接收器和通知/精确闹钟权限；`pyside6-android-deploy` 目前把 buildozer 的 Python 依赖固定为 `python3,shiboken6,PySide6`，还需要在生成的 `buildozer.spec` 中额外加依赖，属于后续工作。
+- 提醒（闹钟）由 `android/src/org/ctod/ctod` 中的 Java 代码实现，不经过 Python：
+  - `AndroidNotifier`（`todo/reminders.py`）把提醒表写到数据目录下的 `reminders.json`，`CtodActivity` 在启动、回到前台和这个文件变化时（`FileObserver`）调用 `ReminderScheduler.sync()`，用 `AlarmManager.setAlarmClock` 建立精确闹钟。
+  - 闹钟到点后发送广播给 `ReminderReceiver`，由它直接发出通知（不启动 Activity、不启动服务、不启动 Python）。
+  - 用广播而不是服务：Android 8+ 不允许后台应用启动服务，Android 12+ 也不允许把服务提升为前台服务，而广播可以被送到没有运行的 App。
+  - `python-for-android` 无法在清单里声明 `<receiver>`（`extra_manifest_xml` 落在 `<manifest>` 里，`extra_manifest_application_arguments` 只能加属性），且它在每次构建时会 `git reset --hard`，所以 `deploy.sh` 在 buildozer 生成完清单后插入 `<receiver>`，再用 gradle 增量重新打包一次（`add_reminder_receiver`）。
+  - 需要 `POST_NOTIFICATIONS`（Android 13+）和 `SCHEDULE_EXACT_ALARM`/`USE_EXACT_ALARM`；没有精确闹钟权限时退化为 `setAndAllowWhileIdle`。
+  - 国内 ROM（MIUI/HyperOS 等）会冻结后台应用并缓存普通闹钟（logcat 里是 `GreezeManager: cached alarm!`），所以用 `setAlarmClock`；若仍收不到，请在系统设置中给 CToD 打开“自启动”、把省电策略设为“无限制”，并允许通知。
 - 地图、定位、返回键和图片选择尚未在 Android 真机上验证；如果地图空白，先检查生成工程的 `libs` 中是否包含 `geoservices` 插件。
 - WSL2 内无法直接访问 Windows 的 USB 设备：可在 Windows 侧执行 `adb install`（把 APK 从 WSL 拷贝出来），或用 usbipd-win / Wi-Fi adb。
 

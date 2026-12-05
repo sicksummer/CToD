@@ -1,11 +1,13 @@
 import contextlib
+import json
 import sys
 from datetime import date, datetime
 
 import pytest
 
 from todo.model import TodoListModel
-from todo.reminders import Notifier, ReminderScheduler, _register_app_id, reminder_time
+from todo.reminders import (AndroidNotifier, Notifier, ReminderScheduler, _register_app_id,
+                            create_notifier, is_android, reminder_time)
 from todo.storage import Todo, TodoRepository
 
 NOW = datetime(2026, 12, 2, 12, 0)
@@ -104,6 +106,49 @@ def test_sync_all_replaces_everything(setup):
     notifier.scheduled[999] = (NOW, False)  # stale entry from an earlier run
     scheduler.sync_all()
     assert set(notifier.scheduled) == {future.id}
+
+
+def test_android_notifier_writes_the_schedule(tmp_path):
+    notifier = AndroidNotifier(tmp_path)
+    todo = Todo(id=7, title="Doctor", notes="note", created_at="2026-12-02T10:00",
+                due_date="2026-12-03", due_time="08:30", location="Clinic")
+    notifier.schedule(todo, datetime(2026, 12, 3, 8, 30))
+    entries = json.loads((tmp_path / "reminders.json").read_text(encoding="utf-8"))
+    assert entries == [{
+        "id": 7,
+        "time": int(datetime(2026, 12, 3, 8, 30).timestamp() * 1000),
+        "title": "Doctor",
+        "body": "2026-12-03 08:30\nClinic\nnote",
+    }]
+    # Written through a temporary file, so nothing but reminders.json is left behind.
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["reminders.json"]
+
+
+def test_android_notifier_cancels_entries(tmp_path):
+    notifier = AndroidNotifier(tmp_path)
+    a = Todo(id=1, title="a", notes="", created_at="2026-12-02T10:00")
+    b = Todo(id=2, title="b", notes="", created_at="2026-12-02T10:00")
+    when = datetime(2026, 12, 3, 8, 30)
+    notifier.schedule(a, when)
+    notifier.schedule(b, when)
+    notifier.cancel(1)
+    assert [e["id"] for e in json.loads((tmp_path / "reminders.json").read_text())] == [2]
+    notifier.cancel_all()
+    assert json.loads((tmp_path / "reminders.json").read_text()) == []
+
+
+def test_is_android_needs_the_p4a_environment(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("ANDROID_ARGUMENT", raising=False)
+    assert not is_android()
+    monkeypatch.setenv("ANDROID_ARGUMENT", "/data/user/0/org.ctod.ctod/files/app")
+    assert is_android()
+
+
+def test_create_notifier_needs_a_data_folder_on_android(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("ANDROID_ARGUMENT", "/data/user/0/org.ctod.ctod/files/app")
+    assert type(create_notifier()).__name__ == Notifier.__name__
 
 
 def test_notifier_errors_do_not_break_editing(setup):

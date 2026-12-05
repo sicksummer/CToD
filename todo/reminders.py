@@ -5,9 +5,12 @@ unless it is done or the time has passed. A date alone (every new todo has one) 
 notification with the OS, so it fires even when the app is not running.
 """
 
+import json
 import logging
+import os
 import sys
 from datetime import date, datetime, time
+from pathlib import Path
 from typing import Callable, Optional
 
 from PySide6.QtCore import QModelIndex, QObject
@@ -20,6 +23,11 @@ log = logging.getLogger(__name__)
 APP_ID = "CToD.CToD"
 APP_NAME = "CToD"
 LEGACY_APP_ID = "TodoApp.TodoApp"  # used before the app was renamed
+
+
+def is_android() -> bool:
+    """Android runs the Linux build of Python; python-for-android sets ANDROID_ARGUMENT."""
+    return sys.platform == "linux" and "ANDROID_ARGUMENT" in os.environ
 
 
 def reminder_time(todo: Todo) -> Optional[datetime]:
@@ -222,6 +230,48 @@ class IosNotifier(Notifier):
         self._center.removeAllPendingNotificationRequests()
 
 
+class AndroidNotifier(Notifier):
+    """Reminders on Android, through the Java code in android/src.
+
+    The schedule is mirrored to ``reminders.json`` in the app data folder (the same folder as
+    the database, which is the app's files dir). The activity turns every entry into an
+    AlarmManager alarm and ReminderReceiver posts the notification when an alarm fires, so
+    reminders also arrive while the app is not running.
+    """
+
+    FILE_NAME = "reminders.json"
+
+    def __init__(self, directory: Path):
+        self._path = Path(directory) / self.FILE_NAME
+        # todo id -> (epoch milliseconds, title, body)
+        self._entries = {}
+
+    def schedule(self, todo: Todo, when: datetime) -> None:
+        self._entries[todo.id] = (int(when.timestamp() * 1000), todo.title, _body(todo, when))
+        self._write()
+
+    def cancel(self, todo_id: int) -> None:
+        if self._entries.pop(todo_id, None) is not None:
+            self._write()
+
+    def cancel_all(self) -> None:
+        if self._entries:
+            self._entries.clear()
+        self._write()
+
+    def _write(self) -> None:
+        items = [{"id": todo_id, "time": when, "title": title, "body": body}
+                 for todo_id, (when, title, body) in self._entries.items()]
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            # Rename so the file watcher on the Java side never sees a half-written file.
+            temporary = self._path.with_name(self._path.name + ".tmp")
+            temporary.write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+            os.replace(temporary, self._path)
+        except OSError:
+            log.exception("cannot write the reminder schedule")
+
+
 def _import_rubicon():
     # When rubicon is copied into the app without its .dist-info, its __init__ fails to read
     # the package version; a stand-in setuptools_scm satisfies that lookup.
@@ -240,11 +290,17 @@ def _import_rubicon():
     return objc
 
 
-def create_notifier(icon: str = "") -> Notifier:
-    """icon: image file shown on Windows notifications (empty: the default)."""
-    # Android also reports sys.platform == "linux"; it has no notification bridge here, so
-    # reminders are disabled there (see README).
+def create_notifier(icon: str = "", data_dir: Optional[Path] = None) -> Notifier:
+    """icon: image file shown on Windows notifications (empty: the default).
+
+    data_dir: app data folder; Android needs it to publish the reminder schedule.
+    """
     factories = {"win32": lambda: WindowsNotifier(icon), "ios": IosNotifier}
+    if is_android():
+        if data_dir is None:
+            log.warning("no data folder for the reminder schedule; reminders disabled")
+            return Notifier()
+        factories["linux"] = lambda: AndroidNotifier(data_dir)
     factory = factories.get(sys.platform)
     if factory is None:
         return Notifier()
