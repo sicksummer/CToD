@@ -36,9 +36,20 @@ CToD 的功能说明、架构、平台约束和已知限制**全部写在 [READM
 - `pysidedeploy.spec`：`[qt] modules` 保持在留空状态（按 import 自动计算，写死会漏模块）；`[android] plugins` 需要显式列出 geoservices/tls/networkinformation/imageformats（依赖 XML 里是 `<bundled>`，工具不会展开）；`python_path`、`wheel_pyside`、`wheel_shiboken`、`icon` 不要提交本机绝对路径（打包脚本会临时改并在结束时恢复）。
 - Android/iOS 的部署工程、APK/AAB、`.buildozer/`、`__pycache__`、`log` 都在 `.gitignore` 中，不要提交。
 
-## 4. 验证
+## 4. 三个平台都要能跑（强制）
+
+同一个仓库要同时能在 **Windows 桌面、Android、iOS** 上启动和运行。任何改动（包括修 bug）都不能让另一个平台导入失败、启动失败或走进错误的分支。
+
+- 平台差异必须隔离，公共代码里不写只有某个平台成立的假设：
+  - Python 用 `sys.platform` 判断。注意 Android 上 CPython 3.13+ 报 `"android"`、老版本报 `"linux"`，统一用 `todo/reminders.py` 的 `is_android()`；Windows 专用包（`windows-toasts`）、iOS 专用包（`rubicon`）只能在对应平台导入。
+  - QML 用 `Qt.platform.os === "android"` 之类的判断。桌面/iOS 上没有的控制器（如 `imagePicker`、`locationService`）属性默认必须是 `null`，用之前判空或看 `available` 之类的属性，不能假定它存在。
+- Android 专属的东西只放 Android 路径：Java 类放 `android/src/org/ctod/ctod/`，清单组件由 `deploy.sh` 注入；不要为了 Android 去改 `deploy_windows` / `deploy_ios` 的打包流程。
+- 新模块在三个平台都必须能被导入：顶层不 import 平台专属包（需要时在函数内按平台导入），只用纯 Python 的第三方包（iOS 打包不能处理 C 扩展）。
+- 改动完成前核对一遍三个平台各走哪条分支，并按第 5 节验证：至少在 Windows 上跑通 `python -m pytest` 和 `python main.py`；用户可见的 Android 行为在真机确认；iOS 无法在本机构建，靠上面的隔离约定保证能导入、不执行 Android/Windows 分支，实在无法判断时在 README 里标**未验证**并说明原因。
+
+## 5. 验证
 
 - 单元测试在 Windows 上跑：`python -m pytest`（本机是 `D:\python\python.exe`；WSL 里缺 `libxkbcommon.so.0`，跑不了）。QML 改动再跑 `pyside6-qmllint`，命令见 README「测试与检查」。
-- 测试基线（1.0.0 时）：`141 passed / 4 failed`。这 4 条是历史遗留、与当前改动无关，**不要**为了让它们通过去改代码或用例：`tests/test_model.py` 的 3 条（角色/字段期望）、`tests/test_reminders.py::test_add_update_done_remove_keep_schedule_in_sync`（用例里写死了一个已经过去的日期）。
+- 测试基线（1.0.0 时）：`153 passed / 4 failed`。这 4 条是历史遗留、与当前改动无关，**不要**为了让它们通过去改代码或用例：`tests/test_model.py` 的 3 条（角色/字段期望）、`tests/test_reminders.py::test_add_update_done_remove_keep_schedule_in_sync`（用例里写死了一个已经过去的日期）。
 - Android 的行为只能在真机上验证：`./deploy.sh android` 打包 → `adb install -r` → 用 `adb logcat`、`adb shell dumpsys`、`adb shell input tap/text` 检查（touch 注入需要开启“USB 调试（安全设置）”）。
 - 改动 README 里的验证状态时，只写实际验证过的东西。

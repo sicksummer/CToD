@@ -7,3 +7,4 @@
 3. 版本号只在 `todo/__init__.py` 修改。
 4. 验证用 `python -m pytest`（`tests/test_model.py` 的 3 条和 1 条日期相关的 `test_reminders` 是历史失败，不要顺手改）。
 5. Android 相关行为只能在真机上验证（`./deploy.sh android` + `adb`）。
+6. **三个平台（Windows / Android / iOS）都要能跑**：平台相关代码用 `sys.platform` / `Qt.platform.os` 隔离，平台专属包只在对应平台导入；桌面没有的控制器属性默认 `null` 并判空。改完至少确认 Windows 上 `pytest` + `python main.py` 正常，Android 行为在真机验证，iOS 无法验证时在 README 标“未验证”。详见 AGENTS.md 第 4 节。

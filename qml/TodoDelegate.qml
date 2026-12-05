@@ -283,7 +283,8 @@ SwipeDelegate {
 
                 Tag {
                     objectName: "delayTag"
-                    visible: delegate.delayDays > 0
+                    // A diary never completes, so it is not "delayed" either.
+                    visible: delegate.delayDays > 0 && !delegate.diary
                     text: delegate.shortRepeat ? qsTr("Delayed %1 times").arg(delegate.delayDays)
                                                : qsTr("Delayed %1 d").arg(delegate.delayDays)
                     color: delegate.delayColor
@@ -311,7 +312,8 @@ SwipeDelegate {
                 }
                 Tag {
                     objectName: "timeTag"
-                    visible: delegate.timeTag !== ""
+                    // Only the diary's own day matters; it has no Today / Earlier / Upcoming tag.
+                    visible: delegate.timeTag !== "" && !delegate.diary
                     text: delegate.timeTag === "past" ? qsTr("Earlier")
                         : delegate.timeTag === "today" ? qsTr("Today") : qsTr("Upcoming")
                     color: delegate.timeTag === "past" ? "#E5E5EA"

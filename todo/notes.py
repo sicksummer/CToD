@@ -92,6 +92,11 @@ def _text_document(quick_document) -> QTextDocument:
 
 
 def _insert_image(cursor: QTextCursor, document: QTextDocument, url: str) -> None:
+    url = str(url)
+    if "://" not in url and not url.startswith(("file:", "content:", "qrc:")):
+        # A plain path (an image picked on Android and not saved yet): name it as a URL, so that
+        # the full-size viewer and the repository can use it like any other image.
+        url = QUrl.fromLocalFile(url).toString()
     path = _local_path(url)
     width, height = display_size(path)
     image = QImage(path)
@@ -196,9 +201,20 @@ def image_at(document: QTextDocument, x: float, y: float) -> str:
         if not fmt.isImageFormat():
             continue
         block = document.findBlock(candidate)
+        text_layout = block.layout()
+        if text_layout is None:  # not laid out yet
+            continue
         rel = candidate - block.position()
-        line = block.layout().lineForTextPosition(rel)
-        if not line.isValid():
+        # lineForTextPosition() happily returns a QTextLine pointing nowhere (its y() then
+        # crashes), so look the line up in the layout instead.
+        line = None
+        for i in range(text_layout.lineCount()):
+            candidate_line = text_layout.lineAt(i)
+            if (candidate_line.isValid()
+                    and candidate_line.textStart() <= rel <= candidate_line.textStart() + candidate_line.textLength()):
+                line = candidate_line
+                break
+        if line is None:
             continue
         # The block's rect is in document coordinates and already includes its layout's position.
         origin = layout.blockBoundingRect(block).topLeft()

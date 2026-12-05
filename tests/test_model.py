@@ -420,3 +420,23 @@ def test_diary_days_and_diary_filter(model):
     proxy.timeFilter = "diary"
     assert [proxy.data(proxy.index(r, 0), TodoListModel.TitleRole)
             for r in range(proxy.rowCount())] == ["journal", "undated diary"]
+
+def test_list_view_shows_only_todays_diary(model):
+    model.roll_repeats(TODAY)  # today is 2026-12-03 for the model
+    model.save(-1, {"title": "today diary", "dueDate": "2026-12-03", "diary": True})
+    model.save(-1, {"title": "old diary", "dueDate": "2026-12-01", "diary": True})
+    model.save(-1, {"title": "old task", "dueDate": "2026-12-01"})
+
+    proxy = TodoFilterModel(model)
+    shown = lambda: [proxy.data(proxy.index(r, 0), TodoListModel.TitleRole)
+                     for r in range(proxy.rowCount())]
+    assert shown() == ["existing", "today diary", "old task"]
+
+    # Browsing the journal: the diary filter lists them all, whatever their day.
+    proxy.timeFilter = "diary"
+    assert shown() == ["today diary", "old diary"]
+
+    # The date view still shows that day's diary.
+    proxy.timeFilter = ""
+    proxy.date = "2026-12-01"
+    assert shown() == ["old diary", "old task"]

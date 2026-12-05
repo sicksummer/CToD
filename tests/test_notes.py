@@ -79,3 +79,12 @@ def test_image_at(images):
     left = line.cursorToX(2)[0]
     assert image_at(document, left + 60, line.y() + line.height() - 10) == images[0]
     assert image_at(document, left - 5, line.y() + line.height() - 10) == ""
+
+def test_image_at_outside_the_text_is_empty(images):
+    document = QTextDocument()
+    document.setTextWidth(400)
+    NotesEditor().load(document, "ab\ufffc", images[:1])
+    document.documentLayout().documentSize()  # lay out
+    # Far below the last line: the hit test lands on the end of the block, where the line lookup
+    # used to return a line pointing nowhere (and y() then crashed on the device).
+    assert image_at(document, 200, 2000) == ""

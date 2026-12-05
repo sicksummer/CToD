@@ -923,11 +923,18 @@ class TodoFilterModel(QSortFilterProxyModel):
     def filterAcceptsRow(self, source_row, source_parent):
         source = self.sourceModel()
         index = source.index(source_row, 0, source_parent)
+        diary = source.data(index, TodoListModel.DiaryRole)
         if self._date:
             if source.data(index, TodoListModel.DueDateRole) != self._date:
                 return False
         elif source.data(index, TodoListModel.CarriedRole):
             return False
+        elif diary and self._time_filter != "diary":
+            # The list view shows only today's diary entries (the diary filter shows them all): a
+            # diary never completes, so older ones would pile up there forever.
+            due = source.data(index, TodoListModel.DueDateRole)
+            if due not in ("", source.today().isoformat()):
+                return False
         if self._time_filter and not self._accepts_time(index):
             return False
         return self._show_completed or not source.data(index, TodoListModel.DoneRole)

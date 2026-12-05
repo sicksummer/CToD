@@ -16,6 +16,8 @@ Page {
     property var locationService: null
     property var amapService: null
     property var imagePaster: null
+    // Android: the system image picker, run in its own activity (todo/picker.py); null elsewhere.
+    property var imagePicker: null
     // The map picker's current-location button (Windows location service, iOS GPS; reports a failure
     // where no position source is available).
     property bool showLocateButton: true
@@ -112,6 +114,14 @@ Page {
             list.push(urls[i].toString())
         notesEditor.insertImages(notesArea.textDocument, start, end, list)
         syncNotes()
+    }
+
+    // Android picks images in its own activity; there the Qt dialog loses the result.
+    function chooseImages() {
+        if (imagePicker !== null && imagePicker.available)
+            imagePicker.open()
+        else
+            imageDialog.open()
     }
 
     function addImages(urls) {
@@ -490,7 +500,7 @@ Page {
                         Layout.bottomMargin: 4
                         onClicked: {
                             page.imageInsertPosition = notesArea.activeFocus ? notesArea.cursorPosition : notesArea.length
-                            imageDialog.open()
+                            page.chooseImages()
                         }
 
                         QQC.ToolTip.visible: hovered
@@ -722,6 +732,15 @@ Page {
             ? ""
             : StandardPaths.writableLocation(StandardPaths.PicturesLocation)
         onAccepted: page.addImages(selectedFiles)
+    }
+
+    // The Android picker copies the images into the data folder and tells us through a file.
+    Connections {
+        target: page.imagePicker
+
+        function onPicked(files) {
+            page.addImages(files)
+        }
     }
 
     Dialog {

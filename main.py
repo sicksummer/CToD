@@ -16,6 +16,7 @@ from todo.location import LocationService
 from todo.lunar import LunarCalendar
 from todo.model import TodoFilterModel, TodoListModel, TrashModel
 from todo.notes import NotesEditor
+from todo.picker import ImagePicker
 from todo.prefs import Preferences
 from todo.reminders import ReminderScheduler, create_notifier, use_own_taskbar_button
 from todo.storage import TodoRepository
@@ -116,6 +117,8 @@ def main() -> int:
     shutil.rmtree(paste_dir, ignore_errors=True)
     image_paster = ImagePaster(paste_dir)
     notes_editor = NotesEditor()
+    # Android: the system image picker runs in its own activity (see todo/picker.py).
+    image_picker = ImagePicker(Path(db_path).parent)
     # Daily repeating todos move to the new day shortly after 00:00 (checked every minute, so
     # also after the PC wakes up) and at startup.
     model.roll_repeats()
@@ -136,6 +139,7 @@ def main() -> int:
          "preferences": preferences,
          "languageManager": languages,
          "locationService": location, "imagePaster": image_paster, "notesEditor": notes_editor,
+         "imagePicker": image_picker,
          "amapService": amap, "lunarCalendar": lunar, "trayEnabled": tray,
          "appInfo": {"version": __version__, "author": __author__}}
     )

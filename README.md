@@ -28,7 +28,7 @@ CToD 是一个用 PySide6 + QtQuick/QML 编写的待办事项应用，界面参�
 - 点右下角 “+” 新增任务，或左滑后点“编辑”，都会打开“详细信息”页：
   - 左上角 “✕” 取消（有未保存的修改时会先确认“放弃更改？”，Esc 键同样）；右上角 “✓” 保存（标题为空时不可点）。
   - 内容：标题；日记（开关，见下）；备注（图片与文字混排，见“图片”一节）；闹钟（开关 + 时间滚轮，日期就是任务当天）；重复（单独一栏）；优先级（紧急 / 普通 / 不着急，新任务默认普通）；位置（文字）。
-  - “日记”：打开后这条记录是日记。日记不能标记完成（列表行左侧不显示完成圆点，而是一个灰色的笔记本图标），也没有闹钟、重复和优先级（这三栏在详细信息页中隐藏，保存时一律清空，原有的值在应用启动时会被清掉；列表行上也不显示旗子、重复和闹钟图标），其他（日期、备注与图片、位置）和普通任务相同。日记也会出现在日期视图中，日历上有日记的日期会多一个蓝色小点。
+  - “日记”：打开后这条记录是日记。日记不能标记完成（列表行左侧不显示完成圆点，而是一个灰色的笔记本图标），也没有闹钟、重复和优先级（这三栏在详细信息页中隐藏，保存时一律清空，原有的值在应用启动时会被清掉；列表行上也不显示旗子、重复和闹钟图标）。日记也**没有“拖延 N 天”和“今天/之前/未来”标签**（它不算任务，永远不会“延期”）。列表视图里只显示**今天**的日记（以前日期的日记不会堆在列表里），要看其它日期就在日期视图中点开那一天，或用筛选“仅日记”列出全部日记。其他（日期、备注与图片、位置）和普通任务相同；日历上有日记的日期会多一个蓝色小点。
   - 位置输入框右侧有地图图标（Windows 和 iOS 都显示），点击打开“选择位置”地图（高德地图，见“地图服务”一节）：
     - 顶部搜索框输入地名后回车，地图移到搜索结果；也可以直接拖动/缩放地图，把中心的红色大头针对准目标。地图停下约 0.8 秒后查询大头针处的地址，显示在底部。位置里已有经纬度时，打开地图会直接查询该处地址。
     - 右上角 “✓” 把该地址填入位置；查不到地址时填入经纬度。左上角 “✕” 或 Esc 取消。
@@ -85,7 +85,7 @@ CToD 是一个用 PySide6 + QtQuick/QML 编写的待办事项应用，界面参�
 - 存储：备注文字中每张图片的位置是一个 U+FFFC（对象替换字符），图片文件名按相同顺序保存在 `images` 列。旧版本中单独保存的图片在打开时显示在文字之后。
 - 选中的图片会复制到应用数据目录下的 `images/`，文件名随机生成；原文件可以移动或删除，不影响任务。
 - 从任务中移除图片、在垃圾箱中“全部清除”时，对应的图片文件会一并删除（删除到垃圾箱时保留）。
-- 支持 png、jpg/jpeg、gif、bmp、webp。选择图片使用系统文件对话框；在 iOS 上对应系统的文件或照片选择器，这一点未在 iOS 上验证。
+- 支持 png、jpg/jpeg、gif、bmp、webp。选择图片使用系统文件对话框；在 iOS 上对应系统的文件或照片选择器，这一点未在 iOS 上验证。Android 上用自带的 `ImagePickActivity` 打开系统图片选择器（可多选），见“以后构建 Android 版”。
 - 粘贴：在备注中按 Ctrl+V（macOS 为 ⌘V），如果剪贴板里是图片（截图、浏览器“复制图片”）或复制的图片文件，就在光标处插入这些图片；剪贴板里有文字时照常粘贴文字（Office 复制文字时附带的图片会被忽略）。截图类图片先保存为数据目录下 `pasted/` 中的 PNG，保存任务时复制到 `images/`；`pasted/` 在每次启动时清空。iOS 上通过系统编辑菜单“粘贴”是否同样生效**未验证**。
 
 ## 提醒
@@ -126,6 +126,7 @@ todo_app/
 │   ├── storage.py           # TodoRepository：sqlite3 增删改查、完成状态、日期/时间/优先级/重复/位置/图片/日记、垃圾箱（不依赖 Qt）；旧版的“紧急”在升级时转为紧急优先级
 │   ├── model.py             # TodoListModel：任务列表模型（含备注链接化、只改提醒的 setReminder）；roll_repeats 按周期（分钟/小时/天/年）刷新重复任务；remove/restore/emptyTrash 垃圾箱；TrashModel：垃圾箱列表；TodoFilterModel：按日期筛选、隐藏已完成任务、按创建时间或优先级排序；dueDays 供日历圆点使用
 │   ├── images.py            # ImageStore：把图片（含 Android content:// URI）复制到数据目录并管理其文件
+│   ├── picker.py            # ImagePicker：Android 选择图片（监视 picked/ 目录，见“以后构建 Android 版”）
 │   ├── clipboard.py         # ImagePaster：从剪贴板取图片（备注中 Ctrl+V）
 │   ├── notes.py             # NotesEditor：备注编辑器中图文混排的读写（图片位置用 U+FFFC 标记）
 │   ├── location.py          # LocationService：定位权限、当前位置、反向地理编码（地图选点的定位按钮）
@@ -152,7 +153,7 @@ todo_app/
 │   └── maps.js              # 解析位置中的“纬度, 经度”文字
 ├── i18n/                    # 翻译：todo_zh_CN.ts（源文件）、todo_zh_CN.qm（编译结果）、translations.qrc
 ├── res/                     # 应用图标：wawaj.png（原图）、wawaj.ico（Windows）、ios/（iOS）、android/（Android）、make_icons.py
-├── android/src/org/ctod/ctod/  # Android 提醒（CtodActivity、ReminderScheduler、ReminderReceiver、ReminderRingService、ReminderAlarmActivity）和地图跳转（MapLinkActivity）
+├── android/src/org/ctod/ctod/  # Android 提醒（CtodActivity、ReminderScheduler、ReminderReceiver、ReminderRingService、ReminderAlarmActivity）、地图跳转（MapLinkActivity）和图片选择（ImagePickActivity）
 ├── tests/                   # pytest 单元测试
 ├── deploy.sh                # 打包脚本：Windows（默认）/ Android / iOS
 ├── pysidedeploy.spec        # pyside6-deploy / pyside6-android-deploy / pyside6-ios-deploy 配置
@@ -379,7 +380,7 @@ adb install -r CToD-*-arm64-v8a-debug.apk
 - APK/AAB 的版本号取自 `todo/__init__.py` 的 `__version__`：脚本会把它写进生成的 `buildozer.spec` 的 `[app] version`，覆盖 `pyside6-android-deploy` 写入的默认值 0.1。
 - 应用图标由 `res/make_icons.py` 生成 `res/android/icon.png`（512×512）。
 - Android 返回键通过 `Main.qml` 中的 `"Back"` 快捷键处理：先关闭图片查看或详细信息页，再退出应用。
-- 文件选择器是 Android 原生对话框，可能返回 `content://` URI；`ImageStore` 已使用 `QFile` 复制这类图片，需在真机上验证。
+- 选择图片（详细信息页备注下方的按钮）在 Android 上**不用** Qt 的 `FileDialog`：在 MIUI/HyperOS 上系统投递 activity result 时会出错（logcat 里是 `ActivityThread: fail in deliverResultsIfNeeded`），选好的文件传不回 Qt 的活动（`accepted` 从不触发）。改用 `ImagePickActivity`：Python 发 `ctod-pick://images` 把它拉起，它自己启动系统文档选择器（`ACTION_OPEN_DOCUMENT`，可多选），把选中的图片复制到数据目录的 `picked/`，最后写一个 `ready.txt` 标记再把主界面调回前台；`todo/picker.py` 的 `ImagePicker` 用 `QFileSystemWatcher` 监视这个目录，读到标记后把文件交给备注插入。`picked/` 不保存任何东西，每次启动和每次重新选择时都会清空，不需要存储权限。
 - 提醒（闹钟）由 `android/src/org/ctod/ctod` 中的 Java 代码实现，不经过 Python：
   - `AndroidNotifier`（`todo/reminders.py`）把提醒表写到数据目录下的 `reminders.json`，`CtodActivity` 在启动、回到前台和这个文件变化时（`FileObserver`）调用 `ReminderScheduler.sync()`，用 `AlarmManager.setAlarmClock` 建立精确闹钟。
   - 闹钟到点后发送广播给 `ReminderReceiver`，它启动 `ReminderRingService`（`mediaPlayback` 类型的前台服务）**循环播放系统闹钟铃声 + 持续震动**，并挂上全屏提醒界面 `ReminderAlarmActivity`（`setFullScreenIntent`，锁屏上显示、点亮屏幕）。停止方式：全屏界面或通知上的「停止」、打开 CToD；「稍后提醒 5 分钟」会停铃、撤掉通知并在 5 分钟后重响。无人处理时最多响 10 分钟（安全上限），停下后保留一条可关闭的静音通知。
@@ -389,7 +390,7 @@ adb install -r CToD-*-arm64-v8a-debug.apk
   - 与系统闹钟的区别：它走的是系统闹钟 API，所以状态栏有闹钟图标、出现在“下一个闹钟”里、Doze 下也准点；但**不会**出现在「时钟」App 的闹钟列表里（那是时钟 App 私有数据，没有公开写入 API）。铃声用的是系统的闹钟提示音，音量取“闹钟”音量；静音/DND 下要穿透需另行授予免打扰例外。
   - 国内 ROM（MIUI/HyperOS 等）会冻结后台应用并缓存普通闹钟（logcat 里是 `GreezeManager: cached alarm!`），所以用 `setAlarmClock`；若仍收不到，请在系统设置中给 CToD 打开“自启动”、把省电策略设为“无限制”，并允许通知。
 - 导航图标 / “在地图中打开”在 Android 上用 `MapLinkActivity` 把高德 App 直接拉起来（`androidamap://route/plan`、`androidamap://viewMap`、`androidamap://keywordNavi`，并 `setPackage("com.autonavi.minimap")`）；没装高德时回退到高德的网页。之所以要 Java 中转：Qt 只能把 URL 交给系统（于是进了浏览器 Edge/Chrome），而 `QUrl` 会把 host 小写化，高德的端点 `viewMap`/`keywordNavi` 又是大小写敏感的，`openUrl` 也没法指定包名。Python 只发 `ctod-map://navigate|show|search?...`。
-- 已在 Redmi K50（HyperOS / Android 14）真机上验证：启动、增删改查、地图选点与定位、导航图标打开高德 App、提醒（闹钟准时响铃 + 全屏提醒界面）、多行座右铭（设置窗口里按 Enter 换行后，列表上方每行都居中）、日记（新建时打开开关、行首显示笔记本图标且点不动、筛选“仅日记”、日历上的蓝色小点）、菜单里选过的项目再次打开时不再带灰色高亮。尚未验证：返回键、Android 原生文件选择器（`content://` 图片）、全屏提醒在锁屏上的自动弹出（依赖 MIUI 的“后台弹出界面”权限）。如果地图空白，先检查生成工程的 `libs` 中是否包含 `geoservices` 插件。
+- 已在 Redmi K50（HyperOS / Android 14）真机上验证：启动、增删改查、地图选点与定位、导航图标打开高德 App、提醒（闹钟准时响铃 + 全屏提醒界面）、多行座右铭（设置窗口里按 Enter 换行后，列表上方每行都居中）、日记（新建时打开开关、行首显示笔记本图标且点不动、筛选“仅日记”、日历上的蓝色小点）、菜单里选过的项目再次打开时不再带灰色高亮、备注中插入图片（选择器多选后插入并保存）。尚未验证：返回键、全屏提醒在锁屏上的自动弹出（依赖 MIUI 的“后台弹出界面”权限）。如果地图空白，先检查生成工程的 `libs` 中是否包含 `geoservices` 插件。
 - WSL2 内无法直接访问 Windows 的 USB 设备：可在 Windows 侧执行 `adb install`（把 APK 从 WSL 拷贝出来），或用 usbipd-win / Wi-Fi adb。
 
 详见官方文档 <https://doc.qt.io/qtforpython-6/deployment/deployment-pyside6-android-deploy.html>。

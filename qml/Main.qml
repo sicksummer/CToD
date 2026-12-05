@@ -14,6 +14,8 @@ ApplicationWindow {
     required property var notesEditor
     property var locationService: null
     property var imagePaster: null
+    // Android: runs the system image picker (ImagePicker).
+    property var imagePicker: null
     // AMap services (search, address lookup, navigation links, coordinate conversion).
     property var amapService: null
     // Deleted todos (TrashModel).
@@ -187,6 +189,7 @@ ApplicationWindow {
             locationService: root.locationService
             amapService: root.amapService
             imagePaster: root.imagePaster
+            imagePicker: root.imagePicker
             notesEditor: root.notesEditor
             onCloseRequested: stack.pop()
             onImageRequested: function(url) { imageViewer.show(url) }

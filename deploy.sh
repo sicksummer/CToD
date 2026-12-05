@@ -344,6 +344,17 @@ components = (
     '                <data android:scheme="ctod-map" />\n'
     '            </intent-filter>\n'
     '        </activity>\n'
+    '        <activity android:name="org.ctod.ctod.ImagePickActivity"\n'
+    '                  android:exported="true"\n'
+    '                  android:excludeFromRecents="true"\n'
+    '                  android:theme="@android:style/Theme.Translucent.NoTitleBar">\n'
+    '            <intent-filter>\n'
+    '                <action android:name="android.intent.action.VIEW" />\n'
+    '                <category android:name="android.intent.category.DEFAULT" />\n'
+    '                <category android:name="android.intent.category.BROWSABLE" />\n'
+    '                <data android:scheme="ctod-pick" />\n'
+    '            </intent-filter>\n'
+    '        </activity>\n'
     '        <receiver android:name="org.ctod.ctod.ReminderReceiver"\n'
     '                  android:exported="false" />\n'
     '        <service android:name="org.ctod.ctod.ReminderRingService"\n'
@@ -354,6 +365,7 @@ components = (
 existing = re.compile(
     r'\s*<activity android:name="org\.ctod\.ctod\.ReminderAlarmActivity".*?</activity>'
     r'|\s*<activity android:name="org\.ctod\.ctod\.MapLinkActivity".*?</activity>'
+    r'|\s*<activity android:name="org\.ctod\.ctod\.ImagePickActivity".*?</activity>'
     r'|\s*<receiver android:name="org\.ctod\.ctod\.ReminderReceiver".*?/>'
     r'|\s*<service android:name="org\.ctod\.ctod\.ReminderRingService".*?/>',
     re.S)
