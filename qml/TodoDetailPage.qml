@@ -59,6 +59,8 @@ Page {
     property int priority: 1
     property bool hasLocation: false
     property string locationText: ""
+    // A diary entry: like a todo, but it cannot be completed.
+    property bool diary: false
 
     property bool timeExpanded: false
     property var initialData: ({})
@@ -82,15 +84,16 @@ Page {
             title: titleText.trim(),
             notes: notesText,
             dueDate: hasDate ? isoDate(selectedDate) : "",
-            dueTime: hasDate && hasTime ? pad(hour) + ":" + pad(minute) : "",
+            dueTime: hasDate && hasTime && !diary ? pad(hour) + ":" + pad(minute) : "",
             urgent: false,
-            repeat: repeat,
+            repeat: repeat && !diary,
             repeatUnit: repeatUnit,
             repeatEvery: repeatEvery,
-            repeatStart: repeat ? repeatEditor.start : "",
-            priority: priority,
+            repeatStart: repeat && !diary ? repeatEditor.start : "",
+            priority: diary ? 1 : priority,
             location: hasLocation ? locationText.trim() : "",
-            images: images.slice()
+            images: images.slice(),
+            diary: diary
         }
     }
 
@@ -139,6 +142,7 @@ Page {
             lastAlarm = t.lastAlarm
             locationText = t.location
             hasLocation = t.location !== ""
+            diary = t.diary
         } else {
             hasDate = true
             selectedDate = defaultDate !== "" ? new Date(defaultDate + "T00:00:00") : new Date()
@@ -290,6 +294,7 @@ Page {
                     visible: toggleRow.on && text !== ""
                     color: "#007AFF"
                     font.pixelSize: 13
+                    wrapMode: Text.Wrap
                     Layout.fillWidth: true
                 }
             }
@@ -405,6 +410,29 @@ Page {
                     }
                 }
 
+                Card {
+                    enabled: !page.readOnly
+                    Layout.topMargin: 18
+
+                    ToggleRow {
+                        objectName: "diaryRow"
+                        text: qsTr("Diary")
+                        subtitle: qsTr("A diary entry cannot be completed and has no alarm, repeat or priority")
+                        on: page.diary
+                        onSwitched: function(on) {
+                            page.diary = on
+                            if (!on)
+                                return
+                            // Drop what a diary cannot have (the rows are hidden while it is on).
+                            page.hasTime = false
+                            page.timeExpanded = false
+                            page.repeat = false
+                            page.priority = 1
+                        }
+                        onClicked: page.diary = !page.diary
+                    }
+                }
+
                 SectionHeader {
                     text: qsTr("Notes")
                 }
@@ -480,11 +508,14 @@ Page {
                     }
                 }
 
+                // A diary entry has no alarm, repeat rule or priority.
                 SectionHeader {
                     text: qsTr("Alarm")
+                    visible: !page.diary
                 }
                 Card {
                     enabled: !page.readOnly
+                    visible: !page.diary
                     ToggleRow {
                         objectName: "alarmRow"
                         text: qsTr("Alarm")
@@ -515,7 +546,7 @@ Page {
                 }
                 Label {
                     objectName: "alarmPassedLabel"
-                    visible: page.alarmInvalid
+                    visible: !page.diary && page.alarmInvalid
                     text: qsTr("This time has already passed")
                     color: "#FF3B30"
                     font.pixelSize: 12
@@ -524,6 +555,7 @@ Page {
 
                 Card {
                     enabled: !page.readOnly
+                    visible: !page.diary
                     Layout.topMargin: 18
 
                     ToggleRow {
@@ -551,9 +583,11 @@ Page {
 
                 SectionHeader {
                     text: qsTr("Priority")
+                    visible: !page.diary
                 }
                 Card {
                     enabled: !page.readOnly
+                    visible: !page.diary
                     RowLayout {
                         spacing: 8
                         Layout.fillWidth: true

@@ -22,6 +22,8 @@ SwipeDelegate {
     required property string repeatAt
     required property int priority      // 0 low, 1 normal, 2 urgent
     required property bool carried      // a repeating todo's uncompleted day that moved on
+    // A diary entry: like a todo, but it cannot be completed.
+    required property bool diary
     // Days an uncompleted todo has been put off (see delay_days in model.py).
     required property int delayDays
     required property string location
@@ -219,8 +221,9 @@ SwipeDelegate {
             implicitWidth: 32
             implicitHeight: 32
             Layout.alignment: Qt.AlignTop
-            // A carried-over day can no longer be completed, nor a locked todo reopened.
-            enabled: !delegate.carried && !delegate.locked
+            // A carried-over day can no longer be completed, nor a diary entry, nor a locked todo
+            // reopened.
+            enabled: !delegate.carried && !delegate.locked && !delegate.diary
             onClicked: delegate.toggleDone()
 
             background: Item {
@@ -231,8 +234,16 @@ SwipeDelegate {
                     size: 20
                     color: "#FF9500"
                 }
+                // Diary entries never get a completion circle: a notebook marks them instead.
+                Icon {
+                    anchors.centerIn: parent
+                    visible: delegate.diary && !delegate.carried
+                    name: "book"
+                    size: 22
+                    color: "#8E8E93"
+                }
                 Rectangle {
-                    visible: !delegate.carried
+                    visible: !delegate.carried && !delegate.diary
                     anchors.centerIn: parent
                     width: 22
                     height: 22
@@ -316,6 +327,8 @@ SwipeDelegate {
                     IconButton {
                         id: priorityButton
                         objectName: "priorityButton"
+                        // A diary has no priority, repeat rule or alarm, so it gets none of these icons.
+                        visible: !delegate.diary
                         iconName: "flag"
                         iconColor: delegate.priorityColor
                         enabled: !delegate.locked
@@ -328,6 +341,7 @@ SwipeDelegate {
                     IconButton {
                         id: repeatButton
                         objectName: "repeatButton"
+                        visible: !delegate.diary
                         iconName: "repeat"
                         iconColor: delegate.repeatColor
                         enabled: !delegate.locked
@@ -336,6 +350,7 @@ SwipeDelegate {
                     }
                     IconButton {
                         objectName: "alarmButton"
+                        visible: !delegate.diary
                         iconName: delegate.alarmEnded ? "alarmOff" : "alarm"
                         iconColor: delegate.alarmColor
                         // No alarm on completed todos or carried-over days.

@@ -175,3 +175,44 @@ def test_migration_maps_urgent_to_priority_and_keeps_alarm_times(tmp_path):
     assert (u.priority, u.last_alarm) == (2, "07:15")
     assert (n.priority, n.last_alarm) == (1, None)
     r.close()
+
+def test_diary_entries_cannot_be_completed(repo):
+    t = repo.add("my day", diary=True)
+    assert repo.get(t.id).diary is True
+    assert repo.set_done(t.id, True) is False
+    assert repo.get(t.id).done is False
+
+
+def test_turning_a_todo_into_a_diary_clears_its_completion(repo):
+    t = repo.add("call", due_date="2026-12-05")
+    assert repo.set_done(t.id, True) is True
+    assert repo.update(t.id, "call", due_date="2026-12-05", diary=True) is True
+    got = repo.get(t.id)
+    assert (got.diary, got.done, got.done_date, got.done_at) == (True, False, None, None)
+
+def test_diary_has_no_alarm_repeat_or_priority(repo):
+    t = repo.add("day", due_date="2026-12-05", due_time="08:30", urgent=True, repeat=True,
+                 repeat_unit="day", repeat_every=2, priority=2, diary=True)
+    got = repo.get(t.id)
+    assert (got.due_date, got.due_time) == ("2026-12-05", None)
+    assert (got.repeat, got.repeat_unit, got.repeat_every) == (False, "day", 1)
+    assert (got.priority, got.urgent, got.last_alarm) == (1, False, None)
+
+
+def test_diary_rows_are_normalized_when_the_database_is_opened(tmp_path):
+    path = str(tmp_path / "todos.db")
+    r = TodoRepository(path)
+    t = r.add("day", due_date="2026-12-05")
+    r.close()
+    con = sqlite3.connect(path)
+    con.execute("UPDATE todos SET diary = 1, due_time = '08:30', repeat = 1, repeat_unit = 'hour',"
+                " repeat_every = 3, priority = 2, urgent = 1, last_alarm = '08:30' WHERE id = ?", (t.id,))
+    con.commit()
+    con.close()
+
+    r2 = TodoRepository(path)
+    got = r2.get(t.id)
+    r2.close()
+    assert (got.due_time, got.diary) == (None, True)
+    assert (got.repeat, got.repeat_unit, got.repeat_every) == (False, "day", 1)
+    assert (got.priority, got.urgent, got.last_alarm) == (1, False, None)

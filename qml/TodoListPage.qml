@@ -97,6 +97,8 @@ Page {
                 id: moreMenu
                 x: moreButton.width - width
                 y: moreButton.height
+                // Forget the item picked last time, so it is not highlighted again.
+                onAboutToShow: currentIndex = -1
 
                 MenuItem {
                     objectName: "listViewItem"
@@ -122,6 +124,7 @@ Page {
                     objectName: "sortMenu"
                     title: qsTr("Sort")
                     enabled: page.preferences !== null
+                    onAboutToShow: currentIndex = -1
 
                     MenuItem {
                         objectName: "sortCreatedItem"
@@ -173,6 +176,7 @@ Page {
                     objectName: "filterMenu"
                     title: qsTr("Filter")
                     enabled: page.viewMode === "list"
+                    onAboutToShow: currentIndex = -1
 
                     Repeater {
                         model: [
@@ -180,7 +184,8 @@ Page {
                             { value: "today", name: qsTr("Only today") },
                             { value: "earlier", name: qsTr("Only earlier") },
                             { value: "future", name: qsTr("Only future") },
-                            { value: "delayed", name: qsTr("Only delayed") }
+                            { value: "delayed", name: qsTr("Only delayed") },
+                            { value: "diary", name: qsTr("Only diary") }
                         ]
 
                         MenuItem {
@@ -210,11 +215,13 @@ Page {
                 Menu {
                     objectName: "moreSubMenu"
                     title: qsTr("More")
+                    onAboutToShow: currentIndex = -1
 
                     Menu {
                         objectName: "mottoMenu"
                         title: qsTr("Motto")
                         enabled: page.preferences !== null
+                        onAboutToShow: currentIndex = -1
 
                         MenuItem {
                             objectName: "setMottoItem"
@@ -245,6 +252,7 @@ Page {
                         id: languageMenu
                         objectName: "languageMenu"
                         title: qsTr("Language")
+                        onAboutToShow: currentIndex = -1
 
                         MenuItem {
                             objectName: "language_system"
@@ -324,8 +332,8 @@ Page {
         height: page.mottoShown ? mottoLabel.implicitHeight : 0
         visible: page.viewMode === "list"
 
-        // Centered in a warm gold, a guiding line rather than an alert; long mottos wrap to at
-        // most two (centered) lines.
+        // Centered in a warm gold, a guiding line rather than an alert; it may contain explicit line
+        // breaks (every line is centered) and long lines wrap.
         Label {
             id: mottoLabel
             objectName: "mottoLabel"
@@ -337,8 +345,6 @@ Page {
             color: "#B7791F"
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
-            maximumLineCount: 2
-            elide: Text.ElideRight
             leftPadding: 16
             rightPadding: 16
             topPadding: 4
@@ -377,6 +383,7 @@ Page {
             id: dayCalendar
             objectName: "dayCalendar"
             markers: page.todoModel.dueDays
+            diaryDays: page.todoModel.diaryDays
             lunar: page.lunarCalendar
             Layout.fillWidth: true
             onPicked: function(date) { selectedDate = date }
@@ -451,6 +458,7 @@ Page {
         objectName: "priorityMenu"
         property int todoId: -1
         property int current: 1
+        onAboutToShow: currentIndex = -1
 
         function openFor(id, priority, button) {
             todoId = id
@@ -682,6 +690,8 @@ Page {
         width: Math.max(240, Math.min(page.width - 32, 400))
         modal: true
         title: qsTr("Motto")
+        // Dialog does not size itself from a plain content item, so keep the editor height explicit.
+        contentHeight: mottoEditor.height
         onAccepted: {
             page.preferences.motto = mottoField.text
             page.preferences.mottoVisible = true
@@ -693,12 +703,50 @@ Page {
             mottoField.forceActiveFocus()
         }
 
-        TextField {
-            id: mottoField
-            objectName: "mottoField"
+        // Multi-line so Enter starts a new line; grows with the text and scrolls after a few lines.
+        Item {
+            id: mottoEditor
             width: parent.width
-            placeholderText: qsTr("Shown above the list view")
-            onAccepted: mottoDialog.accept()
+            height: Math.min(mottoField.implicitHeight, 140)
+
+            // The editor scrolls inside this frame, so the frame is drawn here instead of using the
+            // style's own text field background (which would be clipped with the text).
+            Rectangle {
+                anchors.fill: parent
+                color: "transparent"
+                border.width: 1
+                border.color: mottoField.activeFocus ? "#2196F3" : "#C7C7CC"
+                radius: 4
+            }
+
+            ScrollView {
+                id: mottoArea
+                anchors.fill: parent
+                anchors.margins: 1
+                clip: true
+
+                TextArea {
+                    id: mottoField
+                    objectName: "mottoField"
+                    width: mottoArea.availableWidth
+                    background: null
+                    wrapMode: TextEdit.Wrap
+                    leftPadding: 11
+                    rightPadding: 11
+                    topPadding: 7
+                    bottomPadding: 7
+                }
+            }
+
+            // Material's placeholder floats above the text; use a plain hint instead.
+            Label {
+                x: mottoField.leftPadding + 1
+                y: mottoField.topPadding + 1
+                text: qsTr("Shown above the list view")
+                font: mottoField.font
+                color: "#C7C7CC"
+                visible: mottoField.length === 0
+            }
         }
 
         footer: DialogButtonBox {

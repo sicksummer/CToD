@@ -20,7 +20,7 @@ from .storage import PRIORITY_NORMAL, REPEAT_LIMITS, Todo, TodoRepository
 
 # Keys used by QML for a todo's editable fields (see get()/save()).
 _FIELDS = ("title", "notes", "dueDate", "dueTime", "urgent", "repeat", "repeatUnit", "repeatEvery", "priority",
-           "location", "images")
+           "location", "images", "diary")
 # Repeat units that run on a fixed schedule within the day (see TodoListModel.roll_repeats).
 SHORT_UNITS = ("minute", "hour")
 _STAMP = "%Y-%m-%d %H:%M"
@@ -151,6 +151,7 @@ class TodoListModel(QAbstractListModel):
     RepeatUnitRole = Qt.UserRole + 21
     RepeatEveryRole = Qt.UserRole + 22
     RepeatAtRole = Qt.UserRole + 23
+    DiaryRole = Qt.UserRole + 24
 
     dueDaysChanged = Signal()
     trashChanged = Signal()
@@ -179,14 +180,21 @@ class TodoListModel(QAbstractListModel):
     testMode = Property(bool, _get_test_mode, _set_test_mode, notify=testModeChanged)
 
     def _get_due_days(self) -> Dict[str, bool]:
-        """"YYYY-MM-DD" of every day with todos -> whether all of that day's todos are done."""
+        """"YYYY-MM-DD" of every day with todos -> whether all of that day's todos are done.
+        Diary entries are not tasks, so they do not count (see diaryDays)."""
         days: Dict[str, bool] = {}
         for item in self._items:
-            if item.due_date:
+            if item.due_date and not item.diary:
                 days[item.due_date] = days.get(item.due_date, True) and item.done
         return days
 
     dueDays = Property("QVariantMap", _get_due_days, notify=dueDaysChanged)
+
+    def _get_diary_days(self) -> Dict[str, bool]:
+        """"YYYY-MM-DD" of every day with diary entries."""
+        return {item.due_date: True for item in self._items if item.due_date and item.diary}
+
+    diaryDays = Property("QVariantMap", _get_diary_days, notify=dueDaysChanged)
 
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self._items)
@@ -242,6 +250,8 @@ class TodoListModel(QAbstractListModel):
             return item.repeat_every
         if role == self.RepeatAtRole:
             return item.repeat_at or ""
+        if role == self.DiaryRole:
+            return item.diary
         return None
 
     def roleNames(self):
@@ -269,6 +279,7 @@ class TodoListModel(QAbstractListModel):
             self.RepeatUnitRole: QByteArray(b"repeatUnit"),
             self.RepeatEveryRole: QByteArray(b"repeatEvery"),
             self.RepeatAtRole: QByteArray(b"repeatAt"),
+            self.DiaryRole: QByteArray(b"diary"),
         }
 
     def _image_urls(self, todo: Todo) -> List[str]:
@@ -346,6 +357,7 @@ class TodoListModel(QAbstractListModel):
             "lastAlarm": t.last_alarm or "",
             "location": t.location,
             "images": self._image_urls(t),
+            "diary": t.diary,
         }
 
     def _store_images(self, urls) -> Tuple[List[str], List[str], List[int]]:
@@ -393,6 +405,7 @@ class TodoListModel(QAbstractListModel):
             else old.priority if old else PRIORITY_NORMAL,
             "location": (values["location"] or "").strip(),
             "images": names,
+            "diary": bool(values["diary"]),
         }
         if fields["repeat_unit"] == "year":
             fields["repeat_every"] = 1
@@ -465,7 +478,8 @@ class TodoListModel(QAbstractListModel):
         t = self._items[row]
         fields = dict(due_date=t.due_date, due_time=t.due_time, urgent=t.urgent, location=t.location,
                       images=t.images, repeat=t.repeat, priority=t.priority, repeat_unit=t.repeat_unit,
-                      repeat_every=t.repeat_every, repeat_from=t.repeat_from, repeat_at=t.repeat_at)
+                      repeat_every=t.repeat_every, repeat_from=t.repeat_from, repeat_at=t.repeat_at,
+                      diary=t.diary)
         fields.update(changes)
         if schedule:
             fields = self._with_schedule(t, fields, start)
@@ -532,7 +546,8 @@ class TodoListModel(QAbstractListModel):
         notes = drop_markers(align_notes(t.notes, len(t.images)), failed)
         fields = self._with_schedule(None, dict(
             due_date=day, due_time=due_time, urgent=t.urgent, location=t.location, images=names,
-            repeat=t.repeat, priority=t.priority, repeat_unit=t.repeat_unit, repeat_every=t.repeat_every))
+            repeat=t.repeat, priority=t.priority, repeat_unit=t.repeat_unit, repeat_every=t.repeat_every,
+            diary=t.diary))
         copy = self.add(t.title, notes, **fields)
         if copy is None:
             self._delete_images(names)
@@ -559,9 +574,13 @@ class TodoListModel(QAbstractListModel):
     @Slot(int, bool, result=bool)
     def setDone(self, todo_id, done):
         row = self._row_of(todo_id)
-        if row >= 0 and self._items[row].done == bool(done):
+        if row < 0:
+            return False
+        if self._items[row].diary and done:
+            return False  # a diary entry cannot be completed
+        if self._items[row].done == bool(done):
             return True  # nothing to change; keeps the completion / reopening time
-        if row >= 0 and self._locked(self._items[row]):
+        if self._locked(self._items[row]):
             return False
         return self._set_done(todo_id, done, reopened=not done)
 
@@ -668,7 +687,8 @@ class TodoListModel(QAbstractListModel):
         copy = self.add(item.title, notes, due_date=day,
                         due_time=item.due_time if day == item.due_date else None,
                         urgent=item.urgent, location=item.location, images=names,
-                        priority=item.priority, missed_days=item.missed_days, carried=not done)
+                        priority=item.priority, missed_days=item.missed_days, carried=not done,
+                        diary=item.diary)
         if copy is None:
             self._delete_images(names)
         elif done:
@@ -786,8 +806,9 @@ class TodoFilterModel(QSortFilterProxyModel):
     timeFilterChanged = Signal()
 
     SORT_MODES = ("created", "priority")
-    # "" (all), "today", "earlier", "future" (by the todo's day) or "delayed" (put off at least a day)
-    TIME_FILTERS = ("", "today", "earlier", "future", "delayed")
+    # "" (all), "today", "earlier", "future" (by the todo's day), "delayed" (put off at least a day)
+    # or "diary" (diary entries only)
+    TIME_FILTERS = ("", "today", "earlier", "future", "delayed", "diary")
 
     def __init__(self, source: TodoListModel, parent=None):
         super().__init__(parent)
@@ -877,6 +898,8 @@ class TodoFilterModel(QSortFilterProxyModel):
 
     def _accepts_time(self, index) -> bool:
         source = self.sourceModel()
+        if self._time_filter == "diary":
+            return source.data(index, TodoListModel.DiaryRole)
         if self._time_filter == "delayed":
             return source.data(index, TodoListModel.DelayDaysRole) > 0
         due = source.data(index, TodoListModel.DueDateRole)

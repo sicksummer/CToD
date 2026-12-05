@@ -294,6 +294,7 @@ ApplicationWindow {
                 objectName: "restoreMenu"
                 property int todoId: -1
                 property string dueDate: ""
+                onAboutToShow: currentIndex = -1
 
                 function openFor(item, id, date) {
                     todoId = id

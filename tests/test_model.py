@@ -370,3 +370,53 @@ def test_roll_repeats_keeps_completion_time_and_clears_reopening(model):
     assert (copy.done, copy.done_at) == (True, "2026-12-02 07:15")
     assert m._repo.get(done_id).done_at is None
     assert m._repo.get(reopened_id).reopened_at is None
+
+def test_diary_is_a_todo_that_cannot_be_completed(model):
+    model.save(-1, {"title": "journal", "dueDate": "2026-12-04", "diary": True})
+    todo_id = ids(model)[1]
+    assert model.data(model.index(1), TodoListModel.DiaryRole) is True
+    assert model.get(todo_id)["diary"] is True
+    assert model.setDone(todo_id, True) is False
+    assert model.data(model.index(1), TodoListModel.DoneRole) is False
+    # Changes that do not touch the flag keep it (they go through update()).
+    assert model.setPriority(todo_id, 2) is True
+    assert model.setReminder(todo_id, "2026-12-04", "08:00", False) is True
+    assert model.setRepeat(todo_id, True) is True
+    got = model.get(todo_id)
+    assert got["diary"] is True
+    # ... but a diary has no alarm, repeat rule or priority.
+    assert (got["dueTime"], got["repeat"], got["priority"]) == ("", False, 1)
+
+
+def test_saving_a_diary_drops_alarm_repeat_and_priority(model):
+    todo_id = model.save(-1, {"title": "day", "dueDate": "2026-12-04", "dueTime": "08:30",
+                              "repeat": True, "repeatUnit": "day", "repeatEvery": 2,
+                              "priority": 2, "diary": True})
+    got = model.get(todo_id)
+    assert (got["dueDate"], got["dueTime"]) == ("2026-12-04", "")
+    assert (got["repeat"], got["repeatEvery"], got["priority"]) == (False, 1, 1)
+
+
+def test_saving_a_todo_as_diary_clears_its_completion(model):
+    todo_id = model.save(-1, {"title": "x", "dueDate": "2099-01-01"})
+    assert model.setDone(todo_id, True) is True
+    data = model.get(todo_id)
+    data["diary"] = True
+    assert model.save(todo_id, data) == todo_id
+    row = ids(model).index(todo_id)
+    assert model.get(todo_id)["diary"] is True
+    assert model.data(model.index(row), TodoListModel.DoneRole) is False
+
+
+def test_diary_days_and_diary_filter(model):
+    model.save(-1, {"title": "journal", "dueDate": "2026-12-10", "diary": True})
+    model.save(-1, {"title": "task", "dueDate": "2026-12-10"})
+    model.save(-1, {"title": "undated diary", "diary": True})
+    assert model.diaryDays == {"2026-12-10": True}
+    # Diary entries are not tasks: they do not make the day's dot red.
+    assert model.dueDays == {"2026-12-10": False}
+
+    proxy = TodoFilterModel(model)
+    proxy.timeFilter = "diary"
+    assert [proxy.data(proxy.index(r, 0), TodoListModel.TitleRole)
+            for r in range(proxy.rowCount())] == ["journal", "undated diary"]
