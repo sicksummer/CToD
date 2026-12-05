@@ -1,17 +1,22 @@
 package org.ctod.ctod;
 
+import android.app.NotificationManager;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.FileObserver;
+import android.provider.Settings;
 import android.util.Log;
 
 import org.kivy.android.PythonActivity;
 
 /**
  * The launcher activity: python-for-android starts Python here (see PythonActivity), and this
- * subclass additionally keeps the reminder alarms in sync and asks for the notification
- * permission on Android 13+.
+ * subclass additionally keeps the reminder alarms in sync and asks for the permissions the alarm
+ * needs (notifications on Android 13+, full-screen notifications on Android 14+).
  */
 public class CtodActivity extends PythonActivity {
 
@@ -25,6 +30,9 @@ public class CtodActivity extends PythonActivity {
         ReminderScheduler.sync(this);
         watchReminders();
         requestNotificationPermission();
+        requestFullScreenPermission();
+        // Opening the app is an answer to the reminder; stop a ringtone that is still playing.
+        ReminderRingService.stop(this);
     }
 
     @Override
@@ -76,6 +84,32 @@ public class CtodActivity extends PythonActivity {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
         } catch (Exception e) {
             Log.w(TAG, "cannot request the notification permission: " + e);
+        }
+    }
+
+    /**
+     * Android 14+ shows the alarm screen over the lock screen only when the user allowed
+     * full-screen notifications; send them to that settings page once, instead of letting the
+     * alarm silently degrade to a heads-up notification.
+     */
+    private void requestFullScreenPermission() {
+        if (Build.VERSION.SDK_INT < 34) {
+            return;
+        }
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager == null || manager.canUseFullScreenIntent()) {
+            return;
+        }
+        SharedPreferences prefs = getSharedPreferences("ctod-reminders", MODE_PRIVATE);
+        if (prefs.getBoolean("fullScreenAsked", false)) {
+            return;
+        }
+        prefs.edit().putBoolean("fullScreenAsked", true).apply();
+        try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            Log.w(TAG, "cannot open the full-screen notification settings: " + e);
         }
     }
 }

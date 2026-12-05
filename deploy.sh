@@ -273,14 +273,20 @@ spec.read("buildozer.spec", encoding="utf-8")
 app = spec["app"]
 app["version"] = version
 # Java sources: the activity subclass (alarm scheduling, notification permission) and the
-# alarm/notification code it uses.
+# reminder code it uses (alarm scheduling, ringing service, notification).
 app["android.add_src"] = "android/src"
 app["android.entrypoint"] = "org.ctod.ctod.CtodActivity"
 
 permissions = [p.strip() for p in app.get("android.permissions", "").split(",") if p.strip()]
 for extra in ("android.permission.POST_NOTIFICATIONS",
               "android.permission.SCHEDULE_EXACT_ALARM",
-              "android.permission.USE_EXACT_ALARM"):
+              "android.permission.USE_EXACT_ALARM",
+              # the reminder rings from a media-playback foreground service
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+              # the alarm screen opens over the lock screen, and the alarm vibrates
+              "android.permission.USE_FULL_SCREEN_INTENT",
+              "android.permission.VIBRATE"):
     if extra not in permissions:
         permissions.append(extra)
 app["android.permissions"] = ", ".join(permissions)
@@ -297,10 +303,11 @@ EOF
     echo "Version:                $VERSION (buildozer.spec)"
 }
 
-# python-for-android cannot declare a <receiver> in the manifest (extra_manifest_xml ends up
-# inside <manifest>, extra_manifest_application_arguments only adds attributes) and it resets its
-# own checkout on every run, so the receiver is added to the generated manifest afterwards and
-# gradle is run again on the result (incremental, well under a minute).
+# python-for-android cannot declare a <receiver> or an extra <service> in the manifest
+# (extra_manifest_xml ends up inside <manifest>, extra_manifest_application_arguments only adds
+# attributes) and it resets its own checkout on every run, so the reminder components are added to
+# the generated manifest afterwards and gradle is run again on the result (incremental, well under
+# a minute).
 add_reminder_receiver() {
     local android_arch="$ARCH"
     if [[ "$android_arch" == aarch64 ]]; then
@@ -313,33 +320,64 @@ add_reminder_receiver() {
     fi
     local changed
     changed="$("$PYTHON" - "$dist" <<'EOF'
+import re
 import sys
 from pathlib import Path
 
-receiver = (
+components = (
+    '        <activity android:name="org.ctod.ctod.ReminderAlarmActivity"\n'
+    '                  android:exported="false"\n'
+    '                  android:excludeFromRecents="true"\n'
+    '                  android:launchMode="singleInstance"\n'
+    '                  android:showWhenLocked="true"\n'
+    '                  android:turnScreenOn="true"\n'
+    '                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />\n'
+    '        <activity android:name="org.ctod.ctod.MapLinkActivity"\n'
+    '                  android:exported="true"\n'
+    '                  android:excludeFromRecents="true"\n'
+    '                  android:noHistory="true"\n'
+    '                  android:theme="@android:style/Theme.Translucent.NoTitleBar">\n'
+    '            <intent-filter>\n'
+    '                <action android:name="android.intent.action.VIEW" />\n'
+    '                <category android:name="android.intent.category.DEFAULT" />\n'
+    '                <category android:name="android.intent.category.BROWSABLE" />\n'
+    '                <data android:scheme="ctod-map" />\n'
+    '            </intent-filter>\n'
+    '        </activity>\n'
     '        <receiver android:name="org.ctod.ctod.ReminderReceiver"\n'
     '                  android:exported="false" />\n'
+    '        <service android:name="org.ctod.ctod.ReminderRingService"\n'
+    '                 android:foregroundServiceType="mediaPlayback"\n'
+    '                 android:exported="false" />\n'
 )
+# Drop the components of an earlier run (or run again); the manifest may be regenerated.
+existing = re.compile(
+    r'\s*<activity android:name="org\.ctod\.ctod\.ReminderAlarmActivity".*?</activity>'
+    r'|\s*<activity android:name="org\.ctod\.ctod\.MapLinkActivity".*?</activity>'
+    r'|\s*<receiver android:name="org\.ctod\.ctod\.ReminderReceiver".*?/>'
+    r'|\s*<service android:name="org\.ctod\.ctod\.ReminderRingService".*?/>',
+    re.S)
 root = Path(sys.argv[1])
 changed = False
 for name in ("AndroidManifest.xml", "src/main/AndroidManifest.xml"):
     path = root / name
     text = path.read_text(encoding="utf-8")
-    if "ReminderReceiver" in text:
+    text = existing.sub("", text)
+    if components in text:
         continue
     index = text.rfind("</application>")
     if index < 0:
         sys.exit(f"no </application> in {path}")
-    path.write_text(text[:index] + receiver + text[index:], encoding="utf-8")
+    path.write_text(text[:index] + components + text[index:], encoding="utf-8")
     changed = True
 print("changed" if changed else "unchanged")
 EOF
-)" || die "cannot add the reminder receiver to the manifest"
+)" || die "cannot add the reminder components to the manifest"
     if [[ "$changed" != changed ]]; then
         return
     fi
 
-    echo "==> Adding the reminder receiver and repackaging"
+    echo "==> Adding the reminder receiver and ringing service, repackaging"
     local task=assembleDebug ext=apk
     if [[ "$ANDROID_MODE" == release ]]; then
         task=bundleRelease ext=aab

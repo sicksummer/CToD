@@ -10,6 +10,7 @@ import logging
 import os
 import sys
 from datetime import date, datetime, time
+from functools import partial
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -26,7 +27,10 @@ LEGACY_APP_ID = "TodoApp.TodoApp"  # used before the app was renamed
 
 
 def is_android() -> bool:
-    """Android runs the Linux build of Python; python-for-android sets ANDROID_ARGUMENT."""
+    """Android: sys.platform is "android" since Python 3.13 (PEP 738); builds made by
+    python-for-android before that report "linux" with ANDROID_ARGUMENT in the environment."""
+    if sys.platform == "android":
+        return True
     return sys.platform == "linux" and "ANDROID_ARGUMENT" in os.environ
 
 
@@ -300,7 +304,9 @@ def create_notifier(icon: str = "", data_dir: Optional[Path] = None) -> Notifier
         if data_dir is None:
             log.warning("no data folder for the reminder schedule; reminders disabled")
             return Notifier()
-        factories["linux"] = lambda: AndroidNotifier(data_dir)
+        android = partial(AndroidNotifier, data_dir)
+        factories["android"] = android
+        factories["linux"] = android  # python-for-android builds before CPython 3.13
     factory = factories.get(sys.platform)
     if factory is None:
         return Notifier()

@@ -49,7 +49,7 @@ CToD 是一个用 PySide6 + QtQuick/QML 编写的待办事项应用，界面参�
   - 每行都有“重复”图标，颜色表示类型：每 N 分钟紫色、每 N 小时橙色、每 N 天蓝色、每年绿色，关闭为浅灰；鼠标悬停显示规则（如“重复: 每 2 小时”）。点击图标弹出“重复”窗口，可开关重复、选择类型和数值，“完成”后生效。
   - 每行都有闹钟图标：闹钟开启且未到时间为绿色，关闭或已过时间为浅灰；鼠标悬停显示日期和时间。点击开启的闹钟即关闭；点击关闭的闹钟弹出时间选择窗口（默认为上次的闹钟时间，没有则为当前时间），“完成”后在任务当天（没有日期的任务为今天）的该时间开启闹钟；所选时间已过时（包括日期在今天之前的任务）提示“该时间已过，不能设置”，“完成”不可点。
   - 任务标记完成后闹钟即取消（即使还没到时间），图标显示为带斜杠的闹钟，且不能点击；“已顺延”的往日记录同样不能设置闹钟。
-  - 有位置时在时间标签（今天/之前/未来）前显示导航图标，点击后发起到该位置的驾车导航：打开高德地图路线（Windows 为浏览器网页，手机上为高德 App）。位置是地址时先通过高德搜索得到坐标；搜不到或没有 Key 时改为打开高德搜索。
+  - 有位置时在时间标签（今天/之前/未来）前显示导航图标，点击后发起到该位置的驾车导航：打开高德地图路线（Windows 为浏览器网页，Android 上直接打开高德 App 的路线规划）。位置是地址时先通过高德搜索得到坐标；搜不到或没有 Key 时改为打开高德搜索。
 - 到时间弹出系统提醒（见“提醒”一节）。
 - 右上角 “•••” 菜单：列表视图 / 日期视图；排序（按创建时间 / 按紧急程度，并可选方向：最早在前 / 最新在前，或最紧急在前 / 最不急在前；两个视图都生效，会记住）；筛选（仅列表视图：全部 / 仅今天 / 仅之前 / 仅未来 / 仅拖延，按任务日期判断，没有日期的任务只在“全部”和“仅拖延”中出现；不保存，重启后为全部）；显示/隐藏已完成（只在日期视图中出现）；“更多”：座右铭（设置… / 显示或隐藏）、垃圾箱、高德地图 Key…、语言（跟随系统 / 简体中文 / English）、关于。
 
@@ -149,7 +149,7 @@ todo_app/
 │   └── maps.js              # 解析位置中的“纬度, 经度”文字
 ├── i18n/                    # 翻译：todo_zh_CN.ts（源文件）、todo_zh_CN.qm（编译结果）、translations.qrc
 ├── res/                     # 应用图标：wawaj.png（原图）、wawaj.ico（Windows）、ios/（iOS）、android/（Android）、make_icons.py
-├── android/src/org/ctod/ctod/  # Android 提醒：CtodActivity（同步闹钟）、ReminderScheduler、ReminderReceiver
+├── android/src/org/ctod/ctod/  # Android 提醒（CtodActivity、ReminderScheduler、ReminderReceiver、ReminderRingService、ReminderAlarmActivity）和地图跳转（MapLinkActivity）
 ├── tests/                   # pytest 单元测试
 ├── deploy.sh                # 打包脚本：Windows（默认）/ Android / iOS
 ├── pysidedeploy.spec        # pyside6-deploy / pyside6-android-deploy / pyside6-ios-deploy 配置
@@ -378,11 +378,13 @@ adb install -r CToD-*-arm64-v8a-debug.apk
 - 文件选择器是 Android 原生对话框，可能返回 `content://` URI；`ImageStore` 已使用 `QFile` 复制这类图片，需在真机上验证。
 - 提醒（闹钟）由 `android/src/org/ctod/ctod` 中的 Java 代码实现，不经过 Python：
   - `AndroidNotifier`（`todo/reminders.py`）把提醒表写到数据目录下的 `reminders.json`，`CtodActivity` 在启动、回到前台和这个文件变化时（`FileObserver`）调用 `ReminderScheduler.sync()`，用 `AlarmManager.setAlarmClock` 建立精确闹钟。
-  - 闹钟到点后发送广播给 `ReminderReceiver`，由它直接发出通知（不启动 Activity、不启动服务、不启动 Python）。
-  - 用广播而不是服务：Android 8+ 不允许后台应用启动服务，Android 12+ 也不允许把服务提升为前台服务，而广播可以被送到没有运行的 App。
-  - `python-for-android` 无法在清单里声明 `<receiver>`（`extra_manifest_xml` 落在 `<manifest>` 里，`extra_manifest_application_arguments` 只能加属性），且它在每次构建时会 `git reset --hard`，所以 `deploy.sh` 在 buildozer 生成完清单后插入 `<receiver>`，再用 gradle 增量重新打包一次（`add_reminder_receiver`）。
-  - 需要 `POST_NOTIFICATIONS`（Android 13+）和 `SCHEDULE_EXACT_ALARM`/`USE_EXACT_ALARM`；没有精确闹钟权限时退化为 `setAndAllowWhileIdle`。
+  - 闹钟到点后发送广播给 `ReminderReceiver`，它启动 `ReminderRingService`（`mediaPlayback` 类型的前台服务）**循环播放系统闹钟铃声 + 持续震动**，并挂上全屏提醒界面 `ReminderAlarmActivity`（`setFullScreenIntent`，锁屏上显示、点亮屏幕）。停止方式：全屏界面或通知上的「停止」、打开 CToD；「稍后提醒 5 分钟」会停铃、撤掉通知并在 5 分钟后重响。无人处理时最多响 10 分钟（安全上限），停下后保留一条可关闭的静音通知。
+  - 用广播 + 前台服务而不是直接用通知：Android 8+ 不允许后台应用启动普通服务，通知渠道的声音只响一次（不能循环），而前台服务才能保证后台进程不被冻结、铃声持续。闹钟用的是 `setAlarmClock`，系统允许它在后台启动前台服务；万一被系统拒绝，`ReminderReceiver` 会退回发一条使用闹钟铃声渠道的通知（响一次）。
+  - `python-for-android` 无法在清单里声明 `<receiver>`/`<service>`/`<activity>`（`extra_manifest_xml` 落在 `<manifest>` 里，`extra_manifest_application_arguments` 只能加属性），且它在每次构建时会 `git reset --hard`，所以 `deploy.sh` 在 buildozer 生成完清单后插入需要的组件，再用 gradle 增量重新打包一次（`add_reminder_receiver`）。
+  - 需要的权限：`POST_NOTIFICATIONS`（Android 13+）、`SCHEDULE_EXACT_ALARM`/`USE_EXACT_ALARM`、`FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_MEDIA_PLAYBACK`、`USE_FULL_SCREEN_INTENT`、`VIBRATE`。Android 14+ 的全屏通知是一项“特殊权限”，没有授予时系统只弹横幅（不会全屏），`CtodActivity` 会在首次启动时跳转该设置页一次。没有精确闹钟权限时退化为 `setAndAllowWhileIdle`（可能不准时）。
+  - 与系统闹钟的区别：它走的是系统闹钟 API，所以状态栏有闹钟图标、出现在“下一个闹钟”里、Doze 下也准点；但**不会**出现在「时钟」App 的闹钟列表里（那是时钟 App 私有数据，没有公开写入 API）。铃声用的是系统的闹钟提示音，音量取“闹钟”音量；静音/DND 下要穿透需另行授予免打扰例外。
   - 国内 ROM（MIUI/HyperOS 等）会冻结后台应用并缓存普通闹钟（logcat 里是 `GreezeManager: cached alarm!`），所以用 `setAlarmClock`；若仍收不到，请在系统设置中给 CToD 打开“自启动”、把省电策略设为“无限制”，并允许通知。
+- 导航图标 / “在地图中打开”在 Android 上用 `MapLinkActivity` 把高德 App 直接拉起来（`androidamap://route/plan`、`androidamap://viewMap`、`androidamap://keywordNavi`，并 `setPackage("com.autonavi.minimap")`）；没装高德时回退到高德的网页。之所以要 Java 中转：Qt 只能把 URL 交给系统（于是进了浏览器 Edge/Chrome），而 `QUrl` 会把 host 小写化，高德的端点 `viewMap`/`keywordNavi` 又是大小写敏感的，`openUrl` 也没法指定包名。Python 只发 `ctod-map://navigate|show|search?...`。
 - 地图、定位、返回键和图片选择尚未在 Android 真机上验证；如果地图空白，先检查生成工程的 `libs` 中是否包含 `geoservices` 插件。
 - WSL2 内无法直接访问 Windows 的 USB 设备：可在 Windows 侧执行 `adb install`（把 APK 从 WSL 拷贝出来），或用 usbipd-win / Wi-Fi adb。
 

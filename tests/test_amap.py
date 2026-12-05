@@ -127,3 +127,52 @@ def test_search_falls_back_to_geocoding_over_http1(qapp, settings):
         ("/v3/place/text", ["k"]), ("/v3/geocode/geo", ["k"])]
     # Qt 6.10's HTTP/2 drops the whole connection after an aborted request.
     assert all(r.attribute(QNetworkRequest.Attribute.Http2AllowedAttribute) is False for r in network.requests)
+
+
+@pytest.fixture
+def android(monkeypatch, settings):
+    """Pretend to run on Android; make(installed=...) returns the service and the opened URLs."""
+    monkeypatch.setattr("todo.amap.is_android", lambda: True)
+
+    def make(installed=True):
+        opened = []
+
+        def open_url(url):
+            # The encoded form: what Qt hands to the platform (toString() would decode the text).
+            opened.append(bytes(url.toEncoded()).decode())
+            return installed  # False: no app handles the scheme, the web link is used
+
+        return AmapService(settings, open_url=open_url), opened
+
+    return make
+
+
+def test_android_navigation_uses_the_amap_app(qapp, android):
+    service, opened = android()
+    service.navigate("31.23356, 121.50552")  # WGS-84 text, GCJ-02 in the link
+    lat, lon = wgs84_to_gcj02(31.23356, 121.50552)
+    # MapLinkActivity (android/src) turns this into the AMap app's intent.
+    assert opened == [f"ctod-map://navigate?lat={lat:.6f}&lon={lon:.6f}"]
+
+
+def test_android_show_point_uses_the_already_converted_coordinates(qapp, android):
+    service, opened = android()
+    service.openInMaps("31.23356, 121.50552")
+    lat, lon = wgs84_to_gcj02(31.23356, 121.50552)
+    assert opened == [f"ctod-map://show?lat={lat:.6f}&lon={lon:.6f}"]
+
+
+def test_android_falls_back_to_the_web_link_without_the_app(qapp, android):
+    service, opened = android(installed=False)
+    service.openInMaps("31.23356, 121.50552")
+    lat, lon = wgs84_to_gcj02(31.23356, 121.50552)
+    # The coordinates are already GCJ-02, so the web link must not convert them again.
+    assert opened[-1].startswith(f"https://uri.amap.com/marker?position={lon:.6f},{lat:.6f}")
+    assert "coordinate=gcj02" in opened[-1]
+
+
+def test_android_address_navigation_falls_back_to_the_app_search(qapp, android):
+    service, opened = android()
+    service.navigate("西湖")  # no key: the app's own keyword search (deferred to the event loop)
+    assert wait_for(lambda: opened)
+    assert opened == ["ctod-map://search?keyword=%E8%A5%BF%E6%B9%96"]

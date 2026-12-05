@@ -11,12 +11,15 @@ import logging
 import math
 import os
 import re
+from functools import partial
 from typing import Callable, Dict, Optional, Tuple
 from urllib.parse import quote
 
 from PySide6.QtCore import Property, QObject, QSettings, QStandardPaths, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+
+from .reminders import is_android
 
 log = logging.getLogger(__name__)
 
@@ -163,7 +166,7 @@ def _point(lat: float, lon: float, name: str = "") -> str:
 
 
 def navigation_url(lat: float, lon: float, name: str = "") -> str:
-    """Driving directions from the current location to a GCJ-02 point (opens the AMap app on phones)."""
+    """Driving directions from the current location to a GCJ-02 point, as a web page."""
     return "https://uri.amap.com/navigation?" + _query(
         {"to": _point(lat, lon, name), "mode": "car", "src": SOURCE, "callnative": "1"})
 
@@ -176,6 +179,26 @@ def marker_url(lat: float, lon: float, coordinate: str = "wgs84") -> str:
 def search_url(keyword: str) -> str:
     return "https://uri.amap.com/search?" + _query(
         {"keyword": keyword.strip(), "src": SOURCE, "callnative": "1"})
+
+
+# The AMap app's own URI API (lbs.amap.com/api/uri-api) is camelCase and needs the app's package
+# name, neither of which Qt can send: QUrl lowercases the host, and openUrl has no package. So the
+# parameters go to MapLinkActivity (android/src), which builds the intent. Its scheme is ours, so
+# QUrl leaves the (lowercase) host alone.
+MAP_LINK_SCHEME = "ctod-map"
+
+
+def map_link_url(kind: str, params: Dict[str, str]) -> str:
+    """Android: a link to MapLinkActivity; "navigate", "show" (a point) or "search" (keyword)."""
+    return f"{MAP_LINK_SCHEME}://{kind}?" + _query(params)
+
+
+def _point_params(lat: float, lon: float, name: str = "") -> Dict[str, str]:
+    """MapLinkActivity parameters for a GCJ-02 point."""
+    params = {"lat": f"{lat:.6f}", "lon": f"{lon:.6f}"}
+    if name:
+        params["name"] = re.sub(r"\s*,\s*", " ", name).strip()
+    return params
 
 
 def tile_cache_directory() -> str:
@@ -262,22 +285,40 @@ class AmapService(QObject):
         place = place.strip()
         coordinate = parse_coordinate(place)
         if coordinate is not None:
-            self._open(navigation_url(*wgs84_to_gcj02(*coordinate)))
+            lat, lon = wgs84_to_gcj02(*coordinate)
+            self._open_maps(partial(map_link_url, "navigate", _point_params(lat, lon)),
+                            partial(navigation_url, lat, lon))
             return
-
         def found(status: str, label: str, lat: float, lon: float) -> None:
-            self._open(navigation_url(lat, lon, place) if status == "ok" else search_url(place))
+            if status == "ok":
+                self._open_maps(partial(map_link_url, "navigate", _point_params(lat, lon, place)),
+                                partial(navigation_url, lat, lon, place))
+            else:
+                self._open_maps(partial(map_link_url, "search", {"keyword": place}),
+                                partial(search_url, place))
 
         self._find(place, found)
 
     @Slot(str)
     def openInMaps(self, place: str) -> None:
         coordinate = parse_coordinate(place)
-        self._open(marker_url(*coordinate) if coordinate is not None else search_url(place))
+        if coordinate is not None:
+            lat, lon = wgs84_to_gcj02(*coordinate)
+            self._open_maps(partial(map_link_url, "show", _point_params(lat, lon)),
+                            partial(marker_url, lat, lon, "gcj02"))
+        else:
+            self._open_maps(partial(map_link_url, "search", {"keyword": place}),
+                            partial(search_url, place))
 
     def _new_id(self) -> int:
         self._next_id += 1
         return self._next_id
+
+    def _open_maps(self, app_link: Callable[[], str], web_url: Callable[[], str]) -> None:
+        """Android: MapLinkActivity, which starts the AMap app; other platforms: the web link."""
+        if is_android() and self._open_url(QUrl(app_link())):
+            return
+        self._open_url(QUrl(web_url()))
 
     def _open(self, url: str) -> None:
         self._open_url(QUrl(url))

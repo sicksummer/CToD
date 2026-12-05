@@ -117,6 +117,21 @@
         <translation>无法获取当前位置</translation>
     </message>
     <message>
+        <location filename="../qml/MapPicker.qml" line="48"/>
+        <source>Turn on location services in the system settings, then try again</source>
+        <translation>请先在系统设置中打开“位置信息”，然后重试</translation>
+    </message>
+    <message>
+        <location filename="../qml/MapPicker.qml" line="50"/>
+        <source>CToD is not allowed to use the location; allow it in the system settings</source>
+        <translation>CToD 没有定位权限，请在系统设置中允许</translation>
+    </message>
+    <message>
+        <location filename="../qml/MapPicker.qml" line="52"/>
+        <source>No location yet; try again where the sky is visible</source>
+        <translation>还没有定位结果，请到能看到天空的地方重试</translation>
+    </message>
+    <message>
         <location filename="../qml/MapPicker.qml" line="49"/>
         <source>Address lookup failed</source>
         <translation>地址查找失败</translation>

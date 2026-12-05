@@ -1,68 +1,47 @@
 package org.ctod.ctod;
 
-import android.app.Notification;
-import android.app.NotificationManager;
-import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.util.Log;
 
 /**
- * Posts the reminder notification when the AlarmManager alarm scheduled by
- * {@link ReminderScheduler} fires.
+ * Starts the ringing when the AlarmManager alarm scheduled by {@link ReminderScheduler} fires, and
+ * handles the "snooze" action of the alarm notification.
  *
- * A receiver rather than a service: Android 8+ refuses to start a background service (and
- * Android 12+ refuses to promote one to a foreground service) from an alarm, while a broadcast
- * is delivered to an app that is not running. This is why {@code ReminderReceiver} is declared
- * by deploy.sh (see patch_p4a_manifest_template) - python-for-android has no option for it.
+ * A broadcast receiver is the entry point because a broadcast is delivered to an app that is not
+ * running (Android 8+ refuses to start a plain background service from an alarm). The alarm is an
+ * alarm-clock alarm, which is allowed to start a foreground service - that is what
+ * {@link ReminderRingService} does, so it can ring like a clock alarm.
  *
- * The notification is only shown when the app has POST_NOTIFICATIONS (Android 13+); the alarm
- * still fires without it.
+ * {@code ReminderReceiver}, {@code ReminderRingService} and {@code ReminderAlarmActivity} are
+ * declared in the manifest by deploy.sh (see add_reminder_receiver): python-for-android has no
+ * option for extra components.
  */
 public class ReminderReceiver extends BroadcastReceiver {
 
-    private static final String CHANNEL_ID = "ctod-reminders";
+    static final String ACTION_SNOOZE = "org.ctod.ctod.action.SNOOZE";
+    private static final long SNOOZE_MS = 5 * 60 * 1000;
+
+    private static final String TAG = "CToD";
 
     @Override
     public void onReceive(Context context, Intent intent) {
         try {
-            ReminderScheduler.ensureChannel(context);
-            NotificationManager manager = (NotificationManager)
-                    context.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (manager == null) {
+            ReminderNotifications.ensureChannels(context);
+            if (ACTION_SNOOZE.equals(intent.getAction())) {
+                ReminderRingService.cancel(context);
+                ReminderNotifications.cancel(context, intent.getIntExtra("id", 0));
+                ReminderScheduler.snooze(context, intent, SNOOZE_MS);
                 return;
             }
-            int id = intent.getIntExtra("id", 0);
-            manager.notify(id, build(context, intent, id));
+            Intent ring = new Intent(context, ReminderRingService.class);
+            ring.putExtras(intent);
+            context.startForegroundService(ring);
         } catch (Exception e) {
-            // a failed notification must not crash the app
-            android.util.Log.w("CToD", "cannot post reminder: " + e);
+            // Never let a reminder crash the app; a notification is better than nothing.
+            Log.w(TAG, "cannot start the ringing service: " + e);
+            ReminderNotifications.post(context, intent);
         }
-    }
-
-    private static Notification build(Context context, Intent intent, int id) {
-        String title = intent.getStringExtra("title");
-        String body = intent.getStringExtra("body");
-        if (title == null || title.isEmpty()) {
-            title = "CToD";
-        }
-        if (body == null) {
-            body = "";
-        }
-
-        Notification.Builder builder = new Notification.Builder(context, CHANNEL_ID);
-        builder.setContentTitle(title)
-                .setContentText(body)
-                .setStyle(new Notification.BigTextStyle().bigText(body))
-                .setSmallIcon(android.R.drawable.ic_popup_reminder)
-                .setAutoCancel(true);
-        Intent launch = context.getPackageManager().getLaunchIntentForPackage(
-                context.getPackageName());
-        if (launch != null) {
-            launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            builder.setContentIntent(PendingIntent.getActivity(context, id, launch,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
-        }
-        return builder.build();
     }
 }

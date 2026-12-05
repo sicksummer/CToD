@@ -1,8 +1,6 @@
 package org.ctod.ctod;
 
 import android.app.AlarmManager;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
@@ -24,30 +22,24 @@ import java.util.Set;
  *
  * The Python side (todo/reminders.py, AndroidNotifier) writes the reminders it wants to be
  * notified about; this class turns them into alarms that start {@link ReminderReceiver},
- * which posts the notification, so reminders also fire while the app is not running.
+ * which rings through {@link ReminderRingService}, so reminders also fire while the app is not
+ * running.
  */
 final class ReminderScheduler {
 
     private static final String TAG = "CToD";
     private static final String FILE_NAME = "reminders.json";
-    private static final String CHANNEL_ID = "ctod-reminders";
     private static final String PREFS_NAME = "ctod-reminders";
     private static final String PREFS_SCHEDULED = "scheduled";
+    /** Keeps snooze alarms out of the id range used by reminders.json (see {@link #snooze}). */
+    private static final int SNOOZE_OFFSET = 1_000_000;
 
     private ReminderScheduler() {
     }
 
-    /** Notification channel for reminders; harmless to call repeatedly. */
+    /** Notification channels for reminders; harmless to call repeatedly. */
     static void ensureChannel(Context context) {
-        NotificationManager manager =
-                (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (manager == null || manager.getNotificationChannel(CHANNEL_ID) != null) {
-            return;
-        }
-        NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID, "CToD reminders", NotificationManager.IMPORTANCE_HIGH);
-        channel.setDescription("Reminders for todos with an alarm");
-        manager.createNotificationChannel(channel);
+        ReminderNotifications.ensureChannels(context);
     }
 
     /** Re-reads reminders.json and schedules/cancels alarms so they match the file. */
@@ -98,6 +90,25 @@ final class ReminderScheduler {
         // ordinary alarms instead of firing them (logcat: "GreezeManager: cached alarm!").
         AlarmManager.AlarmClockInfo info = new AlarmManager.AlarmClockInfo(time, showIntent(context));
         manager.setAlarmClock(info, pending);
+    }
+
+    /**
+     * Rings the same reminder again after the given delay ("snooze"). The alarm uses its own
+     * request code, so a sync with reminders.json (which only knows the todo's own id) does not
+     * cancel it.
+     */
+    static void snooze(Context context, Intent reminder, long delayMs) {
+        AlarmManager manager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (manager == null) {
+            return;
+        }
+        int id = reminder.getIntExtra("id", 0);
+        long when = System.currentTimeMillis() + delayMs;
+        Intent intent = new Intent(context, ReminderReceiver.class);
+        intent.putExtras(reminder);
+        PendingIntent pending = PendingIntent.getBroadcast(context, id + SNOOZE_OFFSET, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        manager.setAlarmClock(new AlarmManager.AlarmClockInfo(when, showIntent(context)), pending);
     }
 
     /** Opened when the user taps the alarm icon the system shows for alarm clock alarms. */

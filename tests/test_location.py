@@ -1,13 +1,13 @@
 import pytest
 from PySide6.QtCore import QDateTime, QObject, Signal
-from PySide6.QtPositioning import QGeoCoordinate, QGeoPositionInfo
+from PySide6.QtPositioning import QGeoCoordinate, QGeoPositionInfo, QGeoPositionInfoSource
 
 from todo.location import LocationService
 
 
 class FakeSource(QObject):
     positionUpdated = Signal(object)
-    errorOccurred = Signal(int)
+    errorOccurred = Signal(object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -35,7 +35,7 @@ def make(qapp):
         service = LocationService(lambda ctx, cb: cb(granted), create_source, geocode)
         events = []
         service.located.connect(lambda text: events.append(("located", text)))
-        service.failed.connect(lambda: events.append(("failed",)))
+        service.failed.connect(lambda reason: events.append(("failed", reason)))
         return service, sources, events
 
     return make
@@ -61,18 +61,24 @@ def test_coordinates_when_no_address(make, geocode):
     assert events == [("located", "31.23042, 121.47370")]
 
 
-@pytest.mark.parametrize("kwargs", [dict(granted=False), dict(source=False)])
-def test_fails_without_permission_or_source(make, kwargs):
+@pytest.mark.parametrize("kwargs, reason", [(dict(granted=False), "permission"),
+                                            (dict(source=False), "unknown")])
+def test_fails_without_permission_or_source(make, kwargs, reason):
     service, _, events = make(**kwargs)
     service.locate()
-    assert events == [("failed",)] and not service.busy
+    assert events == [("failed", reason)] and not service.busy
 
 
-def test_fails_on_position_error(make):
+@pytest.mark.parametrize("error, reason", [
+    (QGeoPositionInfoSource.Error.ClosedError, "disabled"),  # location services switched off
+    (QGeoPositionInfoSource.Error.AccessError, "permission"),
+    (QGeoPositionInfoSource.Error.UpdateTimeoutError, "timeout"),
+])
+def test_fails_on_position_error(make, error, reason):
     service, sources, events = make()
     service.locate()
-    sources[0].errorOccurred.emit(1)
-    assert events == [("failed",)] and not service.busy
+    sources[0].errorOccurred.emit(error)
+    assert events == [("failed", reason)] and not service.busy
 
 
 def test_find_position_skips_address_lookup(make):

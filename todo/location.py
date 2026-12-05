@@ -46,6 +46,24 @@ def default_position_source(parent: QObject) -> Optional[QGeoPositionInfoSource]
 _pending_geocodes = []  # keeps geocoders and their blocks alive until the callback runs
 
 
+def _failure_reason(error) -> str:
+    """A QGeoPositionInfoSource error to the reason shown to the user (see LocationService)."""
+    errors = QGeoPositionInfoSource.Error
+    if isinstance(error, int):  # a signal delivered as int (the enum's value)
+        try:
+            error = errors(error)
+        except ValueError:
+            return "unknown"
+    if error == getattr(errors, "AccessError", None):
+        return "permission"  # the positioning backend refused access
+    if error == errors.ClosedError:
+        # The backend closed: no usable provider, typically location services switched off.
+        return "disabled"
+    if error == errors.UpdateTimeoutError:
+        return "timeout"
+    return "unknown"
+
+
 def ios_reverse_geocode(latitude: float, longitude: float, callback: Callable[[str], None]) -> None:
     """Address via Apple's CLGeocoder (rubicon-objc); calls back with "" if none was found.
 
@@ -84,13 +102,16 @@ class LocationService(QObject):
     """locate(): asks for permission, reads the current position and turns it into an address.
 
     Emits positioned(latitude, longitude) once the position is known, then located(text) with an
-    address, or with coordinates when no address is available; failed() when there is no
+    address, or with coordinates when no address is available; failed(reason) when there is no
     permission or no position. findPosition() does the same without the address lookup.
+
+    reason (failed) says why, so the UI can tell the user what to do: "permission" (not allowed),
+    "disabled" (location services are off or unavailable), "timeout", or "unknown".
     """
 
     positioned = Signal(float, float)
     located = Signal(str)
-    failed = Signal()
+    failed = Signal(str)
     busyChanged = Signal()
 
     def __init__(self, request_permission=request_location_permission,
@@ -133,24 +154,24 @@ class LocationService(QObject):
             self._request_permission(self, self._on_permission)
         except Exception:
             log.exception("location permission request failed")
-            self._fail()
+            self._fail("unknown")
 
     def _on_permission(self, granted: bool) -> None:
         if not granted:
-            self._fail()
+            self._fail("permission")
             return
         source = self._create_source(self)
         if source is None:
-            self._fail()
+            self._fail("unknown")
             return
         self._source = source
         source.positionUpdated.connect(self._on_position)
         source.errorOccurred.connect(self._on_error)
         source.requestUpdate(TIMEOUT_MS)
 
-    def _on_error(self, *args) -> None:
-        log.warning("position unavailable: %s", args)
-        self._fail()
+    def _on_error(self, error=None) -> None:
+        log.warning("position unavailable: %s", error)
+        self._fail(_failure_reason(error))
 
     def _on_position(self, info) -> None:
         self._drop_source()
@@ -175,10 +196,10 @@ class LocationService(QObject):
         self._set_busy(False)
         self.located.emit(text)
 
-    def _fail(self) -> None:
+    def _fail(self, reason: str) -> None:
         self._drop_source()
         self._set_busy(False)
-        self.failed.emit()
+        self.failed.emit(reason)
 
     def _drop_source(self) -> None:
         if self._source is not None:

@@ -30,6 +30,8 @@ Popup {
     property var addressCoordinate: null
     // "", "searching", "lookingUp", "noResults", "lookupFailed", "locateFailed" or "noKey"
     property string status: ""
+    // Why locating failed: "", "permission", "disabled", "timeout" or "unknown".
+    property string locateReason: ""
     property bool confirmPending: false
     property bool locating: false
 
@@ -43,8 +45,15 @@ Popup {
             return qsTr("Searching…")
         if (status === "noResults")
             return qsTr("No results")
-        if (status === "locateFailed")
+        if (status === "locateFailed") {
+            if (locateReason === "disabled")
+                return qsTr("Turn on location services in the system settings, then try again")
+            if (locateReason === "permission")
+                return qsTr("CToD is not allowed to use the location; allow it in the system settings")
+            if (locateReason === "timeout")
+                return qsTr("No location yet; try again where the sky is visible")
             return qsTr("Could not get the current location")
+        }
         if (status === "lookupFailed")
             return qsTr("Address lookup failed")
         if (addressAtPin)
@@ -62,6 +71,7 @@ Popup {
         status = ""
         confirmPending = false
         locating = false
+        locateReason = ""
         open()
         const c = Maps.parseCoordinate(text)
         if (c) {
@@ -261,10 +271,11 @@ Popup {
             picker.locating = false
             picker.moveTo(picker.toMap(latitude, longitude))
         }
-        function onFailed() {
+        function onFailed(reason) {
             if (!picker.locating)
                 return
             picker.locating = false
+            picker.locateReason = reason
             picker.status = "locateFailed"
         }
     }
