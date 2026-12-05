@@ -1,0 +1,5 @@
+*.exe
+*.dist/
+deployment/
+.pytest_cache/
+/log

@@ -1,0 +1,844 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+// Main page with two views, switched in the ••• menu:
+// list view: all uncompleted todos, any date; date view: a calendar (dots mark days with todos:
+// green when all are done, red otherwise) and the selected day's todos, completed ones included
+// unless hidden from the menu. Completed todos are deleted one by one from the date view.
+Page {
+    id: page
+
+    required property var todoModel
+    required property var todoFilter
+    required property var dayFilter
+    required property var languageManager
+    property var amapService: null
+    // Motto and sort order (Preferences); optional.
+    property var preferences: null
+    readonly property bool mottoShown: preferences !== null && preferences.mottoVisible && preferences.motto !== ""
+    // Chinese lunar dates in the date view (LunarCalendar); optional.
+    property var lunarCalendar: null
+    // "list" or "date"
+    property string viewMode: "list"
+    // {version, author} for the About dialog.
+    property var appInfo: ({})
+
+    signal openRequested(int todoId)
+    // date: the due date for the new todo ("YYYY-MM-DD", or "" for none)
+    signal newRequested(string date)
+    signal imageRequested(string url)
+    signal trashRequested()
+
+    property date now: new Date()
+
+    StackView.onActivated: now = new Date()
+
+    Timer {
+        interval: 30000
+        running: true
+        repeat: true
+        onTriggered: page.now = new Date()
+    }
+
+    function isoDate(d) {
+        return Qt.formatDate(d, "yyyy-MM-dd")
+    }
+
+    // code "" follows the system language.
+    function selectLanguage(code) {
+        languageMenu.dismiss()
+        languageManager.language = code
+    }
+
+    // Driving directions in AMap (the AMap app on phones).
+    function navigate(place) {
+        if (amapService)
+            amapService.navigate(place)
+    }
+
+    header: Item {
+        implicitHeight: 56
+
+        // Shown while test mode is on (About -> tap the version 5 times; off after a restart).
+        Label {
+            objectName: "testModeTag"
+            visible: page.todoModel.testMode
+            anchors.left: parent.left
+            anchors.leftMargin: 16
+            anchors.verticalCenter: parent.verticalCenter
+            text: qsTr("Test mode")
+            color: "white"
+            font.pixelSize: 12
+            font.bold: true
+            leftPadding: 8
+            rightPadding: 8
+            topPadding: 3
+            bottomPadding: 3
+            background: Rectangle {
+                color: "#FF9500"
+                radius: 6
+            }
+        }
+
+        RoundButton {
+            id: moreButton
+            objectName: "moreButton"
+            anchors.right: parent.right
+            anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            text: "•••"
+            flat: true
+            onClicked: moreMenu.open()
+
+            Menu {
+                id: moreMenu
+                x: moreButton.width - width
+                y: moreButton.height
+
+                MenuItem {
+                    objectName: "listViewItem"
+                    text: qsTr("List view")
+                    checkable: true
+                    checked: page.viewMode === "list"
+                    onTriggered: {
+                        checked = Qt.binding(() => page.viewMode === "list")
+                        page.viewMode = "list"
+                    }
+                }
+                MenuItem {
+                    objectName: "dateViewItem"
+                    text: qsTr("Date view")
+                    checkable: true
+                    checked: page.viewMode === "date"
+                    onTriggered: {
+                        checked = Qt.binding(() => page.viewMode === "date")
+                        page.viewMode = "date"
+                    }
+                }
+                Menu {
+                    objectName: "sortMenu"
+                    title: qsTr("Sort")
+                    enabled: page.preferences !== null
+
+                    MenuItem {
+                        objectName: "sortCreatedItem"
+                        text: qsTr("By creation time")
+                        checkable: true
+                        checked: page.preferences !== null && page.preferences.sortMode === "created"
+                        onTriggered: {
+                            checked = Qt.binding(() => page.preferences !== null && page.preferences.sortMode === "created")
+                            page.preferences.sortMode = "created"
+                        }
+                    }
+                    MenuItem {
+                        objectName: "sortPriorityItem"
+                        text: qsTr("By priority")
+                        checkable: true
+                        checked: page.preferences !== null && page.preferences.sortMode === "priority"
+                        onTriggered: {
+                            checked = Qt.binding(() => page.preferences !== null && page.preferences.sortMode === "priority")
+                            page.preferences.sortMode = "priority"
+                        }
+                    }
+                    MenuSeparator {}
+                    // Direction, named after the chosen mode.
+                    MenuItem {
+                        objectName: "sortForwardItem"
+                        text: page.preferences !== null && page.preferences.sortMode === "priority"
+                              ? qsTr("Most urgent first") : qsTr("Oldest first")
+                        checkable: true
+                        checked: page.preferences !== null && !page.preferences.sortReversed
+                        onTriggered: {
+                            checked = Qt.binding(() => page.preferences !== null && !page.preferences.sortReversed)
+                            page.preferences.sortReversed = false
+                        }
+                    }
+                    MenuItem {
+                        objectName: "sortReversedItem"
+                        text: page.preferences !== null && page.preferences.sortMode === "priority"
+                              ? qsTr("Least urgent first") : qsTr("Newest first")
+                        checkable: true
+                        checked: page.preferences !== null && page.preferences.sortReversed
+                        onTriggered: {
+                            checked = Qt.binding(() => page.preferences !== null && page.preferences.sortReversed)
+                            page.preferences.sortReversed = true
+                        }
+                    }
+                }
+                // List view only: the date view shows a single day anyway.
+                Menu {
+                    objectName: "filterMenu"
+                    title: qsTr("Filter")
+                    enabled: page.viewMode === "list"
+
+                    Repeater {
+                        model: [
+                            { value: "", name: qsTr("All") },
+                            { value: "today", name: qsTr("Only today") },
+                            { value: "earlier", name: qsTr("Only earlier") },
+                            { value: "future", name: qsTr("Only future") },
+                            { value: "delayed", name: qsTr("Only delayed") }
+                        ]
+
+                        MenuItem {
+                            id: filterItem
+                            required property var modelData
+                            objectName: "filter_" + (modelData.value || "all")
+                            text: modelData.name
+                            checkable: true
+                            checked: page.todoFilter.timeFilter === modelData.value
+                            onTriggered: {
+                                checked = Qt.binding(() => page.todoFilter.timeFilter === filterItem.modelData.value)
+                                page.todoFilter.timeFilter = filterItem.modelData.value
+                            }
+                        }
+                    }
+                }
+                MenuSeparator {}
+                // Only the date view shows completed todos, so this exists only there.
+                MenuItem {
+                    objectName: "toggleCompletedItem"
+                    text: page.dayFilter.showCompleted ? qsTr("Hide completed") : qsTr("Show completed")
+                    visible: page.viewMode === "date"
+                    height: visible ? implicitHeight : 0
+                    onTriggered: page.dayFilter.showCompleted = !page.dayFilter.showCompleted
+                }
+
+                Menu {
+                    objectName: "moreSubMenu"
+                    title: qsTr("More")
+
+                    Menu {
+                        objectName: "mottoMenu"
+                        title: qsTr("Motto")
+                        enabled: page.preferences !== null
+
+                        MenuItem {
+                            objectName: "setMottoItem"
+                            text: qsTr("Set…")
+                            onTriggered: mottoDialog.openDialog()
+                        }
+                        MenuItem {
+                            objectName: "toggleMottoItem"
+                            text: page.mottoShown ? qsTr("Hide") : qsTr("Show")
+                            enabled: page.preferences !== null && page.preferences.motto !== ""
+                            onTriggered: page.preferences.mottoVisible = !page.preferences.mottoVisible
+                        }
+                    }
+                    MenuItem {
+                        objectName: "trashItem"
+                        text: qsTr("Trash")
+                        onTriggered: page.trashRequested()
+                    }
+                    MenuItem {
+                        objectName: "amapKeyItem"
+                        text: qsTr("AMap key…")
+                        visible: page.amapService !== null
+                        height: visible ? implicitHeight : 0
+                        onTriggered: amapDialog.openDialog()
+                    }
+
+                    Menu {
+                        id: languageMenu
+                        objectName: "languageMenu"
+                        title: qsTr("Language")
+
+                        MenuItem {
+                            objectName: "language_system"
+                            text: qsTr("Follow system")
+                            checkable: true
+                            checked: page.languageManager.language === ""
+                            onTriggered: {
+                                // Clicking toggles `checked` and breaks the binding; restore it.
+                                checked = Qt.binding(() => page.languageManager.language === "")
+                                page.selectLanguage("")
+                            }
+                        }
+
+                        Repeater {
+                            model: page.languageManager.languages
+
+                            MenuItem {
+                                id: languageItem
+                                required property var modelData
+                                objectName: "language_" + modelData.code
+                                text: modelData.name
+                                checkable: true
+                                checked: page.languageManager.language === modelData.code
+                                onTriggered: {
+                                    checked = Qt.binding(() => page.languageManager.language === languageItem.modelData.code)
+                                    page.selectLanguage(modelData.code)
+                                }
+                            }
+                        }
+                    }
+                    MenuItem {
+                        objectName: "aboutItem"
+                        text: qsTr("About")
+                        onTriggered: aboutDialog.openDialog()
+                    }
+                }
+            }
+        }
+    }
+
+    // Row of both views.
+    Component {
+        id: rowDelegate
+
+        TodoDelegate {
+            id: row
+            width: ListView.view.width
+            now: page.now
+            testMode: page.todoModel.testMode
+            // The list view never shows completed todos; the date view only when not hidden.
+            hideWhenDone: ListView.view === listView || !page.dayFilter.showCompleted
+            onEditRequested: page.openRequested(row.todoId)
+            onImageRequested: function(url) { page.imageRequested(url) }
+            onDoneToggled: function(done) { page.todoModel.setDone(row.todoId, done) }
+            onDeleteRequested: deleteDialog.ask(row)
+            onAlarmToggled: function(on) {
+                if (on)
+                    reminderPopup.openFor(row.todoId)
+                else
+                    page.todoModel.setReminder(row.todoId, row.dueDate, "", false)
+            }
+            onNavigateRequested: page.navigate(row.location)
+            onRepeatRequested: function(button) { repeatDialog.openFor(row) }
+            onCopyRequested: copyDialog.openFor(row)
+            onPriorityRequested: function(button) { priorityMenu.openFor(row.todoId, row.priority, button) }
+        }
+    }
+
+    // The motto, shown like a large title above the list view only; it stays at the top while the
+    // list scrolls. The label sits in a container so hiding it does not feed its height back into
+    // its own text layout.
+    Item {
+        id: mottoBar
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: page.mottoShown ? mottoLabel.implicitHeight : 0
+        visible: page.viewMode === "list"
+
+        // Centered in a warm gold, a guiding line rather than an alert; long mottos wrap to at
+        // most two (centered) lines.
+        Label {
+            id: mottoLabel
+            objectName: "mottoLabel"
+            width: parent.width
+            visible: page.mottoShown
+            text: page.preferences ? page.preferences.motto : ""
+            font.pixelSize: 26
+            font.bold: true
+            color: "#B7791F"
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            leftPadding: 16
+            rightPadding: 16
+            topPadding: 4
+            bottomPadding: 8
+        }
+    }
+
+    ListView {
+        id: listView
+        objectName: "todoList"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: mottoBar.bottom
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 8
+        visible: page.viewMode === "list"
+        clip: true
+        model: page.todoFilter
+        delegate: rowDelegate
+
+        Label {
+            anchors.centerIn: parent
+            visible: listView.count === 0
+            text: qsTr("No tasks")
+            opacity: 0.5
+        }
+    }
+
+    ColumnLayout {
+        objectName: "dateView"
+        anchors.fill: parent
+        visible: page.viewMode === "date"
+        spacing: 0
+
+        CalendarPicker {
+            id: dayCalendar
+            objectName: "dayCalendar"
+            markers: page.todoModel.dueDays
+            lunar: page.lunarCalendar
+            Layout.fillWidth: true
+            onPicked: function(date) { selectedDate = date }
+        }
+
+        Rectangle {
+            color: "#D1D1D6"
+            implicitHeight: 1
+            Layout.fillWidth: true
+        }
+
+        RowLayout {
+            spacing: 8
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+            Layout.topMargin: 10
+            Layout.bottomMargin: 4
+
+            Label {
+                objectName: "dayTitle"
+                text: dayCalendar.selectedDate.toLocaleDateString(Qt.locale(Qt.uiLanguage), Locale.LongFormat)
+                font.bold: true
+                color: "#8E8E93"
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+            }
+            // Always in Chinese, whatever the app language.
+            Label {
+                objectName: "dayLunar"
+                visible: text !== ""
+                text: page.lunarCalendar ? page.lunarCalendar.fullText(dayCalendar.selectedDate.getFullYear(),
+                                                                       dayCalendar.selectedDate.getMonth() + 1,
+                                                                       dayCalendar.selectedDate.getDate()) : ""
+                color: "#8E8E93"
+                font.pixelSize: 13
+            }
+        }
+
+        ListView {
+            id: dayList
+            objectName: "dayList"
+            clip: true
+            model: page.dayFilter
+            delegate: rowDelegate
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            Label {
+                anchors.centerIn: parent
+                visible: dayList.count === 0
+                text: qsTr("No tasks")
+                opacity: 0.5
+            }
+        }
+    }
+
+    Binding {
+        target: page.dayFilter
+        property: "date"
+        value: page.isoDate(dayCalendar.selectedDate)
+    }
+
+    ReminderPopup {
+        id: reminderPopup
+        todoModel: page.todoModel
+    }
+
+    // Opened from a row's flag icon.
+    Menu {
+        id: priorityMenu
+        objectName: "priorityMenu"
+        property int todoId: -1
+        property int current: 1
+
+        function openFor(id, priority, button) {
+            todoId = id
+            current = priority
+            popup(button, 0, button.height)
+        }
+
+        Repeater {
+            model: [
+                { value: 2, name: qsTr("Urgent"), color: "#FF3B30" },
+                { value: 1, name: qsTr("Normal"), color: "#007AFF" },
+                { value: 0, name: qsTr("Not urgent"), color: "#8E8E93" }
+            ]
+
+            MenuItem {
+                id: priorityItem
+                required property var modelData
+                objectName: "priorityItem_" + modelData.value
+                text: modelData.name
+                checkable: true
+                checked: priorityMenu.current === modelData.value
+                Material.foreground: modelData.color
+                onTriggered: page.todoModel.setPriority(priorityMenu.todoId, priorityItem.modelData.value)
+            }
+        }
+    }
+
+    // Opened from a row's repeat icon: repeat on/off, its type and interval.
+    Dialog {
+        id: repeatDialog
+        objectName: "repeatDialog"
+        property int todoId: -1
+
+        function openFor(row) {
+            todoId = row.todoId
+            repeatSwitch.checked = row.repeat
+            repeatEditor.unit = row.repeatUnit
+            repeatEditor.every = row.repeatEvery
+            repeatEditor.setStart(row.repeatAt, row.dueDate)
+            open()
+        }
+
+        anchors.centerIn: parent
+        width: Math.max(260, Math.min(page.width - 32, 380))
+        modal: true
+        title: qsTr("Repeat")
+        onAccepted: page.todoModel.setRepeatRule(todoId, repeatSwitch.checked ? repeatEditor.unit : "",
+                                                 repeatEditor.every, repeatEditor.start)
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 8
+
+            Switch {
+                id: repeatSwitch
+                objectName: "repeatSwitch"
+                text: qsTr("Repeat")
+            }
+            RepeatEditor {
+                id: repeatEditor
+                enabled: repeatSwitch.checked
+                opacity: enabled ? 1 : 0.4
+                Layout.fillWidth: true
+            }
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                text: qsTr("Cancel")
+                flat: true
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                objectName: "saveRepeatButton"
+                text: qsTr("Done")
+                flat: true
+                // A minute / hour repeat needs a start time in the future.
+                enabled: !repeatSwitch.checked || repeatEditor.valid
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+    }
+
+    // Opened from a locked (completed, earlier day) row: copy it to today or a later day.
+    Dialog {
+        id: copyDialog
+        objectName: "copyDialog"
+        property int todoId: -1
+        readonly property string today: page.isoDate(page.now)
+        readonly property string day: copyToday.checked ? today : page.isoDate(copyCalendar.selectedDate)
+        readonly property bool dayValid: day >= today
+
+        function openFor(row) {
+            todoId = row.todoId
+            copyToday.checked = true
+            copyCalendar.selectedDate = new Date(Date.now() + 86400000)
+            open()
+        }
+
+        anchors.centerIn: parent
+        width: Math.max(260, Math.min(page.width - 32, 380))
+        modal: true
+        title: qsTr("Copy to")
+        onAccepted: page.todoModel.copyTo(todoId, day)
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 4
+
+            RadioButton {
+                id: copyToday
+                objectName: "copyToday"
+                text: qsTr("Today")
+                checked: true
+            }
+            RadioButton {
+                id: copyOther
+                objectName: "copyOther"
+                text: qsTr("Another day")
+            }
+            CalendarPicker {
+                id: copyCalendar
+                objectName: "copyCalendar"
+                visible: copyOther.checked
+                Layout.fillWidth: true
+                onPicked: function(date) { selectedDate = date }
+            }
+            Label {
+                objectName: "copyPastLabel"
+                visible: !copyDialog.dayValid
+                text: qsTr("Choose today or a later day")
+                color: "#FF3B30"
+                font.pixelSize: 12
+                Layout.alignment: Qt.AlignHCenter
+            }
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                text: qsTr("Cancel")
+                flat: true
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                objectName: "saveCopyButton"
+                text: qsTr("Copy")
+                flat: true
+                enabled: copyDialog.dayValid
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+    }
+
+    // About: version and author. Tapping the version 5 times in a row turns on test mode (see
+    // TodoListModel.testMode) until the app is restarted.
+    Dialog {
+        id: aboutDialog
+        objectName: "aboutDialog"
+        property int taps: 0
+        readonly property int tapsNeeded: 5
+
+        function openDialog() {
+            taps = 0
+            open()
+        }
+
+        function versionTapped() {
+            tapReset.restart()
+            if (page.todoModel.testMode || ++taps < tapsNeeded)
+                return
+            taps = 0
+            page.todoModel.testMode = true
+        }
+
+        anchors.centerIn: parent
+        width: Math.max(240, Math.min(page.width - 32, 320))
+        modal: true
+        title: "CToD"
+
+        Timer {
+            id: tapReset
+            interval: 1500
+            onTriggered: aboutDialog.taps = 0
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 6
+
+            Label {
+                objectName: "aboutVersion"
+                text: qsTr("Version %1").arg(page.appInfo.version || "")
+                Layout.fillWidth: true
+
+                TapHandler {
+                    onTapped: aboutDialog.versionTapped()
+                }
+            }
+            Label {
+                objectName: "aboutAuthor"
+                text: qsTr("Author: %1").arg(page.appInfo.author || "")
+                Layout.fillWidth: true
+            }
+            Label {
+                objectName: "testModeLabel"
+                visible: page.todoModel.testMode
+                text: qsTr("Test mode is on until the app restarts: tasks can be added on earlier days, and completed tasks there can be edited or reopened.")
+                color: "#FF9500"
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                objectName: "aboutOkButton"
+                text: qsTr("OK")
+                flat: true
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+    }
+
+    Dialog {
+        id: mottoDialog
+        objectName: "mottoDialog"
+        anchors.centerIn: parent
+        width: Math.max(240, Math.min(page.width - 32, 400))
+        modal: true
+        title: qsTr("Motto")
+        onAccepted: {
+            page.preferences.motto = mottoField.text
+            page.preferences.mottoVisible = true
+        }
+
+        function openDialog() {
+            mottoField.text = page.preferences.motto
+            open()
+            mottoField.forceActiveFocus()
+        }
+
+        TextField {
+            id: mottoField
+            objectName: "mottoField"
+            width: parent.width
+            placeholderText: qsTr("Shown above the list view")
+            onAccepted: mottoDialog.accept()
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                text: qsTr("Cancel")
+                flat: true
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                objectName: "saveMottoButton"
+                text: qsTr("Save")
+                flat: true
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+    }
+
+    // Deleting moves the todo to the trash, after confirmation.
+    Dialog {
+        id: deleteDialog
+        objectName: "deleteDialog"
+        property int todoId: -1
+        property string todoTitle: ""
+        property var row: null
+
+        function ask(row) {
+            deleteDialog.row = row
+            todoId = row.todoId
+            todoTitle = row.title
+            open()
+        }
+
+        anchors.centerIn: parent
+        width: Math.max(240, Math.min(page.width - 32, 360))
+        modal: true
+        title: qsTr("Delete task?")
+        onAccepted: page.todoModel.remove(todoId)
+        onRejected: {
+            if (row)
+                row.swipe.close()
+        }
+        onClosed: row = null
+
+        // In a layout (not a direct child) so the wrapped text does not loop through the
+        // dialog's implicitHeight.
+        ColumnLayout {
+            anchors.fill: parent
+
+            Label {
+                text: qsTr("“%1” will be moved to the trash, where it can be restored.").arg(deleteDialog.todoTitle)
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                text: qsTr("Cancel")
+                flat: true
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                objectName: "confirmDeleteButton"
+                text: qsTr("Delete")
+                flat: true
+                Material.foreground: "#FF3B30"
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+    }
+
+    RoundButton {
+        objectName: "addButton"
+        // No new tasks on a past day in the date view.
+        visible: page.viewMode !== "date" || page.isoDate(dayCalendar.selectedDate) >= page.isoDate(page.now)
+                 || page.todoModel.testMode
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 24
+        width: 60
+        height: 60
+        text: "+"
+        font.pixelSize: 30
+        highlighted: true
+        onClicked: page.newRequested(page.viewMode === "date" ? page.isoDate(dayCalendar.selectedDate) : "")
+    }
+    // AMap "Web服务" key (and the digital signature secret, if enabled for the key).
+    Dialog {
+        id: amapDialog
+        objectName: "amapDialog"
+        anchors.centerIn: parent
+        width: Math.max(240, Math.min(page.width - 32, 400))
+        modal: true
+        title: qsTr("AMap key")
+        onAccepted: page.amapService.setCredentials(keyField.text, secretField.text)
+
+        function openDialog() {
+            keyField.text = page.amapService.key
+            secretField.text = page.amapService.secret
+            open()
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 8
+
+            Label {
+                text: qsTr("Web service key from the AMap console, needed for place search and address lookup. Without it the map can still be dragged and navigation opens an AMap search.")
+                wrapMode: Text.Wrap
+                opacity: 0.7
+                Layout.fillWidth: true
+            }
+            TextField {
+                id: keyField
+                objectName: "amapKeyField"
+                placeholderText: qsTr("Web service key")
+                inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+                Layout.fillWidth: true
+            }
+            TextField {
+                id: secretField
+                objectName: "amapSecretField"
+                placeholderText: qsTr("Signature secret (optional)")
+                inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+                Layout.fillWidth: true
+            }
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                text: qsTr("Cancel")
+                flat: true
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                objectName: "saveAmapKeyButton"
+                text: qsTr("Save")
+                flat: true
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+    }
+}

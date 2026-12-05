@@ -1,0 +1,320 @@
+import json
+import re
+import sqlite3
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import List, Optional, Sequence
+
+_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+@dataclass
+class Todo:
+    id: int
+    title: str
+    notes: str
+    created_at: str
+    done: bool = False
+    due_date: Optional[str] = None  # "YYYY-MM-DD"
+    due_time: Optional[str] = None  # "HH:MM", only together with due_date
+    urgent: bool = False
+    location: str = ""
+    images: List[str] = field(default_factory=list)  # file names in the ImageStore
+    repeat: bool = False  # daily
+    done_date: Optional[str] = None  # "YYYY-MM-DD" the todo was completed
+    deleted_at: Optional[str] = None  # set while the todo is in the trash
+    priority: int = 1  # PRIORITY_LOW / PRIORITY_NORMAL / PRIORITY_URGENT
+    missed_days: int = 0  # repeating todos: days in a row they were not completed
+    carried: bool = False  # an uncompleted day of a repeating todo that moved on to the next day
+    last_alarm: Optional[str] = None  # "HH:MM" of the latest alarm, kept when the alarm is turned off
+    done_at: Optional[str] = None  # "YYYY-MM-DD HH:MM" the todo was completed (set automatically)
+    reopened_at: Optional[str] = None  # "YYYY-MM-DD HH:MM" a completed todo was marked not done again
+    repeat_unit: str = "day"  # with repeat: "minute", "hour", "day" or "year"
+    repeat_every: int = 1  # repeat every this many units (always 1 for "year")
+    # Minute / hour repeats run on a fixed schedule from repeat_from ("YYYY-MM-DD HH:MM");
+    # repeat_at is its next point, when the todo starts afresh.
+    repeat_from: Optional[str] = None
+    repeat_at: Optional[str] = None
+
+
+_COLUMNS = ("id, title, notes, created_at, done, due_date, due_time, urgent, location, images, repeat,"
+            " done_date, deleted_at, priority, missed_days, carried, last_alarm, done_at, reopened_at,"
+            " repeat_unit, repeat_every, repeat_from, repeat_at")
+
+# Columns added after the first release, with their definitions for ALTER TABLE.
+_ADDED_COLUMNS = {
+    "done": "INTEGER NOT NULL DEFAULT 0",
+    "due_date": "TEXT",
+    "due_time": "TEXT",
+    "urgent": "INTEGER NOT NULL DEFAULT 0",
+    "location": "TEXT NOT NULL DEFAULT ''",
+    "images": "TEXT NOT NULL DEFAULT '[]'",
+    "repeat": "INTEGER NOT NULL DEFAULT 0",
+    "done_date": "TEXT",
+    "deleted_at": "TEXT",
+    "priority": "INTEGER NOT NULL DEFAULT 1",
+    "missed_days": "INTEGER NOT NULL DEFAULT 0",
+    "carried": "INTEGER NOT NULL DEFAULT 0",
+    "last_alarm": "TEXT",
+    "done_at": "TEXT",
+    "reopened_at": "TEXT",
+    "repeat_unit": "TEXT NOT NULL DEFAULT 'day'",
+    "repeat_every": "INTEGER NOT NULL DEFAULT 1",
+    "repeat_from": "TEXT",
+    "repeat_at": "TEXT",
+}
+
+PRIORITY_LOW, PRIORITY_NORMAL, PRIORITY_URGENT = 0, 1, 2
+# Largest "every" of each repeat unit.
+REPEAT_LIMITS = {"minute": 59, "hour": 23, "day": 365, "year": 1}
+_STAMP_RE = re.compile(r"^\d{4}-\d\d-\d\d (?:[01]\d|2[0-3]):[0-5]\d$")
+
+
+class TodoRepository:
+    def __init__(self, db_path: str = ":memory:"):
+        self._conn = sqlite3.connect(db_path)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute(
+            """CREATE TABLE IF NOT EXISTS todos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )"""
+        )
+        columns = {row["name"] for row in self._conn.execute("PRAGMA table_info(todos)")}
+        for name, definition in _ADDED_COLUMNS.items():
+            if name not in columns:
+                self._conn.execute(f"ALTER TABLE todos ADD COLUMN {name} {definition}")
+                if name == "priority":
+                    # Todos marked urgent before priorities existed.
+                    self._conn.execute("UPDATE todos SET priority = ? WHERE urgent = 1", (PRIORITY_URGENT,))
+                elif name == "last_alarm":
+                    self._conn.execute("UPDATE todos SET last_alarm = due_time")
+        self._conn.commit()
+
+    @staticmethod
+    def _clean_title(title: str) -> str:
+        title = (title or "").strip()
+        if not title:
+            raise ValueError("title must not be empty")
+        return title
+
+    @staticmethod
+    def _clean_due(due_date: Optional[str], due_time: Optional[str]):
+        due_date = due_date or None
+        due_time = due_time or None
+        if due_date is not None:
+            date.fromisoformat(due_date)  # raises ValueError if malformed
+        if due_time is not None:
+            if due_date is None:
+                raise ValueError("due_time requires due_date")
+            if not _TIME_RE.match(due_time):
+                raise ValueError(f"invalid time: {due_time!r}")
+        return due_date, due_time
+
+    @staticmethod
+    def _clean_priority(priority) -> int:
+        priority = int(priority)
+        if priority not in (PRIORITY_LOW, PRIORITY_NORMAL, PRIORITY_URGENT):
+            raise ValueError(f"invalid priority: {priority!r}")
+        return priority
+
+    @staticmethod
+    def _clean_repeat(unit: str, every, repeat_from: Optional[str], repeat_at: Optional[str]):
+        if unit not in REPEAT_LIMITS:
+            raise ValueError(f"invalid repeat unit: {unit!r}")
+        every = int(every)
+        if not 1 <= every <= REPEAT_LIMITS[unit]:
+            raise ValueError(f"invalid repeat interval: {every!r} {unit}")
+        for stamp in (repeat_from, repeat_at):
+            if stamp is not None and not _STAMP_RE.match(stamp):
+                raise ValueError(f"invalid time: {stamp!r}")
+        return unit, every, repeat_from or None, repeat_at or None
+
+    @staticmethod
+    def _to_todo(row: sqlite3.Row) -> Todo:
+        return Todo(
+            row["id"],
+            row["title"],
+            row["notes"],
+            row["created_at"],
+            bool(row["done"]),
+            row["due_date"],
+            row["due_time"],
+            bool(row["urgent"]),
+            row["location"] or "",
+            json.loads(row["images"] or "[]"),
+            bool(row["repeat"]),
+            row["done_date"],
+            row["deleted_at"],
+            row["priority"],
+            row["missed_days"],
+            bool(row["carried"]),
+            row["last_alarm"],
+            row["done_at"],
+            row["reopened_at"],
+            row["repeat_unit"],
+            row["repeat_every"],
+            row["repeat_from"],
+            row["repeat_at"],
+        )
+
+    def list(self) -> List[Todo]:
+        """Todos that are not in the trash."""
+        rows = self._conn.execute(
+            f"SELECT {_COLUMNS} FROM todos WHERE deleted_at IS NULL ORDER BY id"
+        ).fetchall()
+        return [self._to_todo(r) for r in rows]
+
+    def list_deleted(self) -> List[Todo]:
+        """Todos in the trash, most recently deleted first."""
+        rows = self._conn.execute(
+            f"SELECT {_COLUMNS} FROM todos WHERE deleted_at IS NOT NULL"
+            " ORDER BY deleted_at DESC, id DESC"
+        ).fetchall()
+        return [self._to_todo(r) for r in rows]
+
+    def get(self, todo_id: int) -> Optional[Todo]:
+        row = self._conn.execute(
+            f"SELECT {_COLUMNS} FROM todos WHERE id = ?", (todo_id,)
+        ).fetchone()
+        return self._to_todo(row) if row else None
+
+    def add(
+        self,
+        title: str,
+        notes: str = "",
+        due_date: Optional[str] = None,
+        due_time: Optional[str] = None,
+        urgent: bool = False,
+        location: str = "",
+        images: Sequence[str] = (),
+        repeat: bool = False,
+        priority: int = PRIORITY_NORMAL,
+        missed_days: int = 0,
+        carried: bool = False,
+        repeat_unit: str = "day",
+        repeat_every: int = 1,
+        repeat_from: Optional[str] = None,
+        repeat_at: Optional[str] = None,
+    ) -> Todo:
+        title = self._clean_title(title)
+        due_date, due_time = self._clean_due(due_date, due_time)
+        repeat_unit, repeat_every, repeat_from, repeat_at = self._clean_repeat(
+            repeat_unit, repeat_every, repeat_from, repeat_at)
+        created_at = datetime.now().isoformat(timespec="seconds")
+        cur = self._conn.execute(
+            "INSERT INTO todos (title, notes, created_at, due_date, due_time, urgent, location,"
+            " images, repeat, priority, missed_days, carried, last_alarm, repeat_unit, repeat_every,"
+            " repeat_from, repeat_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (title, notes or "", created_at, due_date, due_time, 1 if urgent else 0,
+             location or "", json.dumps(list(images)), 1 if repeat else 0,
+             self._clean_priority(priority), max(0, int(missed_days)), 1 if carried else 0, due_time,
+             repeat_unit, repeat_every, repeat_from, repeat_at),
+        )
+        self._conn.commit()
+        return self.get(cur.lastrowid)
+
+    def update(
+        self,
+        todo_id: int,
+        title: str,
+        notes: str = "",
+        due_date: Optional[str] = None,
+        due_time: Optional[str] = None,
+        urgent: bool = False,
+        location: str = "",
+        images: Sequence[str] = (),
+        repeat: bool = False,
+        priority: int = PRIORITY_NORMAL,
+        repeat_unit: str = "day",
+        repeat_every: int = 1,
+        repeat_from: Optional[str] = None,
+        repeat_at: Optional[str] = None,
+    ) -> bool:
+        title = self._clean_title(title)
+        due_date, due_time = self._clean_due(due_date, due_time)
+        repeat_unit, repeat_every, repeat_from, repeat_at = self._clean_repeat(
+            repeat_unit, repeat_every, repeat_from, repeat_at)
+        cur = self._conn.execute(
+            "UPDATE todos SET title = ?, notes = ?, due_date = ?, due_time = ?, urgent = ?,"
+            " location = ?, images = ?, repeat = ?, priority = ?, last_alarm = COALESCE(?, last_alarm),"
+            " repeat_unit = ?, repeat_every = ?, repeat_from = ?, repeat_at = ?"
+            " WHERE id = ?",
+            (title, notes or "", due_date, due_time, 1 if urgent else 0, location or "",
+             json.dumps(list(images)), 1 if repeat else 0, self._clean_priority(priority), due_time,
+             repeat_unit, repeat_every, repeat_from, repeat_at, todo_id),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def set_done(self, todo_id: int, done: bool, today: Optional[date] = None,
+                 done_at: Optional[str] = None, reopened: bool = False) -> bool:
+        """Mark done (remembering the day and time, see Todo.done_date/done_at) or not done.
+
+        done_at defaults to now; pass the original time when copying a completed todo.
+        Not done: reopened records now as Todo.reopened_at (a completed todo opened again by the
+        user), otherwise it is cleared (e.g. a repeating todo starting a new day).
+        """
+        now = datetime.now().strftime("%Y-%m-%d %H:%M")
+        if done:
+            cur = self._conn.execute(
+                "UPDATE todos SET done = 1, done_date = ?, done_at = ? WHERE id = ?",
+                ((today or date.today()).isoformat(), done_at or now, todo_id),
+            )
+        else:
+            cur = self._conn.execute(
+                "UPDATE todos SET done = 0, done_date = NULL, done_at = NULL, reopened_at = ? WHERE id = ?",
+                (now if reopened else None, todo_id),
+            )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def set_missed_days(self, todo_id: int, missed_days: int) -> bool:
+        cur = self._conn.execute(
+            "UPDATE todos SET missed_days = ? WHERE id = ?", (max(0, int(missed_days)), todo_id)
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def delete(self, todo_id: int) -> bool:
+        """Delete permanently."""
+        cur = self._conn.execute("DELETE FROM todos WHERE id = ?", (todo_id,))
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def trash(self, todo_id: int) -> bool:
+        """Move to the trash."""
+        cur = self._conn.execute(
+            "UPDATE todos SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+            (datetime.now().isoformat(timespec="seconds"), todo_id),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def restore(self, todo_id: int, due_date: Optional[str] = None) -> bool:
+        """Take out of the trash, moved to due_date if given (keeping its time)."""
+        if due_date is not None:
+            date.fromisoformat(due_date)
+            cur = self._conn.execute(
+                "UPDATE todos SET deleted_at = NULL, due_date = ? WHERE id = ? AND deleted_at IS NOT NULL",
+                (due_date, todo_id),
+            )
+        else:
+            cur = self._conn.execute(
+                "UPDATE todos SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL", (todo_id,)
+            )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def empty_trash(self) -> List[Todo]:
+        """Permanently delete the todos in the trash; returns them (e.g. to delete their images)."""
+        removed = self.list_deleted()
+        self._conn.execute("DELETE FROM todos WHERE deleted_at IS NOT NULL")
+        self._conn.commit()
+        return removed
+
+    def close(self) -> None:
+        self._conn.close()

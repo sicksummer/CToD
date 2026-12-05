@@ -1,0 +1,5 @@
+PySide6>=6.8
+windows-toasts>=1.3; sys_platform == "win32"
+# iOS: copied into the project folder instead of installed (see README).
+rubicon-objc>=0.5; sys_platform == "ios"
+pytest

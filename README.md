@@ -1,0 +1,294 @@
+# CToD (PySide6 + QML)
+
+CToD 是一个用 PySide6 + QtQuick/QML 编写的待办事项应用，界面参考 iOS 提醒事项，数据存放在本地 SQLite。
+当前在 Windows 上开发和打包；代码按 iOS 可移植的方式编写（详见文末）。
+
+## 功能
+
+- 两种视图，在 “•••” 菜单中切换（启动时为列表视图）：
+  - **列表视图**：显示全部未完成的任务，不分日期（包括没有日期的；不包括重复任务“已顺延”的往日记录）。此视图不显示已完成任务，菜单中也没有“显示已完成”。设置了座右铭时，以居中的金色大字固定显示在列表上方（仅列表视图；列表上下滚动时座右铭不动），一行放不下时折成两行（仍居中），超过两行的部分以“…”省略。
+  - **日期视图**：上方为月历，有任务的日期下方有小圆点：当天的任务全部完成为绿色，否则为红色。切换月份：点 ‹ ›，或在月历上左右滑动（鼠标/手指按住拖动，或触控板双指左右滑；向左为下个月，向右为上个月，日期跟随拖动，新月份从对应一侧滑入；日期视图和“复制”窗口中的日历都支持）。‹ 左边的“今天”按钮回到当前月份并选中今天（已在今天时变灰）。单击某天后，下方列出当天的全部任务（已完成和未完成）；此时可在菜单中“隐藏已完成 / 显示已完成”。此视图中点 “+” 新建的任务，日期默认为选中的那天；选中今天之前的日期时不显示 “+”（不能在往日新建任务）。
+    - 农历（任何界面语言下都用中文）：每天的数字下方显示农历日（初一显示月份，如“冬月”“闰六月”），节日（春节、元宵、端午、七夕、中秋、重阳、腊八、除夕，闰月中的同一天不算）显示为红色，二十四节气显示为橙色；选中日期的标题右侧显示完整农历，如“农历丙午马年十月廿六”。支持 1901-02-19 至 2100-12-31，数据来自香港天文台的公历与农历日期对照表（`todo/lunar_data.py`），范围外不显示。
+  - 新建的任务日期为今天（日期视图中为选中的那天），详细信息页中不能改日期。旧版本留下的没有日期的任务完成后不会出现在任何视图中。
+  - 已完成的任务只能在日期视图中逐条左滑删除（不再提供“清除已完成”）。
+  - **往日已完成的任务**（日期早于今天且已完成，包括重复任务留下的已完成副本）作为记录保留，不能再取消完成或修改：圆点、旗子和重复图标不可点；左滑显示“详情”（只读打开详细信息页，顶部提示不能修改，没有 ✓；备注中的图片仍可点击全屏查看）、“复制”和“删除”。“复制”可选“今天”或“其他日期”（日历中选今天或之后的日期，选了之前的日期时提示并且不能复制），复制出一个新的未完成任务：标题、备注（图片另存一份）、位置、优先级和重复规则保持不变，闹钟时间在所选日期仍未过时保留。
+- 删除：左滑后点“删除”，确认后任务移到垃圾箱（不会立即永久删除，其图片也保留；提醒会取消）。
+- 垃圾箱（“•••” → “垃圾箱”）：按删除时间倒序列出任务。点击某个任务可选择“恢复到 <原日期>”（没有日期的任务为“恢复”）或“恢复到今天”（保留时间和完成状态，恢复后重新预约提醒）。右上角“全部清除”在确认后永久删除垃圾箱中的全部任务及其图片。左上角 “✕” 或 Esc 返回。
+- 点击任务前的圆点标记完成。任务所在视图会隐藏已完成任务时（列表视图，或日期视图选择了“隐藏已完成”），约 0.7 秒后该任务从视图中隐藏。
+- 自动记录时间（不可修改），单击任务展开时在备注下方显示一行（年/月/日 时:分）：
+  - 已完成：“完成于 …”（旧版本完成的任务只显示日期；重复任务留下的已完成副本保留原完成时间）。
+  - 完成后又被取消完成（重新打开）：“重新打开于 …”；重复任务进入新的周期时会清除此时间。
+  - 其他（新任务）：“创建于 …”。
+- 列表行：标题下方单行显示备注的开头部分（其中的图片显示为小图）；点击该行展开，显示全部备注，图片按原位置嵌在文字中，再点一次收起。点击行内的圆点和图标（包括不能点的，如已完成任务的闹钟）不会展开。展开后的备注保留 Tab、缩进、连续空格和换行，与编辑页中的格式一致。
+- 点击图片全屏查看：滚轮、双指捏合或双击缩放（最大 8 倍），放大后可拖动查看；右上角 “✕” 或 Esc 关闭。
+- 备注中的网址（`http://`、`https://`、`www.`）显示为链接，点击后用系统浏览器打开。
+- 在任务上向左滑动，出现“编辑”和“删除”两个圆角按钮（编辑在前）。Windows 上触控板双指左右滑动与鼠标按住左右拖动效果相同：向左滑打开这些按钮，向右滑收起（鼠标的水平滚轮同样有效）；以上下为主的滑动仍滚动列表。
+- 点右下角 “+” 新增任务，或左滑后点“编辑”，都会打开“详细信息”页：
+  - 左上角 “✕” 取消（有未保存的修改时会先确认“放弃更改？”，Esc 键同样）；右上角 “✓” 保存（标题为空时不可点）。
+  - 内容：标题；备注（图片与文字混排，见“图片”一节）；闹钟（开关 + 时间滚轮，日期就是任务当天）；重复（单独一栏）；优先级（紧急 / 普通 / 不着急，新任务默认普通）；位置（文字）。
+  - 位置输入框右侧有地图图标（Windows 和 iOS 都显示），点击打开“选择位置”地图（高德地图，见“地图服务”一节）：
+    - 顶部搜索框输入地名后回车，地图移到搜索结果；也可以直接拖动/缩放地图，把中心的红色大头针对准目标。地图停下约 0.8 秒后查询大头针处的地址，显示在底部。位置里已有经纬度时，打开地图会直接查询该处地址。
+    - 右上角 “✓” 把该地址填入位置；查不到地址时填入经纬度。左上角 “✕” 或 Esc 取消。
+    - 底部“在地图中打开”：在高德地图（Windows 为浏览器网页，手机上为高德 App）中打开当前搜索词、地址或坐标。外部地图无法把选中的地址传回应用，如需使用请手动复制。
+    - 右下角定位按钮把地图移到当前位置并查询地址（Windows 使用系统定位服务，需在“设置 → 隐私和安全性 → 位置”中开启；iOS 使用 GPS）；没有权限或定位失败时底部提示“无法获取当前位置”。
+    - 搜索和大头针处地址需要高德 Key；没有 Key 时地图仍可拖动选点（✓ 填入经纬度），底部提示先在 “•••” 菜单中设置 Key。
+    - 地图图块和地址查询需要联网，使用系统代理设置（含 PAC）。
+  - “闹钟”：打开后默认为该任务上次设置的闹钟时间（关闭闹钟后仍会记住），从未设置过则为当前时间（下一分钟）；展开时间滚轮设置时间。新设置或修改的闹钟时间已过时，下方提示“该时间已过，不能设置”，此时不能保存。关闭后不提醒（任务仍在原来的日期）。不再提供“紧急”。
+  - “重复”：打开后选择类型并设置数值：每 N 分钟（1–59）、每 N 小时（1–23）、每 N 天（1–365），或每年（无数值）；分钟和小时不能组合。旧版本的重复任务为每 1 天。应用运行时每分钟检查一次，启动时也检查：
+    - 每 N 天 / 每年（与闹钟时间互不影响）：有日期的任务在日期过去后移到下一次（今天或之后的第一个周期日，如每 3 天：12-04 → 12-07；每年为明年同月同日，2 月 29 日在平年为 2 月 28 日），并恢复为未完成，闹钟（时间和开关）、优先级等设置保持不变。原日期留下一条副本（不重复，图片另存一份）：
+      - 当天已完成：副本为已完成，拖延次数清零。
+      - 当天未完成：副本标为“已顺延”（日期视图中显示橙色箭头、灰色标题和“已顺延”标签，不能再标记完成，也不提醒），任务的拖延次数加上错过的周期数（每天重复时即经过的天数）。
+    - 没有日期的每 N 天 / 每年任务：完成后过了一个周期（完成那天起 N 天 / 一年）恢复为未完成（重新出现在列表里），并在完成那天留下一条已完成的副本；未完成的保持不变。
+    - 每 N 分钟 / 小时：按固定时间表重复，选择这两种类型时必须设置**开始时间**（时间滚轮；日期为任务当天，任务日期已过时为今天），且必须晚于当前时间，否则提示“该时间已过，不能设置”，不能完成/保存；已有时间表时默认显示其下一个时间点。从开始时间起每隔 N 分钟/小时为一个时间点；每到一个时间点，任务恢复为未完成，开着的闹钟移到下一个时间点（开着闹钟时闹钟时间就是时间点，每个时间点都提醒；没有闹钟就不响铃）。上一个周期没有完成时拖延次数 +1（应用关闭期间错过的时间点也计入），完成了则清零；不留副本。修改类型/数值/开始时间或重新设置闹钟时间时时间表重新开始，改其他内容不影响。应用关闭时只预约了下一个时间点的提醒。
+    - 应用关闭期间跨过多个周期时，下次启动直接处理到当前，中间的周期不补记录；移到新的周期后才会预约新的提醒。
+  - 详细信息页打开时直接关闭窗口，标题不为空就会保存修改。
+- 列表中每行右侧只显示图标（不再显示文字标签，图片也不显示标记）：
+  - 每行都有旗子图标表示优先级：紧急红色、普通蓝色、不着急灰色；点击后在菜单中选择优先级。
+  - 有日期的任务在标题后显示时间标签：日期早于今天为“之前”（灰色），今天为“今天”（绿色），晚于今天为“未来”（蓝色）。
+  - 未完成的任务被拖延时，标题后显示拖延标签，数值越大颜色越深：普通任务为“拖延 N 天”（按其日期以来的天数），每 N 天 / 每年重复的任务为连续错过的周期数，每 N 分钟 / 小时重复的任务为“拖延 N 次”。
+  - 每行都有“重复”图标，颜色表示类型：每 N 分钟紫色、每 N 小时橙色、每 N 天蓝色、每年绿色，关闭为浅灰；鼠标悬停显示规则（如“重复: 每 2 小时”）。点击图标弹出“重复”窗口，可开关重复、选择类型和数值，“完成”后生效。
+  - 每行都有闹钟图标：闹钟开启且未到时间为绿色，关闭或已过时间为浅灰；鼠标悬停显示日期和时间。点击开启的闹钟即关闭；点击关闭的闹钟弹出时间选择窗口（默认为上次的闹钟时间，没有则为当前时间），“完成”后在任务当天（没有日期的任务为今天）的该时间开启闹钟；所选时间已过时（包括日期在今天之前的任务）提示“该时间已过，不能设置”，“完成”不可点。
+  - 任务标记完成后闹钟即取消（即使还没到时间），图标显示为带斜杠的闹钟，且不能点击；“已顺延”的往日记录同样不能设置闹钟。
+  - 有位置时在时间标签（今天/之前/未来）前显示导航图标，点击后发起到该位置的驾车导航：打开高德地图路线（Windows 为浏览器网页，手机上为高德 App）。位置是地址时先通过高德搜索得到坐标；搜不到或没有 Key 时改为打开高德搜索。
+- 到时间弹出系统提醒（见“提醒”一节）。
+- 右上角 “•••” 菜单：列表视图 / 日期视图；排序（按创建时间 / 按紧急程度，并可选方向：最早在前 / 最新在前，或最紧急在前 / 最不急在前；两个视图都生效，会记住）；筛选（仅列表视图：全部 / 仅今天 / 仅之前 / 仅未来 / 仅拖延，按任务日期判断，没有日期的任务只在“全部”和“仅拖延”中出现；不保存，重启后为全部）；显示/隐藏已完成（只在日期视图中出现）；“更多”：座右铭（设置… / 显示或隐藏）、垃圾箱、高德地图 Key…、语言（跟随系统 / 简体中文 / English）、关于。
+
+## 关于与测试模式
+
+- “••• → 更多 → 关于”显示版本（当前 1.0.0）和作者（Cil）。版本号和作者只在 `todo/__init__.py` 中修改；`deploy.sh` 打包时也写入 exe 的文件属性（右键 → 属性 → 详细信息）。
+- **测试模式**：在“关于”窗口中连续快速点击版本号 5 次（每两次之间不超过 1.5 秒）开启，“关于”中显示说明，主页左上角显示橙色“测试模式”标签。测试模式下：
+  - 日期视图中选中今天之前的日期也显示 “+”，可在往日添加任务；
+  - 往日已完成的任务不再锁定：可以编辑（详细信息页不是只读）、取消完成、改优先级和重复，左滑显示“编辑”和“删除”（没有“复制”）。
+  - 闹钟和按分钟/小时重复的开始时间仍必须晚于当前时间。
+- 测试模式不保存，也不能手动关闭：每次启动都是正常模式。
+
+## 地图服务（高德地图）
+
+- 在 “•••” → “高德地图 Key…” 中填入高德开放平台的 **Web服务** 类型 Key（“Web端(JS API)” 类型的 Key 不能用于这些接口）后，地图选点中的地点搜索和大头针处地址查询才能使用；导航到地址时也用它把地址转换为坐标。地图图块、导航链接和“在地图中打开”不需要 Key。
+  - 如果在控制台为该 Key 开启了数字签名，同时填写“数字签名私钥”，请求会附带 `sig` 参数。
+  - Key 保存在 QSettings（Windows 注册表 `HKCU\Software\CToD\CToD\amap`）。也可以用环境变量 `CTOD_AMAP_KEY` / `CTOD_AMAP_SECRET` 提供，环境变量优先。Key 不要写进源码或提交到仓库。
+- 使用的高德服务：
+  - 地图图块：`webrd0x.is.autonavi.com`（不需要 Key，通过 Qt Location 的通用图块插件显示，该插件名为 `osm`，但不访问 OpenStreetMap；图块缓存在应用缓存目录的 `QtLocation/amap`）。这个图块地址不是高德面向第三方公开授权的接口，自用没问题；公开发布或上架前应评估合规性。
+  - 搜索：`/v3/place/text`（地点/POI），没有结果时再用 `/v3/geocode/geo`（结构化地址）；结果显示为“名称, 城市区县”。
+  - 大头针处地址：`/v3/geocode/regeo`（省名在地级市地址前会去掉）。
+  - 导航/打开：`uri.amap.com` 链接，手机上已安装高德地图 App 时会直接打开 App。
+- 坐标系：高德使用 GCJ-02，GPS 使用 WGS-84（国内两者相差几百米）。应用里保存的“纬度, 经度”文字始终是 **WGS-84**，因此旧版本（OpenStreetMap）保存的坐标无需迁移；只在显示到高德地图、发给高德接口时转换（`todo/amap.py`，境外坐标不转换）。
+- 高德的境外数据很少，境外地点可能搜不到，可以直接拖动地图选点（保存为经纬度）。Web服务 Key 有每日调用量和并发限制，以控制台为准。
+
+## 图片
+
+- 图片是备注内容的一部分，和文字按顺序排列：每张图片就像一个字，可以插在文字中间，一行可以放多张（按比例缩放到最大 120×90 显示）。
+- 备注下方的图片按钮在光标处插入图片（备注没有焦点时插在末尾）；用退格/删除键像删字一样删除图片；点击图片全屏查看。
+- 存储：备注文字中每张图片的位置是一个 U+FFFC（对象替换字符），图片文件名按相同顺序保存在 `images` 列。旧版本中单独保存的图片在打开时显示在文字之后。
+- 选中的图片会复制到应用数据目录下的 `images/`，文件名随机生成；原文件可以移动或删除，不影响任务。
+- 从任务中移除图片、在垃圾箱中“全部清除”时，对应的图片文件会一并删除（删除到垃圾箱时保留）。
+- 支持 png、jpg/jpeg、gif、bmp、webp。选择图片使用系统文件对话框；在 iOS 上对应系统的文件或照片选择器，这一点未在 iOS 上验证。
+- 粘贴：在备注中按 Ctrl+V（macOS 为 ⌘V），如果剪贴板里是图片（截图、浏览器“复制图片”）或复制的图片文件，就在光标处插入这些图片；剪贴板里有文字时照常粘贴文字（Office 复制文字时附带的图片会被忽略）。截图类图片先保存为数据目录下 `pasted/` 中的 PNG，保存任务时复制到 `images/`；`pasted/` 在每次启动时清空。iOS 上通过系统编辑菜单“粘贴”是否同样生效**未验证**。
+
+## 提醒
+
+- 开启了闹钟（有时间）的未完成任务在“日期 + 时间”提醒；只有日期、没有时间的任务不提醒。已完成或已过期的任务不提醒。
+- 保存、标记完成/取消完成、删除时自动更新；启动时会按数据库重新同步全部提醒。
+- **Windows**：通过 `windows-toasts` 向系统预约通知，应用完全退出后也会按时弹出。旧版本中标为紧急的任务仍使用闹钟样式（通知停留在屏幕上、循环响铃，直到点“关闭”），在详细信息页保存或在列表中重设闹钟后变为普通提醒。每次启动时会在注册表 `HKCU\Software\Classes\AppUserModelId\CToD.CToD` 写入通知来源名称“CToD”和图标（数据目录中的 `icon.png`，从 `res/wawaj.png` 复制，单文件版退出后也能找到；无需管理员权限）；改名前的 `TodoApp.TodoApp` 及其中预约的提醒会被移除，并按新名称重新预约。
+  - 用源码运行时，所用 Python 必须安装 `windows-toasts`（`pip install -r requirements.txt`），否则提醒功能静默关闭，其他功能不受影响。
+- **iOS**：通过 `rubicon-objc` 调用 `UNUserNotificationCenter` 预约本地通知；首次启动时系统会请求通知权限。这部分代码**未在 iOS 上验证**，部署步骤见文末。
+- 位置只作为文字保存（地图选点也只保存地址文字），不做“到达地点时提醒”。
+
+## 系统托盘（Windows）
+
+- 在 Windows 上运行时（打包的 exe 和 `python main.py` 都是），任务栏右下角通知区域显示应用图标（`res/wawaj.png`，鼠标悬停显示“CToD”）。单击或双击图标显示并激活窗口（窗口已隐藏或最小化时恢复）；右键菜单有“打开 CToD”和“退出”。
+- 点击窗口的关闭按钮（或 Alt+F4）时弹出“关闭 CToD”窗口，每次都询问：
+  - “最小化”：隐藏窗口，应用继续在托盘中运行（重复任务照常按时滚动），点托盘图标恢复；
+  - “退出”：退出应用（详细信息页打开时，标题不为空就先保存修改）；托盘菜单中的“退出”同样处理；
+  - “取消”：不关闭。
+- 托盘使用 `Qt.labs.platform`（Windows 原生托盘和菜单，不需要 Qt Widgets），代码在 `qml/TrayIcon.qml`，只在 Windows 上加载；托盘不可用时关闭窗口直接退出，不再询问。iOS 上没有托盘，也不询问。
+
+## 应用图标
+
+图标原图为 `res/wawaj.png`（350×350）。修改后执行 `..\.venv\Scripts\python.exe res\make_icons.py` 重新生成：
+
+- `res/wawaj.ico`：Windows 可执行文件图标（16–256 像素多个尺寸），在 `pysidedeploy.spec` 的 `icon` 中引用。
+- `res/ios/Assets.xcassets`：iOS 应用图标（单张 1024×1024，无透明通道；由 350×350 放大，换成更高分辨率的原图效果更好），需在 Xcode 中加入工程（见“以后构建 iOS 版”）。
+
+运行时窗口图标直接使用 `res/wawaj.png`。在 Windows 上应用还设置了自己的 AppUserModelID，所以用 `python main.py` 运行时任务栏也显示该图标（而不是 Python 的图标）；系统通知也显示该图标（见“提醒”）。
+
+## 目录结构
+
+```
+todo_app/
+├── main.py                  # 入口：数据目录与改名迁移、创建模型和 QML 引擎
+├── todo/
+│   ├── __init__.py          # 版本号 __version__ 和作者 __author__（“关于”和 exe 文件属性使用）
+│   ├── storage.py           # TodoRepository：sqlite3 增删改查、完成状态、日期/时间/优先级/重复/位置/图片、垃圾箱（不依赖 Qt）；旧版的“紧急”在升级时转为紧急优先级
+│   ├── model.py             # TodoListModel：任务列表模型（含备注链接化、只改提醒的 setReminder）；roll_repeats 按周期（分钟/小时/天/年）刷新重复任务；remove/restore/emptyTrash 垃圾箱；TrashModel：垃圾箱列表；TodoFilterModel：按日期筛选、隐藏已完成任务、按创建时间或优先级排序；dueDays 供日历圆点使用
+│   ├── images.py            # ImageStore：把图片复制到数据目录并管理其文件
+│   ├── clipboard.py         # ImagePaster：从剪贴板取图片（备注中 Ctrl+V）
+│   ├── notes.py             # NotesEditor：备注编辑器中图文混排的读写（图片位置用 U+FFFC 标记）
+│   ├── location.py          # LocationService：定位权限、当前位置、反向地理编码（地图选点的定位按钮）
+│   ├── amap.py              # AmapService：高德 Web服务（搜索、逆地理编码、导航链接）、WGS-84 ↔ GCJ-02 坐标转换
+│   ├── reminders.py         # ReminderScheduler：按模型变化同步系统提醒；Windows / iOS 通知实现
+│   ├── i18n.py              # LanguageManager：选择语言、加载翻译、切换后实时刷新界面
+│   ├── prefs.py             # Preferences：座右铭、排序方式（保存在 QSettings）
+│   ├── lunar.py             # 农历：农历日期、节气、节日（LunarCalendar 供日期视图使用）
+│   ├── lunar_data.py        # 1901–2100 农历月份与节气数据（由香港天文台对照表生成）
+│   └── translations_rc.py   # 由 i18n/translations.qrc 生成，内嵌 .qm 翻译（不要手动修改）
+├── qml/
+│   ├── Main.qml             # 主窗口：StackView 在主页、详细信息页和垃圾箱页之间切换；图片全屏查看；关闭时询问最小化/退出
+│   ├── TrayIcon.qml         # Windows 通知区域（托盘）图标和右键菜单
+│   ├── TodoListPage.qml     # 主页：“•••” 菜单、列表视图 / 日期视图（日历 + 当日任务）、右下角 “+”
+│   ├── TodoDelegate.qml     # 列表行：完成圆点、闹钟/导航图标、备注（单行/展开，图文混排）、左滑编辑/删除
+│   ├── TodoDetailPage.qml   # 详细信息页：✕ / ✓、标题、图文混排的备注、闹钟、重复、位置
+│   ├── RepeatEditor.qml     # 重复类型和数值（详细信息页和列表行的“重复”窗口共用）
+│   ├── ReminderPopup.qml    # 点击（关闭的）闹钟图标弹出的时间选择窗口
+│   ├── MapPicker.qml        # 地图选点（Qt Location + 高德地图）
+│   ├── CalendarPicker.qml   # 日历（日期视图；可显示任务圆点和农历；左右滑动切换月份）
+│   ├── SideWheelArea.qml    # 触控板双指左右滑动（水平滚轮）识别，列表行和日历共用
+│   ├── TimePicker.qml       # 时间滚轮（同上）
+│   ├── Icon.qml             # 单色矢量图标（Material Design 图标路径，Apache 2.0）
+│   └── maps.js              # 解析位置中的“纬度, 经度”文字
+├── i18n/                    # 翻译：todo_zh_CN.ts（源文件）、todo_zh_CN.qm（编译结果）、translations.qrc
+├── res/                     # 应用图标：wawaj.png（原图）、wawaj.ico（Windows）、ios/（iOS）、make_icons.py
+├── tests/                   # pytest 单元测试
+├── deploy.sh                # Windows 打包脚本
+├── pysidedeploy.spec        # pyside6-deploy 配置
+└── requirements.txt
+```
+
+数据目录：`QStandardPaths.AppDataLocation`，Windows 上为 `%APPDATA%\CToD\CToD\`，其中有数据库 `todos.db`、图片目录 `images\` 和粘贴图片的临时目录 `pasted\`。
+旧版本创建的数据库在启动时会自动补上新增的列。
+
+**从 TodoApp 改名为 CToD**：首次以 CToD 启动时，如果新目录中还没有数据库，会把 `%APPDATA%\TodoApp\TodoApp\todos.db` 复制过来，并迁移语言设置。旧目录保留作为备份，确认无误后可以手动删除。
+
+## 多语言
+
+- QML 里的界面文字用英文写在 `qsTr()` 中，中文来自 `i18n/todo_zh_CN.qm`。`.qm` 通过 `translations_rc.py` 内嵌在 Python 代码里，因为 iOS 打包只复制 `.py` 和 QML 文件。
+- 默认“跟随系统”：按系统首选语言列表（Windows 显示语言 / iOS 首选语言）依次查找第一个支持的语言。任何中文都显示简体中文；列表里都不支持时显示英文。日期格式和日历的星期名称也随所选语言变化。
+- 在 “•••” → “语言” 中选择后立即生效，并通过 `QSettings` 保存（Windows 上保存在注册表 `HKCU\Software\CToD\CToD`）。
+
+修改或新增界面文字后，在 `todo_app` 目录下：
+
+```powershell
+# 1. 提取新文字到 .ts
+..\.venv\Scripts\pyside6-lupdate.exe (Get-ChildItem qml\*.qml) -ts i18n\todo_zh_CN.ts -no-obsolete
+# 2. 翻译（图形界面，或直接编辑 .ts 中的 <translation>）
+..\.venv\Scripts\pyside6-linguist.exe i18n\todo_zh_CN.ts
+# 3. 编译为 .qm 并生成内嵌模块（deploy.sh 打包前也会自动执行这两步）
+..\.venv\Scripts\pyside6-lrelease.exe i18n\todo_zh_CN.ts
+..\.venv\Scripts\pyside6-rcc.exe i18n\translations.qrc -o todo\translations_rc.py
+```
+
+`tests/test_i18n.py` 会检查 .ts 中是否还有未翻译的条目，以及 `translations_rc.py` 是否与 .qm 一致。新增语言时，在 `todo/i18n.py` 的 `LANGUAGES` 里加一项，创建对应的 `i18n/todo_<code>.ts`，并把 `.qm` 加进 `translations.qrc`。
+
+## 环境
+
+- Windows 64 位，Python 3.9 及以上
+- 依赖：`pip install -r requirements.txt`（PySide6、windows-toasts、pytest）
+
+本仓库根目录已有 `.venv`，下面的命令都用它，在 `todo_app` 目录下执行：
+
+```powershell
+..\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+## 运行
+
+```powershell
+..\.venv\Scripts\python.exe main.py
+```
+
+或在 Git Bash 中用 `start.sh` 在后台启动（输出写到 `todo_app/log`，可在任意目录执行）：
+
+```bash
+./todo_app/start.sh            # 检查依赖，缺少的先安装，然后启动
+./todo_app/start.sh --check    # 只检查 / 安装依赖，不启动
+PYTHON=/c/python/3.9.4/python.exe ./todo_app/start.sh   # 指定 Python（默认为 PATH 中的 python）
+```
+
+- 依赖按 `requirements.txt` 检查（按平台标记筛选，如 `windows-toasts` 只在 Windows 上需要；`pytest` 只用于测试，不检查）：未安装或版本低于要求的才用该 Python 的 pip 安装，然后启动；安装失败时不启动。需要 Python 3.9 或更高版本。
+
+## 测试与检查
+
+```powershell
+..\.venv\Scripts\python.exe -m pytest
+..\.venv\Scripts\pyside6-qmllint.exe (Get-ChildItem qml\*.qml)
+```
+
+## 打包 Windows 可执行程序
+
+在 Git Bash 中执行（会先编译翻译、跑测试，再清理缓存并打包）：
+
+```bash
+./deploy.sh                       # 文件夹版 CToD.dist/CToD.exe，无黑框（默认）
+./deploy.sh --onefile             # 单文件 CToD.exe
+./deploy.sh --console             # 显示命令行黑框（可与 --dist / --onefile 组合）
+./deploy.sh --skip-tests          # 跳过测试
+PYTHON=/path/to/python.exe ./deploy.sh   # 指定 Python，默认用仓库根目录的 .venv
+```
+
+脚本会按选项临时修改 `pysidedeploy.spec`，打包完恢复原样，避免把本机绝对路径写进去。也可以手动执行：
+
+```powershell
+..\.venv\Scripts\pyside6-deploy.exe main.py -c pysidedeploy.spec -f
+```
+
+默认输出为 `todo_app\CToD.dist\` 文件夹（standalone 模式），双击其中的 `CToD.exe` 运行，分发时要拷贝整个文件夹。
+
+- 默认加 `--windows-console-mode=disable`，启动时不会弹出命令行黑框。Nuitka 默认会创建控制台窗口，pyside6-deploy 不会改这个默认值。
+- 默认不用单文件（onefile）模式：单文件 exe 运行时要先解压自身，且没有控制台窗口，这类程序容易被杀毒/终端安全软件误报。在本机测试时，单文件版刚生成就被删除，文件夹版不会。
+- 因为不显示控制台，启动出错时看不到报错。排查问题时可以用 `./deploy.sh --console` 打包，查看输出。
+
+- 必须显式传入 `main.py`。如果只传 `-c pysidedeploy.spec`，当前版本的 PySide6（6.10）不会把 QML 文件打进包里，运行时会报 `Main.qml: No such file or directory`。
+- 首次运行会安装 Nuitka；如果没有 C 编译器，Nuitka 会自动下载 MinGW（spec 中已加 `--assume-yes-for-downloads`）。
+- pyside6-deploy 会把项目下的所有子目录作为数据打包，所以不要在 `todo_app` 下放无关目录（`tests`、`deployment` 会被自动排除；pytest 缓存已通过 `pytest.ini` 关闭）。之前的打包输出（`*.dist`，包括改名前的 `TodoApp.dist`）也会被打进去：`deploy.sh` 会先删掉它们，手动打包时要自己先删。
+- 手动运行后，工具会把 `python_path`、`icon` 写成本机绝对路径；提交时把 `python_path` 清空、`icon` 改回 `res/wawaj.ico`（`deploy.sh` 会自动恢复）。
+
+## 以后构建 iOS 版
+
+在 Windows 上无法构建 iOS 版。需要一台 macOS 机器（或 CI 上的 macOS runner），并准备：
+
+1. 完整的 Xcode（包含 iOS SDK 和模拟器）
+2. Python 3 + 桌面版 PySide6，用来运行 `pyside6-ios-deploy`
+3. PySide6/shiboken6 的 **iOS wheel**（真机用 `ios_arm64`，Apple Silicon 模拟器用 `ios_arm64_simulator`），从
+   <https://download.qt.io/official_releases/QtForPython/pyside6/> 下载，或用 `qtpip download PySide6 --ios --arch arm64 --platform device` 获取
+4. 装到真机需要 Apple Developer Team ID；只跑模拟器不需要
+
+然后执行：
+
+```bash
+pyside6-ios-deploy main.py --name CToD \
+    --wheel-pyside=<PySide6 iOS wheel> --wheel-shiboken=<shiboken6 iOS wheel> \
+    [--team-id=<TEAM_ID>]
+open deployment/<platform tag>/CToD.xcodeproj
+```
+
+工具会生成一个 Xcode 工程，之后在 Xcode 里构建、签名并运行。
+
+应用图标：pyside6-ios-deploy 没有设置图标的选项，而且每次运行都会重新生成工程，所以每次生成后在 Xcode 中：
+
+1. 把 `res/ios/Assets.xcassets` 拖进工程（勾选 “Copy items if needed” 和应用的 target）；
+2. 在 target 的 *General → App Icons and Launch Screen* 中把 *App Icon* 设为 `AppIcon`（即 build setting `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon`）。
+
+这一步未在 iOS 上验证。
+
+运行 `pyside6-ios-deploy` 之前，先把 `rubicon-objc` 复制进项目目录（iOS 通知需要它）。pyside6-ios-deploy 没有声明第三方依赖的配置项，但会复制项目目录下的所有 `.py` 文件：
+
+```bash
+pip download rubicon-objc --no-deps -d /tmp/rubicon
+unzip -o /tmp/rubicon/rubicon_objc-*.whl 'rubicon/*' -d .   # 得到 todo_app/rubicon/objc/*.py
+```
+
+复制后的 rubicon 没有包元数据，会在导入时读取版本号失败；`todo/reminders.py` 已对此做了处理。若没有复制 rubicon，应用仍可运行，只是没有提醒。
+
+为了能移植到 iOS，代码遵循以下约定：
+
+- 只使用标准库和 QtQuick，以及纯 Python 的第三方包；不要引入带 C 扩展的第三方包
+- 数据路径通过 `QStandardPaths` 获取，不写死路径
+- 使用 Material 样式，iOS 上同样可用
+- 翻译内嵌在 `todo/translations_rc.py` 中，不依赖 `i18n/` 目录被复制
+- 多语言：建议在生成的 `Info.plist` 中加入 `CFBundleLocalizations`（`en`、`zh-Hans`）。这样 iOS 才知道应用支持哪些语言，“设置”中按应用选择语言的选项才会出现。这一点尚未在 iOS 上验证。
+- 紧急提醒在 iOS 上使用“时间敏感”级别，需要在 Xcode 中为应用开启 *Time Sensitive Notifications* 能力，否则按普通通知处理。另外，应用在前台时 iOS 默认不显示通知横幅。
+- 地图选点的定位按钮：通过 Qt 的权限接口申请“使用期间”定位权限，用 Qt Positioning 获取位置后移动地图（先转换为 GCJ-02）；地址由高德查询。pyside6-ios-deploy 生成的 `Info.plist` 已包含通用的定位用途说明（`NSLocationWhenInUseUsageDescription`），上架前应改成具体说明。`LocationService.locate()` 仍可用 Apple 的 `CLGeocoder`（经 rubicon-objc）把当前位置转换为地址。这部分**未在 iOS 上验证**。
+- 地图使用 Qt Location 的 `osm` 插件；pyside6-ios-deploy 是否自动带上 QtLocation 及 `geoservices` 插件**未验证**，如地图空白请检查生成的 Xcode 工程。导航/“在地图中打开”使用 `https://uri.amap.com/` 链接，已安装高德地图 App 时会直接打开 App（未验证）。
+- `pysidedeploy.spec` 中 `[qt] modules` 故意留空，每次按代码中的 import 自动计算（例如 Qt Positioning）；写死的列表会漏掉新用到的模块。`[qt] plugins` 显式列出 `geoservices`（地图）、`position`、`networkinformation`、`tls`，因为 pyside6-deploy 不会从 QML 中推断出这些 Qt 插件。
+
+详见官方文档 <https://doc.qt.io/qtforpython-6/deployment/deployment-pyside6-ios-deploy.html>。

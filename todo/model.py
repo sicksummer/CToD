@@ -1,0 +1,910 @@
+import html
+import re
+from datetime import date, datetime, timedelta
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from PySide6.QtCore import (
+    Property,
+    QAbstractListModel,
+    QByteArray,
+    QModelIndex,
+    QSortFilterProxyModel,
+    Qt,
+    Signal,
+    Slot,
+)
+
+from .images import ImageStore
+from .notes import OBJECT, align_notes, display_size, drop_markers
+from .storage import PRIORITY_NORMAL, REPEAT_LIMITS, Todo, TodoRepository
+
+# Keys used by QML for a todo's editable fields (see get()/save()).
+_FIELDS = ("title", "notes", "dueDate", "dueTime", "urgent", "repeat", "repeatUnit", "repeatEvery", "priority",
+           "location", "images")
+# Repeat units that run on a fixed schedule within the day (see TodoListModel.roll_repeats).
+SHORT_UNITS = ("minute", "hour")
+_STAMP = "%Y-%m-%d %H:%M"
+
+# Only URL-safe ASCII, so adjacent CJK text is not swallowed into the link.
+_URL_RE = re.compile(r"(?:https?://|www\.)[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+", re.IGNORECASE)
+_TRAILING_PUNCTUATION = ".,;:!?)'"
+# Link target of an inline image in the expanded notes; followed by the image's index.
+IMAGE_LINK = "ctod-image:"
+PREVIEW_IMAGE_HEIGHT = 18
+
+# (url, width, height) of an image shown inline in notes.
+InlineImage = Tuple[str, int, int]
+
+
+def _linkify(text: str, link_style: str = "") -> str:
+    """HTML-escaped text with URLs turned into links."""
+    parts = []
+    pos = 0
+    style = f' style="{link_style}"' if link_style else ""
+    for match in _URL_RE.finditer(text):
+        url = match.group(0).rstrip(_TRAILING_PUNCTUATION)
+        href = url if url.lower().startswith("http") else "http://" + url
+        parts.append(html.escape(text[pos:match.start()]))
+        parts.append(f'<a href="{html.escape(href, quote=True)}"{style}>{html.escape(url)}</a>')
+        pos = match.start() + len(url)
+    parts.append(html.escape(text[pos:]))
+    return "".join(parts)
+
+
+def _with_images(text: str, images: Sequence[InlineImage], link_style: str, image_tag) -> str:
+    parts = align_notes(text, len(images)).split(OBJECT)
+    out = []
+    for i, part in enumerate(parts):
+        out.append(_linkify(part, link_style))
+        if i < len(images):
+            out.append(image_tag(i, *images[i]))
+    return "".join(out)
+
+
+def linkify(text: str, images: Sequence[InlineImage] = ()) -> str:
+    """Notes as StyledText (used for the one-line preview): line breaks kept, URLs as links,
+    images as small inline pictures."""
+    def tag(_i, url, width, height):
+        w = max(1, round(width * PREVIEW_IMAGE_HEIGHT / height))
+        return (f'<img src="{html.escape(url, quote=True)}" width="{w}" '
+                f'height="{PREVIEW_IMAGE_HEIGHT}" align="middle">')
+    return _with_images(text, images, "", tag).replace("\n", "<br>")
+
+
+def notes_rich_text(text: str, images: Sequence[InlineImage] = ()) -> str:
+    """Notes as RichText that keeps tabs, indentation and line breaks exactly as typed, with the
+    images inline where they are in the text (each linked to IMAGE_LINK + index)."""
+    def tag(i, url, width, height):
+        return (f'<a href="{IMAGE_LINK}{i}"><img src="{html.escape(url, quote=True)}" '
+                f'width="{width}" height="{height}"></a>')
+    body = _with_images(text, images, "color:#007AFF;", tag)
+    return f'<div style="white-space:pre-wrap;">{body}</div>'
+
+
+def delay_days(todo: Todo, today: date) -> int:
+    """Days an uncompleted todo has been put off: since its day (the creation day without a date),
+    or, for a repeating todo, the occurrences in a row it was not completed."""
+    if todo.done or todo.carried:
+        return 0
+    if todo.repeat:
+        return todo.missed_days
+    start = todo.due_date or todo.created_at[:10]
+    try:
+        return max(0, (today - date.fromisoformat(start)).days)
+    except ValueError:
+        return 0
+
+
+def repeat_step(unit: str, every: int) -> timedelta:
+    """Interval of a minute / hour repeat."""
+    return timedelta(minutes=every) if unit == "minute" else timedelta(hours=every)
+
+
+def add_years(day: date, years: int) -> date:
+    try:
+        return day.replace(year=day.year + years)
+    except ValueError:  # 29 February in a common year
+        return day.replace(year=day.year + years, day=28)
+
+
+def next_occurrence(day: date, unit: str, every: int, today: date) -> Tuple[date, int]:
+    """For a todo repeating every `every` days (or every year) from `day`, which is before today:
+    its first occurrence on or after today, and how many occurrences have passed (`day` included)."""
+    if unit == "year":
+        count = 1
+        while add_years(day, count) < today:
+            count += 1
+        return add_years(day, count), count
+    count = -(-(today - day).days // every)
+    return day + timedelta(days=count * every), count
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.strftime(_STAMP)
+
+
+def _parse_stamp(text: str) -> datetime:
+    return datetime.strptime(text, _STAMP)
+
+
+class TodoListModel(QAbstractListModel):
+    IdRole = Qt.UserRole + 1
+    TitleRole = Qt.UserRole + 2
+    NotesRole = Qt.UserRole + 3
+    DoneRole = Qt.UserRole + 4
+    DueDateRole = Qt.UserRole + 5
+    DueTimeRole = Qt.UserRole + 6
+    UrgentRole = Qt.UserRole + 7
+    LocationRole = Qt.UserRole + 8
+    NotesHtmlRole = Qt.UserRole + 9
+    ImagesRole = Qt.UserRole + 10
+    NotesRichRole = Qt.UserRole + 11
+    RepeatRole = Qt.UserRole + 12
+    PriorityRole = Qt.UserRole + 13
+    CreatedDateRole = Qt.UserRole + 14
+    MissedDaysRole = Qt.UserRole + 15
+    CarriedRole = Qt.UserRole + 16
+    DelayDaysRole = Qt.UserRole + 17
+    DoneAtRole = Qt.UserRole + 18
+    ReopenedAtRole = Qt.UserRole + 19
+    CreatedAtRole = Qt.UserRole + 20
+    RepeatUnitRole = Qt.UserRole + 21
+    RepeatEveryRole = Qt.UserRole + 22
+    RepeatAtRole = Qt.UserRole + 23
+
+    dueDaysChanged = Signal()
+    trashChanged = Signal()
+    testModeChanged = Signal()
+
+    def __init__(self, repo: TodoRepository, images: Optional[ImageStore] = None, parent=None):
+        super().__init__(parent)
+        self._repo = repo
+        self._images = images
+        self._items = repo.list()
+        self._today = date.today()
+        # Test mode (About -> tap the version 5 times): todos on earlier days can be added and
+        # completed ones there changed or reopened. Not saved: every start is in normal mode.
+        self._test_mode = False
+        for signal in (self.rowsInserted, self.rowsRemoved, self.dataChanged, self.modelReset):
+            signal.connect(self.dueDaysChanged)
+
+    def _get_test_mode(self) -> bool:
+        return self._test_mode
+
+    def _set_test_mode(self, on: bool) -> None:
+        if bool(on) != self._test_mode:
+            self._test_mode = bool(on)
+            self.testModeChanged.emit()
+
+    testMode = Property(bool, _get_test_mode, _set_test_mode, notify=testModeChanged)
+
+    def _get_due_days(self) -> Dict[str, bool]:
+        """"YYYY-MM-DD" of every day with todos -> whether all of that day's todos are done."""
+        days: Dict[str, bool] = {}
+        for item in self._items:
+            if item.due_date:
+                days[item.due_date] = days.get(item.due_date, True) and item.done
+        return days
+
+    dueDays = Property("QVariantMap", _get_due_days, notify=dueDaysChanged)
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self._items)
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid() or not 0 <= index.row() < len(self._items):
+            return None
+        item = self._items[index.row()]
+        if role == self.IdRole:
+            return item.id
+        if role in (self.TitleRole, Qt.DisplayRole):
+            return item.title
+        if role == self.NotesRole:
+            return align_notes(item.notes, len(item.images))
+        if role == self.DoneRole:
+            return item.done
+        if role == self.DueDateRole:
+            return item.due_date or ""
+        if role == self.DueTimeRole:
+            return item.due_time or ""
+        if role == self.UrgentRole:
+            return item.urgent
+        if role == self.LocationRole:
+            return item.location
+        if role == self.NotesHtmlRole:
+            return linkify(item.notes, self._inline_images(item))
+        if role == self.ImagesRole:
+            return self._image_urls(item)
+        if role == self.NotesRichRole:
+            return notes_rich_text(item.notes, self._inline_images(item))
+        if role == self.RepeatRole:
+            return item.repeat
+        if role == self.PriorityRole:
+            return item.priority
+        if role == self.CreatedDateRole:
+            return item.created_at[:10]
+        if role == self.MissedDaysRole:
+            return item.missed_days
+        if role == self.CarriedRole:
+            return item.carried
+        if role == self.DelayDaysRole:
+            return delay_days(item, self._today)
+        if role == self.DoneAtRole:
+            # Todos completed before the time was recorded only know the day.
+            return (item.done_at or item.done_date or "") if item.done else ""
+        if role == self.ReopenedAtRole:
+            return "" if item.done else (item.reopened_at or "")
+        if role == self.CreatedAtRole:
+            return item.created_at[:16].replace("T", " ")  # "YYYY-MM-DD HH:MM"
+        if role == self.RepeatUnitRole:
+            return item.repeat_unit
+        if role == self.RepeatEveryRole:
+            return item.repeat_every
+        if role == self.RepeatAtRole:
+            return item.repeat_at or ""
+        return None
+
+    def roleNames(self):
+        return {
+            self.IdRole: QByteArray(b"todoId"),
+            self.TitleRole: QByteArray(b"title"),
+            self.NotesRole: QByteArray(b"notes"),
+            self.DoneRole: QByteArray(b"done"),
+            self.DueDateRole: QByteArray(b"dueDate"),
+            self.DueTimeRole: QByteArray(b"dueTime"),
+            self.UrgentRole: QByteArray(b"urgent"),
+            self.LocationRole: QByteArray(b"location"),
+            self.NotesHtmlRole: QByteArray(b"notesHtml"),
+            self.ImagesRole: QByteArray(b"images"),
+            self.NotesRichRole: QByteArray(b"notesRich"),
+            self.RepeatRole: QByteArray(b"repeat"),
+            self.PriorityRole: QByteArray(b"priority"),
+            self.CreatedDateRole: QByteArray(b"createdDate"),
+            self.MissedDaysRole: QByteArray(b"missedDays"),
+            self.CarriedRole: QByteArray(b"carried"),
+            self.DelayDaysRole: QByteArray(b"delayDays"),
+            self.DoneAtRole: QByteArray(b"doneAt"),
+            self.ReopenedAtRole: QByteArray(b"reopenedAt"),
+            self.CreatedAtRole: QByteArray(b"createdAt"),
+            self.RepeatUnitRole: QByteArray(b"repeatUnit"),
+            self.RepeatEveryRole: QByteArray(b"repeatEvery"),
+            self.RepeatAtRole: QByteArray(b"repeatAt"),
+        }
+
+    def _image_urls(self, todo: Todo) -> List[str]:
+        if self._images is None:
+            return []
+        return [self._images.url(name) for name in todo.images]
+
+    def _inline_images(self, todo: Todo) -> List[InlineImage]:
+        if self._images is None:
+            return []
+        return [(self._images.url(name), *display_size(str(self._images.path(name))))
+                for name in todo.images]
+
+    def _delete_images(self, names) -> None:
+        if self._images is not None:
+            self._images.delete(names)
+
+    def todo_at(self, row: int) -> Optional[Todo]:
+        return self._items[row] if 0 <= row < len(self._items) else None
+
+    def todos(self):
+        return list(self._items)
+
+    def _row_of(self, todo_id: int) -> int:
+        for row, item in enumerate(self._items):
+            if item.id == todo_id:
+                return row
+        return -1
+
+    def add(self, title, notes="", **fields) -> Optional[Todo]:
+        try:
+            todo = self._repo.add(title, notes, **fields)
+        except ValueError:
+            return None
+        row = len(self._items)
+        self.beginInsertRows(QModelIndex(), row, row)
+        self._items.append(todo)
+        self.endInsertRows()
+        return todo
+
+    def update(self, todo_id, title, notes="", **fields) -> bool:
+        row = self._row_of(todo_id)
+        if row < 0:
+            return False
+        try:
+            if not self._repo.update(todo_id, title, notes, **fields):
+                return False
+        except ValueError:
+            return False
+        self._items[row] = self._repo.get(todo_id)
+        idx = self.index(row)
+        self.dataChanged.emit(idx, idx)
+        return True
+
+    @Slot(int, result="QVariantMap")
+    def get(self, todo_id):
+        """Editable fields of a todo for the details page; empty map if not found."""
+        row = self._row_of(todo_id)
+        if row < 0:
+            return {}
+        t = self._items[row]
+        return {
+            "title": t.title,
+            "notes": align_notes(t.notes, len(t.images)),
+            "dueDate": t.due_date or "",
+            "dueTime": t.due_time or "",
+            "urgent": t.urgent,
+            "repeat": t.repeat,
+            "repeatUnit": t.repeat_unit,
+            "repeatEvery": t.repeat_every,
+            # Next point of a minute / hour repeat ("YYYY-MM-DD HH:MM"), or "".
+            "repeatAt": t.repeat_at or "",
+            "locked": self._locked(t),
+            "priority": t.priority,
+            "lastAlarm": t.last_alarm or "",
+            "location": t.location,
+            "images": self._image_urls(t),
+        }
+
+    def _store_images(self, urls) -> Tuple[List[str], List[str], List[int]]:
+        """File names for the given image URLs, importing new files.
+
+        Returns (names, imported, failed): failed are the indices of the URLs that were skipped.
+        """
+        names, imported, failed = [], [], []
+        if self._images is None:
+            return names, imported, list(range(len(urls or [])))
+        for index, url in enumerate(urls or []):
+            name = self._images.stored_name(url)
+            if name is None:
+                try:
+                    name = self._images.import_file(url)
+                except (OSError, ValueError):
+                    failed.append(index)  # unreadable or unsupported file: skip it
+                    continue
+                imported.append(name)
+            names.append(name)
+        return names, imported, failed
+
+    @Slot(int, "QVariantMap", result=int)
+    def save(self, todo_id, data):
+        """Add (todo_id < 0) or update a todo from the details page. Returns its id, or -1.
+
+        Notes mark each image's place with an OBJECT character, in the order of data["images"].
+        """
+        values = {key: data.get(key) for key in _FIELDS}
+        row = self._row_of(todo_id)
+        if todo_id >= 0 and (row < 0 or self._locked(self._items[row])):
+            return -1
+        old_images = self._items[row].images if row >= 0 else []
+        names, imported, failed = self._store_images(values["images"])
+        notes = align_notes(drop_markers(values["notes"] or "", failed), len(names))
+        old = self._items[row] if row >= 0 else None
+        fields = {
+            "due_date": values["dueDate"] or None,
+            "due_time": values["dueTime"] or None,
+            "urgent": bool(values["urgent"]),
+            "repeat": bool(values["repeat"]),
+            "repeat_unit": values["repeatUnit"] or (old.repeat_unit if old else "day"),
+            "repeat_every": int(values["repeatEvery"] or (old.repeat_every if old else 1)),
+            "priority": int(values["priority"]) if values["priority"] is not None
+            else old.priority if old else PRIORITY_NORMAL,
+            "location": (values["location"] or "").strip(),
+            "images": names,
+        }
+        if fields["repeat_unit"] == "year":
+            fields["repeat_every"] = 1
+        try:
+            fields = self._with_schedule(old, fields, data.get("repeatStart") or None)
+        except ValueError:
+            self._delete_images(imported)
+            return -1
+        if todo_id < 0:
+            todo = self.add(values["title"] or "", notes, **fields)
+            saved_id = todo.id if todo else -1
+        else:
+            ok = self.update(todo_id, values["title"] or "", notes, **fields)
+            saved_id = todo_id if ok else -1
+        if saved_id < 0:
+            self._delete_images(imported)
+        else:
+            self._delete_images(set(old_images) - set(names))
+        return saved_id
+
+    @Slot(int, str, str, bool, result=bool)
+    def setReminder(self, todo_id, due_date, due_time, urgent):
+        """Change only the date, time and urgency of a todo ("" clears the date or time)."""
+        return self._user_change(todo_id, due_date=due_date or None, due_time=due_time or None,
+                                 urgent=bool(urgent))
+
+    @Slot(int, bool, result=bool)
+    def setRepeat(self, todo_id, repeat):
+        """Turn repeat on (with the todo's last repeat rule, daily by default) or off."""
+        return self._user_change(todo_id, repeat=bool(repeat))
+
+    @Slot(int, str, int, str, result=bool)
+    def setRepeatRule(self, todo_id, unit, every, start=""):
+        """Repeat every `every` "minute"s, "hour"s or "day"s, or every "year" (every is then 1);
+        unit "" turns repeat off. Minute / hour repeats start at `start` ("YYYY-MM-DD HH:MM", in the
+        future; "" keeps the current schedule, see _with_schedule)."""
+        if not unit:
+            return self._user_change(todo_id, repeat=False)
+        return self._user_change(todo_id, start=start or None, repeat=True, repeat_unit=unit,
+                                 repeat_every=1 if unit == "year" else every)
+
+    @Slot(int, int, result=bool)
+    def setPriority(self, todo_id, priority):
+        """PRIORITY_LOW (0), PRIORITY_NORMAL (1) or PRIORITY_URGENT (2)."""
+        return self._user_change(todo_id, priority=priority)
+
+    def _locked(self, todo: Todo) -> bool:
+        """Completed on an earlier day: kept as a record, so it can no longer be changed or reopened
+        (only viewed, copied or deleted); never in test mode."""
+        return (not self._test_mode and todo.done and bool(todo.due_date)
+                and todo.due_date < self._today.isoformat())
+
+    def _user_change(self, todo_id: int, start: Optional[str] = None, **changes) -> bool:
+        """A change made by the user: not for locked todos; may (re)start a minute / hour repeat's
+        schedule."""
+        row = self._row_of(todo_id)
+        if row < 0 or self._locked(self._items[row]):
+            return False
+        try:
+            return self._change(todo_id, schedule=True, start=start, **changes)
+        except ValueError:
+            return False
+
+    def _change(self, todo_id: int, schedule: bool = False, start: Optional[str] = None, **changes) -> bool:
+        """Update some fields of a todo, keeping the others. schedule: changes from the user, which
+        may (re)start a minute / hour repeat's schedule (see _with_schedule)."""
+        row = self._row_of(todo_id)
+        if row < 0:
+            return False
+        t = self._items[row]
+        fields = dict(due_date=t.due_date, due_time=t.due_time, urgent=t.urgent, location=t.location,
+                      images=t.images, repeat=t.repeat, priority=t.priority, repeat_unit=t.repeat_unit,
+                      repeat_every=t.repeat_every, repeat_from=t.repeat_from, repeat_at=t.repeat_at)
+        fields.update(changes)
+        if schedule:
+            fields = self._with_schedule(t, fields, start)
+        return self.update(todo_id, t.title, t.notes, **fields)
+
+    def _with_schedule(self, old: Optional[Todo], fields: Dict, start: Optional[str] = None) -> Dict:
+        """Schedule of a minute / hour repeat, as fields for the repository.
+
+        It starts at `start` ("YYYY-MM-DD HH:MM", must be in the future: ValueError otherwise), which
+        is also its first point. Without a start (or with the current next point) the schedule is
+        kept, unless the rule changes or the alarm is set to a new time: then it starts at the alarm
+        when that is in the future, otherwise one interval from now. A todo with an alarm keeps the
+        alarm at the next point. Other todos have no schedule.
+        """
+        fields = dict(fields)
+        unit, every = fields.get("repeat_unit", "day"), int(fields.get("repeat_every", 1))
+        if not fields.get("repeat") or unit not in SHORT_UNITS:
+            fields["repeat_from"] = fields["repeat_at"] = None
+            return fields
+        now = datetime.now().replace(second=0, microsecond=0)
+        due = None
+        if fields.get("due_date") and fields.get("due_time"):
+            due = datetime.fromisoformat(f"{fields['due_date']}T{fields['due_time']}")
+        same_rule = (old is not None and old.repeat and old.repeat_at is not None
+                     and (old.repeat_unit, old.repeat_every) == (unit, every))
+        if start is not None and not (same_rule and start == old.repeat_at):
+            first = _parse_stamp(start)
+            if first <= now:
+                raise ValueError(f"start time has passed: {start}")
+            first_at = last_from = first
+        else:
+            alarm_moved = old is None or (fields.get("due_date"), fields.get("due_time")) != (old.due_date, old.due_time)
+            if same_rule and not (alarm_moved and due is not None):
+                fields["repeat_from"], fields["repeat_at"] = old.repeat_from, old.repeat_at
+                return fields
+            if due is not None and due > now:
+                last_from = first_at = due
+            else:
+                last_from, first_at = now, now + repeat_step(unit, every)
+        fields["repeat_from"], fields["repeat_at"] = _stamp(last_from), _stamp(first_at)
+        if due is not None:
+            fields["due_date"], fields["due_time"] = first_at.date().isoformat(), first_at.strftime("%H:%M")
+        else:
+            fields["due_date"] = last_from.date().isoformat()
+        return fields
+
+    @Slot(int, str, result=int)
+    def copyTo(self, todo_id, day):
+        """Copy of a todo on `day` ("YYYY-MM-DD", today or later), not completed; e.g. to do a past
+        task again. Keeps its notes (with copies of the images), location, priority and repeat rule,
+        and its alarm time if that is still ahead. Returns the copy's id, or -1."""
+        row = self._row_of(todo_id)
+        try:
+            target = date.fromisoformat(day)
+        except (TypeError, ValueError):
+            return -1
+        if row < 0 or target < self._today:
+            return -1
+        t = self._items[row]
+        due_time = t.due_time
+        if due_time and datetime.fromisoformat(f"{day}T{due_time}") <= datetime.now():
+            due_time = None
+        names, failed = self._copy_images(t)
+        notes = drop_markers(align_notes(t.notes, len(t.images)), failed)
+        fields = self._with_schedule(None, dict(
+            due_date=day, due_time=due_time, urgent=t.urgent, location=t.location, images=names,
+            repeat=t.repeat, priority=t.priority, repeat_unit=t.repeat_unit, repeat_every=t.repeat_every))
+        copy = self.add(t.title, notes, **fields)
+        if copy is None:
+            self._delete_images(names)
+            return -1
+        return copy.id
+
+    def _copy_images(self, todo: Todo) -> Tuple[List[str], List[int]]:
+        """New files with the todo's images; returns their names and the indices that failed."""
+        names, failed = [], []
+        for index, name in enumerate(todo.images):
+            try:
+                names.append(self._images.import_file(str(self._images.path(name))))
+            except (AttributeError, OSError, ValueError):
+                failed.append(index)  # no image store, or the file is gone
+        return names, failed
+
+    def _set_missed_days(self, todo_id: int, missed_days: int) -> None:
+        row = self._row_of(todo_id)
+        if row >= 0 and self._repo.set_missed_days(todo_id, missed_days):
+            self._items[row] = self._repo.get(todo_id)
+            idx = self.index(row)
+            self.dataChanged.emit(idx, idx, [self.MissedDaysRole])
+
+    @Slot(int, bool, result=bool)
+    def setDone(self, todo_id, done):
+        row = self._row_of(todo_id)
+        if row >= 0 and self._items[row].done == bool(done):
+            return True  # nothing to change; keeps the completion / reopening time
+        if row >= 0 and self._locked(self._items[row]):
+            return False
+        return self._set_done(todo_id, done, reopened=not done)
+
+    def _set_done(self, todo_id: int, done: bool, day: Optional[date] = None,
+                  done_at: Optional[str] = None, reopened: bool = False) -> bool:
+        row = self._row_of(todo_id)
+        if row < 0 or not self._repo.set_done(todo_id, done, day, done_at, reopened):
+            return False
+        old = self._items[row]
+        self._items[row] = self._repo.get(todo_id)
+        if old.done != done or old.reopened_at != self._items[row].reopened_at:
+            idx = self.index(row)
+            self.dataChanged.emit(idx, idx, [self.DoneRole, self.DoneAtRole, self.ReopenedAtRole])
+        return True
+
+    def roll_repeats(self, today: Optional[date] = None, now: Optional[datetime] = None) -> int:
+        """Start repeating todos afresh. Run at startup and every minute. Returns the number of todos
+        changed.
+
+        Every N days / every year:
+        - With a date before today: moved to its next occurrence on or after today, uncompleted,
+          keeping its settings (alarm time, priority, ...). Its old day keeps a non-repeating copy
+          (with copies of its images): a completed one, or, if it was not completed, a "carried"
+          one; the todo's missed occurrences then grow by those that passed, otherwise they start
+          again from 0.
+        - Without a date: uncompleted again once its period has passed since it was completed,
+          leaving a completed copy on that day.
+        Every N minutes / hours: at each point of its schedule (see _with_schedule) uncompleted
+        again; missed occurrences grow by those that passed unless it was completed. No copies.
+        """
+        today_date = today or date.today()
+        today_text = today_date.isoformat()
+        self._set_today(today_date)
+        changed = 0
+        for item in list(self._items):
+            if not item.repeat or item.carried:
+                continue
+            if item.repeat_unit in SHORT_UNITS:
+                changed += self._roll_short(item, now or datetime.now())
+            elif item.due_date:
+                if item.due_date >= today_text:
+                    continue
+                self._add_day_copy(item, item.due_date, done=item.done)
+                next_day, passed = next_occurrence(date.fromisoformat(item.due_date), item.repeat_unit,
+                                                   item.repeat_every, today_date)
+                missed = 0 if item.done else item.missed_days + passed
+                if self._change(item.id, due_date=next_day.isoformat()):
+                    self._set_done(item.id, False)
+                    self._set_missed_days(item.id, missed)
+                    changed += 1
+            elif item.done:
+                if item.done_date:  # older versions did not record the day
+                    done_day = date.fromisoformat(item.done_date)
+                    due_again = (add_years(done_day, 1) if item.repeat_unit == "year"
+                                 else done_day + timedelta(days=item.repeat_every))
+                    if due_again > today_date:
+                        continue
+                    self._add_day_copy(item, item.done_date, done=True)
+                self._set_done(item.id, False)
+                self._set_missed_days(item.id, 0)
+                changed += 1
+        return changed
+
+    def _roll_short(self, item: Todo, now: datetime) -> int:
+        """A minute / hour repeat reaching the next point of its schedule; returns 1 if changed."""
+        if item.repeat_at is None:  # no schedule yet (e.g. set up by an older version)
+            return int(self._change(item.id, schedule=True))
+        next_at = _parse_stamp(item.repeat_at)
+        if now < next_at:
+            return 0
+        step = repeat_step(item.repeat_unit, item.repeat_every)
+        skipped = (now - next_at) // step
+        start = _parse_stamp(item.repeat_from) if item.repeat_from else next_at - step
+        # The occurrence ending now counts only if it had started (the schedule may begin at a
+        # future alarm).
+        ended = 1 if next_at - step >= start else 0
+        missed = 0 if item.done else item.missed_days + ended + skipped
+        next_at += (skipped + 1) * step
+        changes = {"repeat_at": _stamp(next_at)}
+        if item.due_time:  # the alarm rings at every point
+            changes.update(due_date=next_at.date().isoformat(), due_time=next_at.strftime("%H:%M"))
+        else:
+            changes["due_date"] = (next_at - step).date().isoformat()
+        if not self._change(item.id, **changes):
+            return 0
+        self._set_done(item.id, False)
+        self._set_missed_days(item.id, missed)
+        return 1
+
+    def _set_today(self, today: date) -> None:
+        """A new day changes every row's delay (and what the day filters accept)."""
+        if today != self._today:
+            self._today = today
+            if self._items:
+                self.dataChanged.emit(self.index(0), self.index(len(self._items) - 1), [self.DelayDaysRole])
+
+    def today(self) -> date:
+        return self._today
+
+    def _add_day_copy(self, item: Todo, day: str, done: bool) -> None:
+        """Copy of a repeating todo left on a day: completed, or carried over (not completed)."""
+        names, failed = self._copy_images(item)
+        notes = drop_markers(align_notes(item.notes, len(item.images)), failed)
+        copy = self.add(item.title, notes, due_date=day,
+                        due_time=item.due_time if day == item.due_date else None,
+                        urgent=item.urgent, location=item.location, images=names,
+                        priority=item.priority, missed_days=item.missed_days, carried=not done)
+        if copy is None:
+            self._delete_images(names)
+        elif done:
+            self._set_done(copy.id, True, date.fromisoformat(day), item.done_at)
+
+    @Slot(int, result=bool)
+    def remove(self, todo_id):
+        """Move to the trash (see restore() and emptyTrash())."""
+        row = self._row_of(todo_id)
+        if row < 0 or not self._repo.trash(todo_id):
+            return False
+        self.beginRemoveRows(QModelIndex(), row, row)
+        del self._items[row]
+        self.endRemoveRows()
+        self.trashChanged.emit()
+        return True
+
+    @Slot(int, bool, result=bool)
+    def restore(self, todo_id, to_today):
+        """Take a todo out of the trash: on its own date, or moved to today."""
+        due_date = date.today().isoformat() if to_today else None
+        if not self._repo.restore(todo_id, due_date):
+            return False
+        todo = self._repo.get(todo_id)
+        # Back at its place in the (id ordered) list.
+        row = next((i for i, item in enumerate(self._items) if item.id > todo_id), len(self._items))
+        self.beginInsertRows(QModelIndex(), row, row)
+        self._items.insert(row, todo)
+        self.endInsertRows()
+        self.trashChanged.emit()
+        return True
+
+    @Slot(result=int)
+    def emptyTrash(self):
+        """Permanently delete the todos in the trash and their images."""
+        removed = self._repo.empty_trash()
+        for todo in removed:
+            self._delete_images(todo.images)
+        if removed:
+            self.trashChanged.emit()
+        return len(removed)
+
+
+class TrashModel(QAbstractListModel):
+    """Todos in the trash (most recently deleted first), for the trash page."""
+
+    IdRole = Qt.UserRole + 1
+    TitleRole = Qt.UserRole + 2
+    DueDateRole = Qt.UserRole + 3
+    DueTimeRole = Qt.UserRole + 4
+    DoneRole = Qt.UserRole + 5
+    DeletedAtRole = Qt.UserRole + 6
+
+    countChanged = Signal()
+
+    def __init__(self, todos: TodoListModel, repo: TodoRepository, parent=None):
+        super().__init__(parent)
+        self._repo = repo
+        self._items = repo.list_deleted()
+        todos.trashChanged.connect(self.reload)
+
+    def _get_count(self) -> int:
+        return len(self._items)
+
+    count = Property(int, _get_count, notify=countChanged)
+
+    def reload(self) -> None:
+        self.beginResetModel()
+        self._items = self._repo.list_deleted()
+        self.endResetModel()
+        self.countChanged.emit()
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self._items)
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid() or not 0 <= index.row() < len(self._items):
+            return None
+        item = self._items[index.row()]
+        if role == self.IdRole:
+            return item.id
+        if role in (self.TitleRole, Qt.DisplayRole):
+            return item.title
+        if role == self.DueDateRole:
+            return item.due_date or ""
+        if role == self.DueTimeRole:
+            return item.due_time or ""
+        if role == self.DoneRole:
+            return item.done
+        if role == self.DeletedAtRole:
+            return item.deleted_at or ""
+        return None
+
+    def roleNames(self):
+        return {
+            self.IdRole: QByteArray(b"todoId"),
+            self.TitleRole: QByteArray(b"title"),
+            self.DueDateRole: QByteArray(b"dueDate"),
+            self.DueTimeRole: QByteArray(b"dueTime"),
+            self.DoneRole: QByteArray(b"done"),
+            self.DeletedAtRole: QByteArray(b"deletedAt"),
+        }
+
+
+class TodoFilterModel(QSortFilterProxyModel):
+    """Todos of one day (date "YYYY-MM-DD"), or all todos for "" (without carried-over days);
+    completed ones only with showCompleted. sortMode: "created" (oldest first) or "priority"
+    (urgent first, then by creation); sortReversed turns the order of the mode around (newest
+    first / least urgent first; todos of the same priority stay oldest first)."""
+
+    showCompletedChanged = Signal()
+    dateChanged = Signal()
+    sortModeChanged = Signal()
+    sortReversedChanged = Signal()
+    timeFilterChanged = Signal()
+
+    SORT_MODES = ("created", "priority")
+    # "" (all), "today", "earlier", "future" (by the todo's day) or "delayed" (put off at least a day)
+    TIME_FILTERS = ("", "today", "earlier", "future", "delayed")
+
+    def __init__(self, source: TodoListModel, parent=None):
+        super().__init__(parent)
+        self._show_completed = False
+        self._date = ""
+        self._sort_mode = "created"
+        self._sort_reversed = False
+        self._time_filter = ""
+        self.setSourceModel(source)
+        self.setSortRole(TodoListModel.IdRole)
+        self.sort(0)
+
+    def _refilter(self, apply) -> None:
+        if hasattr(self, "endFilterChange"):  # Qt >= 6.10
+            self.beginFilterChange()
+            apply()
+            self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
+        else:
+            apply()
+            self.invalidateRowsFilter()
+
+    def _get_show_completed(self) -> bool:
+        return self._show_completed
+
+    def _set_show_completed(self, value: bool) -> None:
+        if value == self._show_completed:
+            return
+        self._refilter(lambda: setattr(self, "_show_completed", value))
+        self.showCompletedChanged.emit()
+
+    showCompleted = Property(
+        bool, _get_show_completed, _set_show_completed, notify=showCompletedChanged
+    )
+
+    def _get_date(self) -> str:
+        return self._date
+
+    def _set_date(self, value: str) -> None:
+        value = value or ""
+        if value == self._date:
+            return
+        self._refilter(lambda: setattr(self, "_date", value))
+        self.dateChanged.emit()
+
+    date = Property(str, _get_date, _set_date, notify=dateChanged)
+
+    def _get_sort_mode(self) -> str:
+        return self._sort_mode
+
+    def _set_sort_mode(self, mode: str) -> None:
+        if mode not in self.SORT_MODES or mode == self._sort_mode:
+            return
+        self._sort_mode = mode
+        # Re-sorting happens when this role changes (dynamic sorting).
+        self.setSortRole(TodoListModel.PriorityRole if mode == "priority" else TodoListModel.IdRole)
+        self.invalidate()
+        self.sort(0)
+        self.sortModeChanged.emit()
+
+    sortMode = Property(str, _get_sort_mode, _set_sort_mode, notify=sortModeChanged)
+
+    def _get_sort_reversed(self) -> bool:
+        return self._sort_reversed
+
+    def _set_sort_reversed(self, reversed_: bool) -> None:
+        reversed_ = bool(reversed_)
+        if reversed_ == self._sort_reversed:
+            return
+        self._sort_reversed = reversed_
+        self.invalidate()
+        self.sort(0)
+        self.sortReversedChanged.emit()
+
+    sortReversed = Property(bool, _get_sort_reversed, _set_sort_reversed, notify=sortReversedChanged)
+
+    def _get_time_filter(self) -> str:
+        return self._time_filter
+
+    def _set_time_filter(self, value: str) -> None:
+        value = value or ""
+        if value not in self.TIME_FILTERS or value == self._time_filter:
+            return
+        self._refilter(lambda: setattr(self, "_time_filter", value))
+        self.timeFilterChanged.emit()
+
+    timeFilter = Property(str, _get_time_filter, _set_time_filter, notify=timeFilterChanged)
+
+    def _accepts_time(self, index) -> bool:
+        source = self.sourceModel()
+        if self._time_filter == "delayed":
+            return source.data(index, TodoListModel.DelayDaysRole) > 0
+        due = source.data(index, TodoListModel.DueDateRole)
+        if not due:
+            return False
+        today = source.today().isoformat()
+        return {"today": due == today, "earlier": due < today, "future": due > today}[self._time_filter]
+
+    def lessThan(self, left, right):
+        source = self.sourceModel()
+        left_id = source.data(left, TodoListModel.IdRole)
+        right_id = source.data(right, TodoListModel.IdRole)
+        if self._sort_mode == "priority":
+            left_p = source.data(left, TodoListModel.PriorityRole)
+            right_p = source.data(right, TodoListModel.PriorityRole)
+            if left_p != right_p:
+                return left_p < right_p if self._sort_reversed else left_p > right_p
+            return left_id < right_id
+        return left_id > right_id if self._sort_reversed else left_id < right_id
+
+    def filterAcceptsRow(self, source_row, source_parent):
+        source = self.sourceModel()
+        index = source.index(source_row, 0, source_parent)
+        if self._date:
+            if source.data(index, TodoListModel.DueDateRole) != self._date:
+                return False
+        elif source.data(index, TodoListModel.CarriedRole):
+            return False
+        if self._time_filter and not self._accepts_time(index):
+            return False
+        return self._show_completed or not source.data(index, TodoListModel.DoneRole)

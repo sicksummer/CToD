@@ -1,0 +1,372 @@
+import re
+
+import pytest
+from PySide6.QtCore import QModelIndex
+
+from datetime import date, timedelta
+
+from todo.model import TodoFilterModel, TodoListModel, TrashModel, delay_days
+from todo.storage import Todo, TodoRepository
+
+
+@pytest.fixture
+def model(qapp):
+    repo = TodoRepository()
+    repo.add("existing", "note")
+    m = TodoListModel(repo)
+    yield m
+    repo.close()
+
+
+def titles(m):
+    return [m.data(m.index(r), TodoListModel.TitleRole) for r in range(m.rowCount())]
+
+
+def test_loads_existing_rows_and_roles(model):
+    assert model.rowCount() == 1
+    idx = model.index(0)
+    assert model.data(idx, TodoListModel.TitleRole) == "existing"
+    assert model.data(idx, TodoListModel.NotesRole) == "note"
+    assert isinstance(model.data(idx, TodoListModel.IdRole), int)
+    assert {bytes(v) for v in model.roleNames().values()} == {
+        b"todoId", b"title", b"notes", b"done", b"dueDate", b"dueTime", b"urgent", b"location",
+        b"notesHtml", b"images", b"notesRich", b"repeat", b"priority", b"createdDate",
+        b"missedDays", b"carried", b"delayDays", b"doneAt", b"reopenedAt", b"createdAt",
+    }
+
+
+def test_add_inserts_row(model):
+    inserted = []
+    model.rowsInserted.connect(lambda _p, first, last: inserted.append((first, last)))
+    assert model.add("new", "").title == "new"
+    assert inserted == [(1, 1)]
+    assert titles(model) == ["existing", "new"]
+
+
+def test_add_empty_title_rejected(model):
+    assert model.add("  ", "") is None
+    assert model.rowCount() == 1
+
+
+def test_save_and_get_round_trip(model):
+    data = {"title": " Doctor ", "notes": "n", "dueDate": "2026-12-03", "dueTime": "08:30",
+            "urgent": True, "location": " Clinic "}
+    new_id = model.save(-1, data)
+    assert new_id > 0
+    assert model.get(new_id) == {"title": "Doctor", "notes": "n", "dueDate": "2026-12-03",
+                                 "dueTime": "08:30", "urgent": True, "repeat": False, "priority": 1,
+                                 "lastAlarm": "08:30", "location": "Clinic", "images": []}
+    row = ids(model).index(new_id)
+    assert model.data(model.index(row), TodoListModel.DueTimeRole) == "08:30"
+
+    cleared = {"title": "Doctor", "notes": "", "dueDate": "", "dueTime": "", "urgent": False,
+               "repeat": True, "priority": 0, "location": "", "images": []}
+    assert model.save(new_id, cleared) == new_id
+    # The last alarm time is remembered after the alarm is turned off.
+    assert model.get(new_id) == dict(cleared, lastAlarm="08:30")
+
+
+def test_save_rejects_invalid_data(model):
+    assert model.save(-1, {"title": "", "dueDate": ""}) == -1
+    assert model.save(-1, {"title": "x", "dueDate": "", "dueTime": "09:00"}) == -1
+    assert model.save(9999, {"title": "x"}) == -1
+    assert model.get(9999) == {}
+    assert model.rowCount() == 1
+
+
+def test_set_reminder_changes_only_reminder_fields(model):
+    todo_id = model.save(-1, {"title": "Call", "notes": "n", "dueDate": "", "dueTime": "",
+                              "urgent": False, "location": "Office"})
+    changed = []
+    model.dataChanged.connect(lambda tl, br, roles: changed.append(tl.row()))
+    assert model.setReminder(todo_id, "2026-12-24", "18:30", True) is True
+    assert changed == [ids(model).index(todo_id)]
+    assert model.get(todo_id) == {"title": "Call", "notes": "n", "dueDate": "2026-12-24",
+                                  "dueTime": "18:30", "urgent": True, "repeat": False,
+                                  "priority": 1, "lastAlarm": "18:30", "location": "Office",
+                                  "images": []}
+    assert model.setReminder(todo_id, "", "", False) is True
+    assert model.get(todo_id)["dueDate"] == "" and model.get(todo_id)["urgent"] is False
+    assert model.get(todo_id)["lastAlarm"] == "18:30"
+    assert model.setReminder(todo_id, "", "18:30", False) is False  # time needs a date
+    assert model.setReminder(9999, "2026-12-24", "", False) is False
+
+
+def test_update_emits_data_changed(model):
+    todo_id = model.data(model.index(0), TodoListModel.IdRole)
+    changed = []
+    model.dataChanged.connect(lambda tl, br, roles: changed.append((tl.row(), br.row())))
+    assert model.update(todo_id, "renamed", "n2") is True
+    assert changed == [(0, 0)]
+    assert model.data(model.index(0), TodoListModel.NotesRole) == "n2"
+    assert titles(model) == ["renamed"]
+
+
+def test_update_invalid(model):
+    todo_id = model.data(model.index(0), TodoListModel.IdRole)
+    assert model.update(9999, "x", "") is False
+    assert model.update(todo_id, "", "") is False
+    assert titles(model) == ["existing"]
+
+
+def test_remove(model):
+    model.add("second", "")
+    first_id = model.data(model.index(0), TodoListModel.IdRole)
+    removed = []
+    model.rowsRemoved.connect(lambda _p, first, last: removed.append((first, last)))
+    assert model.remove(first_id) is True
+    assert removed == [(0, 0)]
+    assert titles(model) == ["second"]
+    assert model.remove(first_id) is False
+
+
+def test_invalid_index_returns_none(model):
+    assert model.data(QModelIndex(), TodoListModel.TitleRole) is None
+    assert model.data(model.index(5), TodoListModel.TitleRole) is None
+
+
+def ids(m):
+    return [m.data(m.index(r, 0), TodoListModel.IdRole) for r in range(m.rowCount())]
+
+
+def test_set_done_updates_role(model):
+    todo_id = ids(model)[0]
+    changed = []
+    model.dataChanged.connect(lambda tl, br, roles: changed.append(tl.row()))
+    assert model.setDone(todo_id, True) is True
+    assert model.data(model.index(0), TodoListModel.DoneRole) is True
+    assert changed == [0]
+    assert model.setDone(todo_id, True) is True  # no change, no extra signal
+    assert changed == [0]
+    assert model.setDone(todo_id, False) is True
+    assert changed == [0, 0]
+    assert model.setDone(9999, True) is False
+
+
+def test_filter_hides_completed_until_shown(model):
+    model.add("b", "")
+    first, second = ids(model)
+    proxy = TodoFilterModel(model)
+    model.setDone(first, True)
+    assert ids(proxy) == [second]
+
+    proxy.showCompleted = True
+    assert ids(proxy) == [first, second]
+    model.setDone(first, False)
+    proxy.showCompleted = False
+    assert ids(proxy) == [first, second]
+    assert proxy.roleNames() == model.roleNames()
+
+TODAY = date(2026, 12, 3)
+
+
+def test_remove_moves_to_trash_and_restore(model):
+    trash = TrashModel(model, model._repo)
+    todo_id = model.save(-1, {"title": "dated", "dueDate": "2026-11-20", "dueTime": "08:00"})
+    other = ids(model)[0]
+    assert model.remove(todo_id) is True
+    assert ids(model) == [other] and trash.count == 1
+    assert trash.data(trash.index(0), TrashModel.TitleRole) == "dated"
+
+    assert model.restore(todo_id, False) is True
+    assert ids(model) == [other, todo_id] and trash.count == 0
+    assert model.get(todo_id)["dueDate"] == "2026-11-20"
+    assert model.restore(todo_id, False) is False  # not in the trash
+
+    model.remove(todo_id)
+    assert model.restore(todo_id, True) is True
+    assert model.get(todo_id)["dueDate"] == date.today().isoformat()
+    assert model.get(todo_id)["dueTime"] == "08:00"
+
+
+def test_empty_trash(model):
+    trash = TrashModel(model, model._repo)
+    a = model.save(-1, {"title": "a"})
+    model.remove(a)
+    model.remove(ids(model)[0])
+    assert model.emptyTrash() == 2
+    assert trash.count == 0 and model.rowCount() == 0
+    assert model.emptyTrash() == 0
+
+
+def test_set_repeat_and_priority_keep_other_fields(model):
+    todo_id = model.save(-1, {"title": "t", "dueDate": "2026-12-24", "dueTime": "18:30",
+                              "location": "Office", "priority": 2})
+    assert model.setRepeat(todo_id, True) is True
+    assert model.setPriority(todo_id, 0) is True
+    got = model.get(todo_id)
+    assert (got["repeat"], got["priority"], got["dueTime"], got["location"]) == (True, 0, "18:30", "Office")
+    assert model.setReminder(todo_id, "2026-12-25", "", False) is True
+    assert (model.get(todo_id)["priority"], model.get(todo_id)["repeat"]) == (0, True)
+    assert model.setPriority(todo_id, 5) is False
+    assert model.setPriority(9999, 1) is False
+
+
+def by_title(m, title):
+    return [t for t in m._repo.list() if t.title == title]
+
+
+def test_roll_repeats_completed_day(model):
+    todo_id = model.save(-1, {"title": "run", "dueDate": "2026-12-02", "dueTime": "07:00",
+                              "repeat": True, "priority": 2})
+    model.setDone(todo_id, True)
+    assert model.roll_repeats(TODAY) == 1
+    moved, copy = sorted(by_title(model, "run"), key=lambda t: t.id)
+    assert (moved.due_date, moved.due_time, moved.done, moved.repeat, moved.priority, moved.missed_days) == (
+        "2026-12-03", "07:00", False, True, 2, 0)
+    assert (copy.due_date, copy.done, copy.repeat, copy.carried) == ("2026-12-02", True, False, False)
+    assert model.roll_repeats(TODAY) == 0
+
+
+def test_roll_repeats_missed_days_are_carried(model):
+    todo_id = model.save(-1, {"title": "read", "dueDate": "2026-11-30", "repeat": True})
+    assert model.roll_repeats(TODAY) == 1
+    moved, carried = sorted(by_title(model, "read"), key=lambda t: t.id)
+    assert (moved.due_date, moved.missed_days, moved.done) == ("2026-12-03", 3, False)
+    assert (carried.due_date, carried.carried, carried.done, carried.repeat) == ("2026-11-30", True, False, False)
+    model.roll_repeats(TODAY + timedelta(days=1))
+    assert model._repo.get(todo_id).missed_days == 4
+
+
+def test_roll_repeats_without_date(model):
+    todo_id = model.save(-1, {"title": "water", "repeat": True})
+    model.setDone(todo_id, True)
+    assert model.roll_repeats(date.today()) == 0  # completed today: waits for tomorrow
+    assert model.roll_repeats(date.today() + timedelta(days=1)) == 1
+    current, copy = sorted(by_title(model, "water"), key=lambda t: t.id)
+    assert (current.done, current.due_date) == (False, None)
+    assert (copy.done, copy.due_date) == (True, date.today().isoformat())
+
+
+def test_filter_by_day_hides_carried_in_list(model):
+    model.save(-1, {"title": "read", "dueDate": "2026-12-02", "repeat": True})
+    model.roll_repeats(TODAY)
+    everything = TodoFilterModel(model)
+    day = TodoFilterModel(model)
+    day.showCompleted = True
+    day.date = "2026-12-02"
+    titles_of = lambda f: [f.data(f.index(r, 0), TodoListModel.TitleRole) for r in range(f.rowCount())]
+    assert titles_of(everything) == ["existing", "read"]  # not the carried-over day
+    assert titles_of(day) == ["read"]
+    assert day.data(day.index(0, 0), TodoListModel.CarriedRole) is True
+
+
+def test_filter_sort_modes(model):
+    low = model.save(-1, {"title": "low", "priority": 0})
+    urgent = model.save(-1, {"title": "urgent", "priority": 2})
+    existing = ids(model)[0]
+    proxy = TodoFilterModel(model)
+    assert ids(proxy) == [existing, low, urgent]
+    proxy.sortMode = "priority"
+    assert ids(proxy) == [urgent, existing, low]
+    model.setPriority(low, 2)
+    assert ids(proxy) == [low, urgent, existing]
+    proxy.sortMode = "unknown"
+    assert proxy.sortMode == "priority"
+    proxy.sortMode = "created"
+    assert ids(proxy) == [existing, low, urgent]
+
+
+def test_due_days_marks_days(model):
+    a = model.save(-1, {"title": "a", "dueDate": "2026-12-03"})
+    model.save(-1, {"title": "b", "dueDate": "2026-12-03"})
+    c = model.save(-1, {"title": "c", "dueDate": "2026-12-04"})
+    model.setDone(a, True)
+    model.setDone(c, True)
+    assert model.dueDays == {"2026-12-03": False, "2026-12-04": True}
+
+
+@pytest.mark.parametrize("fields, expected", [
+    (dict(due_date="2026-12-01"), 2),
+    (dict(due_date="2026-12-03"), 0),  # created earlier, but due today: counts from its day
+    (dict(due_date="2026-12-05"), 0),
+    (dict(), 3),  # no date: since the creation day
+    (dict(due_date="2026-12-01", done=True), 0),
+    (dict(due_date="2026-12-01", carried=True), 0),
+    (dict(due_date="2026-12-01", repeat=True, missed_days=4), 4),
+])
+def test_delay_days(fields, expected):
+    todo = Todo(1, "t", "", "2026-11-30T08:00:00", **fields)
+    assert delay_days(todo, TODAY) == expected
+
+
+def test_new_day_updates_delay(model):
+    model.save(-1, {"title": "t", "dueDate": date.today().isoformat()})
+    roles = []
+    model.dataChanged.connect(lambda tl, br, r: roles.extend(r))
+    model.roll_repeats(date.today() + timedelta(days=2))
+    assert TodoListModel.DelayDaysRole in roles
+    assert model.data(model.index(1), TodoListModel.DelayDaysRole) == 2
+
+
+def test_filter_sort_reversed(model):
+    low = model.save(-1, {"title": "low", "priority": 0})
+    urgent = model.save(-1, {"title": "urgent", "priority": 2})
+    normal = model.save(-1, {"title": "normal"})
+    existing = ids(model)[0]
+    proxy = TodoFilterModel(model)
+    proxy.sortReversed = True
+    assert ids(proxy) == [normal, urgent, low, existing]
+    proxy.sortMode = "priority"
+    assert ids(proxy) == [low, existing, normal, urgent]  # same priority: still oldest first
+    proxy.sortReversed = False
+    assert ids(proxy) == [urgent, existing, normal, low]
+
+
+def test_filter_by_time(model):
+    model.roll_repeats(TODAY)
+    earlier = model.save(-1, {"title": "earlier", "dueDate": "2026-12-01"})
+    today = model.save(-1, {"title": "today", "dueDate": "2026-12-03"})
+    future = model.save(-1, {"title": "future", "dueDate": "2026-12-05"})
+    proxy = TodoFilterModel(model)
+    expected = {"today": [today], "earlier": [earlier], "future": [future], "delayed": [earlier]}
+    for value, wanted in expected.items():
+        proxy.timeFilter = value
+        assert ids(proxy) == wanted, value
+    proxy.timeFilter = "bogus"
+    assert proxy.timeFilter == "delayed"
+    proxy.timeFilter = ""
+    assert ids(proxy) == [ids(model)[0], earlier, today, future]
+
+
+def test_completion_reopening_and_creation_times(model):
+    todo_id = model.save(-1, {"title": "t"})
+    index = model.index(1)
+    get = lambda role: model.data(index, role)
+    assert get(TodoListModel.CreatedAtRole) == model._repo.get(todo_id).created_at[:16].replace("T", " ")
+    assert (get(TodoListModel.DoneAtRole), get(TodoListModel.ReopenedAtRole)) == ("", "")
+
+    model.setDone(todo_id, True)
+    done_at = get(TodoListModel.DoneAtRole)
+    assert re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d", done_at)
+    model.save(todo_id, {"title": "edited"})
+    assert get(TodoListModel.DoneAtRole) == done_at
+
+    model.setDone(todo_id, False)
+    reopened = get(TodoListModel.ReopenedAtRole)
+    assert re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d", reopened) and get(TodoListModel.DoneAtRole) == ""
+    model.setDone(todo_id, False)  # already open: keeps the time
+    assert get(TodoListModel.ReopenedAtRole) == reopened
+    model.setDone(todo_id, True)
+    assert get(TodoListModel.ReopenedAtRole) == ""  # completed: only the completion time counts
+
+
+def test_legacy_completed_todo_shows_its_day(model):
+    todo_id = ids(model)[0]
+    model._repo._conn.execute("UPDATE todos SET done = 1, done_date = '2026-01-02' WHERE id = ?", (todo_id,))
+    m = TodoListModel(model._repo)
+    assert m.data(m.index(0), TodoListModel.DoneAtRole) == "2026-01-02"
+
+
+def test_roll_repeats_keeps_completion_time_and_clears_reopening(model):
+    done_id = model.save(-1, {"title": "run", "dueDate": "2026-12-02", "repeat": True})
+    model._repo.set_done(done_id, True, date(2026, 12, 2), "2026-12-02 07:15")
+    reopened_id = model.save(-1, {"title": "read", "dueDate": "2026-12-02", "repeat": True})
+    model.setDone(reopened_id, True)
+    model.setDone(reopened_id, False)
+    m = TodoListModel(model._repo)
+    m.roll_repeats(TODAY)
+    copy = next(t for t in by_title(m, "run") if t.id != done_id)
+    assert (copy.done, copy.done_at) == (True, "2026-12-02 07:15")
+    assert m._repo.get(done_id).done_at is None
+    assert m._repo.get(reopened_id).reopened_at is None
