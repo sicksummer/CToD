@@ -1,5 +1,12 @@
 *.exe
 *.dist/
+__pycache__/
+*.py[cod]
 deployment/
 .pytest_cache/
 /log
+buildozer.spec
+.buildozer/
+*.apk
+*.aab
+/rubicon/

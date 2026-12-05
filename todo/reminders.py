@@ -242,6 +242,8 @@ def _import_rubicon():
 
 def create_notifier(icon: str = "") -> Notifier:
     """icon: image file shown on Windows notifications (empty: the default)."""
+    # Android also reports sys.platform == "linux"; it has no notification bridge here, so
+    # reminders are disabled there (see README).
     factories = {"win32": lambda: WindowsNotifier(icon), "ios": IosNotifier}
     factory = factories.get(sys.platform)
     if factory is None:

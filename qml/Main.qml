@@ -55,6 +55,16 @@ ApplicationWindow {
             detail.saveIfValid()
     }
 
+    function goBack() {
+        const detail = stack.currentItem as TodoDetailPage
+        if (imageViewer.opened)
+            imageViewer.close()
+        else if (detail)
+            detail.cancel()
+        else
+            stack.pop()
+    }
+
     function quitApp() {
         closeDialog.close()
         root.quitting = true
@@ -132,18 +142,11 @@ ApplicationWindow {
         }
     }
 
+    // Android reports the system Back button as "Back" rather than StandardKey.Back.
     Shortcut {
-        sequences: ["Esc", StandardKey.Back]
-        enabled: stack.depth > 1
-        onActivated: {
-            const detail = stack.currentItem as TodoDetailPage
-            if (imageViewer.opened)
-                imageViewer.close()
-            else if (detail)
-                detail.cancel()
-            else
-                stack.pop()
-        }
+        sequences: Qt.platform.os === "android" ? ["Back"] : ["Esc", StandardKey.Back]
+        enabled: imageViewer.opened || stack.depth > 1
+        onActivated: root.goBack()
     }
 
     StackView {

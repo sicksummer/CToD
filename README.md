@@ -1,7 +1,7 @@
 # CToD (PySide6 + QML)
 
 CToD 是一个用 PySide6 + QtQuick/QML 编写的待办事项应用，界面参考 iOS 提醒事项，数据存放在本地 SQLite。
-当前在 Windows 上开发和打包；代码按 iOS 可移植的方式编写（详见文末）。
+当前在 Windows 上开发和打包；代码按 iOS/Android 可移植的方式编写（Android 暂不支持系统提醒，详见文末）。
 
 ## 功能
 
@@ -109,6 +109,7 @@ CToD 是一个用 PySide6 + QtQuick/QML 编写的待办事项应用，界面参�
 
 - `res/wawaj.ico`：Windows 可执行文件图标（16–256 像素多个尺寸），在 `pysidedeploy.spec` 的 `icon` 中引用。
 - `res/ios/Assets.xcassets`：iOS 应用图标（单张 1024×1024，无透明通道；由 350×350 放大，换成更高分辨率的原图效果更好），需在 Xcode 中加入工程（见“以后构建 iOS 版”）。
+- `res/android/icon.png`：Android 启动图标（512×512），由 `./deploy.sh android` 临时填入 `pysidedeploy.spec` 的 `icon`。
 
 运行时窗口图标直接使用 `res/wawaj.png`。在 Windows 上应用还设置了自己的 AppUserModelID，所以用 `python main.py` 运行时任务栏也显示该图标（而不是 Python 的图标）；系统通知也显示该图标（见“提醒”）。
 
@@ -121,12 +122,12 @@ todo_app/
 │   ├── __init__.py          # 版本号 __version__ 和作者 __author__（“关于”和 exe 文件属性使用）
 │   ├── storage.py           # TodoRepository：sqlite3 增删改查、完成状态、日期/时间/优先级/重复/位置/图片、垃圾箱（不依赖 Qt）；旧版的“紧急”在升级时转为紧急优先级
 │   ├── model.py             # TodoListModel：任务列表模型（含备注链接化、只改提醒的 setReminder）；roll_repeats 按周期（分钟/小时/天/年）刷新重复任务；remove/restore/emptyTrash 垃圾箱；TrashModel：垃圾箱列表；TodoFilterModel：按日期筛选、隐藏已完成任务、按创建时间或优先级排序；dueDays 供日历圆点使用
-│   ├── images.py            # ImageStore：把图片复制到数据目录并管理其文件
+│   ├── images.py            # ImageStore：把图片（含 Android content:// URI）复制到数据目录并管理其文件
 │   ├── clipboard.py         # ImagePaster：从剪贴板取图片（备注中 Ctrl+V）
 │   ├── notes.py             # NotesEditor：备注编辑器中图文混排的读写（图片位置用 U+FFFC 标记）
 │   ├── location.py          # LocationService：定位权限、当前位置、反向地理编码（地图选点的定位按钮）
 │   ├── amap.py              # AmapService：高德 Web服务（搜索、逆地理编码、导航链接）、WGS-84 ↔ GCJ-02 坐标转换
-│   ├── reminders.py         # ReminderScheduler：按模型变化同步系统提醒；Windows / iOS 通知实现
+│   ├── reminders.py         # ReminderScheduler：按模型变化同步系统提醒；Windows / iOS 通知实现（Android 暂无系统通知）
 │   ├── i18n.py              # LanguageManager：选择语言、加载翻译、切换后实时刷新界面
 │   ├── prefs.py             # Preferences：座右铭、排序方式（保存在 QSettings）
 │   ├── lunar.py             # 农历：农历日期、节气、节日（LunarCalendar 供日期视图使用）
@@ -147,10 +148,10 @@ todo_app/
 │   ├── Icon.qml             # 单色矢量图标（Material Design 图标路径，Apache 2.0）
 │   └── maps.js              # 解析位置中的“纬度, 经度”文字
 ├── i18n/                    # 翻译：todo_zh_CN.ts（源文件）、todo_zh_CN.qm（编译结果）、translations.qrc
-├── res/                     # 应用图标：wawaj.png（原图）、wawaj.ico（Windows）、ios/（iOS）、make_icons.py
+├── res/                     # 应用图标：wawaj.png（原图）、wawaj.ico（Windows）、ios/（iOS）、android/（Android）、make_icons.py
 ├── tests/                   # pytest 单元测试
-├── deploy.sh                # Windows 打包脚本
-├── pysidedeploy.spec        # pyside6-deploy 配置
+├── deploy.sh                # 打包脚本：Windows（默认）/ Android / iOS
+├── pysidedeploy.spec        # pyside6-deploy / pyside6-android-deploy / pyside6-ios-deploy 配置
 └── requirements.txt
 ```
 
@@ -202,9 +203,11 @@ todo_app/
 ./todo_app/start.sh            # 检查依赖，缺少的先安装，然后启动
 ./todo_app/start.sh --check    # 只检查 / 安装依赖，不启动
 PYTHON=/c/python/3.9.4/python.exe ./todo_app/start.sh   # 指定 Python（默认为 PATH 中的 python）
+PIP_INDEX=https://mirrors.aliyun.com/pypi/simple ./todo_app/start.sh   # 换 pip 源
 ```
 
 - 依赖按 `requirements.txt` 检查（按平台标记筛选，如 `windows-toasts` 只在 Windows 上需要；`pytest` 只用于测试，不检查）：未安装或版本低于要求的才用该 Python 的 pip 安装，然后启动；安装失败时不启动。需要 Python 3.9 或更高版本。
+- 安装默认用清华镜像（`https://pypi.tuna.tsinghua.edu.cn/simple`，PySide6 包很大，官方源在国内很慢）；用 `PIP_INDEX` 换别的源，`PIP_INDEX= ./todo_app/start.sh` 用官方 PyPI，已设置的 `PIP_INDEX_URL` 优先。
 
 ## 测试与检查
 
@@ -215,13 +218,14 @@ PYTHON=/c/python/3.9.4/python.exe ./todo_app/start.sh   # 指定 Python（默认
 
 ## 打包 Windows 可执行程序
 
-在 Git Bash 中执行（会先编译翻译、跑测试，再清理缓存并打包）：
+`deploy.sh` 用一个参数选择目标平台：`windows`（默认）、`android`、`ios`，后面跟该平台的选项。在 Git Bash 中执行（会先编译翻译、跑测试，再清理缓存并打包）：
 
 ```bash
 ./deploy.sh                       # 文件夹版 CToD.dist/CToD.exe，无黑框（默认）
 ./deploy.sh --onefile             # 单文件 CToD.exe
 ./deploy.sh --console             # 显示命令行黑框（可与 --dist / --onefile 组合）
 ./deploy.sh --skip-tests          # 跳过测试
+./deploy.sh windows --onefile     # 目标平台也可以显式写出（同 ./deploy.sh --onefile）
 PYTHON=/path/to/python.exe ./deploy.sh   # 指定 Python，默认用仓库根目录的 .venv
 ```
 
@@ -252,16 +256,20 @@ PYTHON=/path/to/python.exe ./deploy.sh   # 指定 Python，默认用仓库根目
    <https://download.qt.io/official_releases/QtForPython/pyside6/> 下载，或用 `qtpip download PySide6 --ios --arch arm64 --platform device` 获取
 4. 装到真机需要 Apple Developer Team ID；只跑模拟器不需要
 
-然后执行：
+然后执行（`deploy.sh ios` 会先编译翻译、跑测试，再生成工程；`pysidedeploy.spec` 在生成期间被临时修改，结束后恢复）：
 
 ```bash
-pyside6-ios-deploy main.py --name CToD \
-    --wheel-pyside=<PySide6 iOS wheel> --wheel-shiboken=<shiboken6 iOS wheel> \
-    [--team-id=<TEAM_ID>]
-open deployment/<platform tag>/CToD.xcodeproj
+cd /path/to/todo_app
+WHEEL_PYSIDE=~/wheels/PySide6-*-ios_arm64.whl \
+WHEEL_SHIBOKEN=~/wheels/shiboken6-*-ios_arm64.whl \
+./deploy.sh ios --team-id=<TEAM_ID>     # 只跑模拟器时省略 --team-id
+
+./deploy.sh ios --skip-tests            # 跳过 pytest
+./deploy.sh ios --no-rubicon            # 不自动下载 rubicon-objc（没有提醒）
+./deploy.sh ios --dry-run               # 只显示会生成的文件，不写工程
 ```
 
-工具会生成一个 Xcode 工程，之后在 Xcode 里构建、签名并运行。
+工具只生成 Xcode 工程（`deployment/<platform tag>/CToD.xcodeproj`），不会打包、签名，之后在 Xcode 里构建、签名并运行。目标平台由 wheel 的平台标记决定，不能在命令行选择：用 `ios_arm64_simulator` 的 wheel 生成的就是模拟器工程。
 
 应用图标：pyside6-ios-deploy 没有设置图标的选项，而且每次运行都会重新生成工程，所以每次生成后在 Xcode 中：
 
@@ -270,7 +278,7 @@ open deployment/<platform tag>/CToD.xcodeproj
 
 这一步未在 iOS 上验证。
 
-运行 `pyside6-ios-deploy` 之前，先把 `rubicon-objc` 复制进项目目录（iOS 通知需要它）。pyside6-ios-deploy 没有声明第三方依赖的配置项，但会复制项目目录下的所有 `.py` 文件：
+iOS 通知需要纯 Python 的 `rubicon-objc`：`deploy.sh ios` 会先检查项目目录下有没有 `rubicon/objc`，没有就用 pip 下载并解压（`--no-rubicon` 可跳过）。pyside6-ios-deploy 没有声明第三方依赖的配置项，但会把项目目录下的所有 `.py` 文件复制进 bundle，所以这个目录要一直留着（Xcode 每次构建都会重新复制；已加入 `.gitignore`）。手动执行时：
 
 ```bash
 pip download rubicon-objc --no-deps -d /tmp/rubicon
@@ -292,3 +300,82 @@ unzip -o /tmp/rubicon/rubicon_objc-*.whl 'rubicon/*' -d .   # 得到 todo_app/ru
 - `pysidedeploy.spec` 中 `[qt] modules` 故意留空，每次按代码中的 import 自动计算（例如 Qt Positioning）；写死的列表会漏掉新用到的模块。`[qt] plugins` 显式列出 `geoservices`（地图）、`position`、`networkinformation`、`tls`，因为 pyside6-deploy 不会从 QML 中推断出这些 Qt 插件。
 
 详见官方文档 <https://doc.qt.io/qtforpython-6/deployment/deployment-pyside6-ios-deploy.html>。
+
+## 以后构建 Android 版
+
+`pyside6-android-deploy` 只能在 Linux 或 macOS 主机上运行；Windows 上需要 WSL2（推荐 Ubuntu 22.04）或 Linux 虚拟机。构建需要：
+
+1. Python 3.10–3.13（推荐 3.12；PySide6 6.10 及更早只支持到 3.11；虚拟环境放在项目目录之外）
+2. JDK 17+
+3. Android SDK：`platform-tools`、`platforms;android-35`、`build-tools;35.0.0`
+4. Android NDK r28c（`28.2.13676358`，Android 15+ 的 16 KB 页对齐要求；PySide6 6.12+ 使用该版本）
+5. PySide6 / shiboken6 的 Android wheel：真机用 `android_aarch64`，模拟器用 `android_x86_64`，版本与构建环境中的 PySide6 一致
+6. Linux 编译依赖：`build-essential`、`git`、`zip`/`unzip`、`autoconf`、`automake`、`libtool`、`pkg-config`、`zlib1g-dev`、`libffi-dev`、`libssl-dev`、`cmake`、`libncurses5-dev`、`libncursesw5-dev`、`libtinfo5`（Ubuntu 22.04）
+
+一次性准备（WSL / Linux）：
+
+```bash
+sudo apt update
+sudo apt install -y build-essential git zip unzip openjdk-17-jdk \
+  autoconf automake libtool pkg-config zlib1g-dev libffi-dev libssl-dev \
+  cmake libncurses5-dev libncursesw5-dev libtinfo5 python3-venv
+
+# Ubuntu 24.04 没有 libtinfo5；可改用 libtinfo6 并创建兼容链接：
+# sudo apt install -y libtinfo6
+# sudo ln -s /lib/x86_64-linux-gnu/libtinfo.so.6 /usr/lib/x86_64-linux-gnu/libtinfo.so.5
+
+# Android SDK / NDK 下载到 ~/.pyside6_android_deploy
+git clone https://code.qt.io/pyside/pyside-setup
+cd pyside-setup
+git checkout 6.12
+python3 tools/cross_compile_android/main.py --download-only --skip-update --auto-accept-license
+
+python3 -m venv ~/venvs/ctod-android
+source ~/venvs/ctod-android/bin/activate
+pip install "PySide6>=6.12" jinja2 pkginfo tqdm "packaging==24.1"
+
+mkdir -p ~/wheels
+cd ~/wheels
+qtpip download PySide6 --android --arch aarch64
+# 若只下载了 PySide6，再执行：qtpip download shiboken6 --android --arch aarch64
+```
+
+在项目目录构建（首次执行前给脚本可执行权限：`chmod +x deploy.sh`）：
+
+```bash
+cd /mnt/d/dev/projects/todo_app
+WHEEL_PYSIDE=~/wheels/PySide6-*-android_aarch64.whl \
+WHEEL_SHIBOKEN=~/wheels/shiboken6-*-android_aarch64.whl \
+./deploy.sh android
+
+# 其他选项
+./deploy.sh android --release           # release AAB
+./deploy.sh android --arch x86_64       # x86_64 模拟器
+./deploy.sh android --skip-tests        # 跳过 pytest
+./deploy.sh android --keep-deployment-files  # 保留 buildozer.spec 和构建目录，便于排查
+./deploy.sh android --dry-run           # 只打印部署命令，不构建
+```
+
+脚本会先编译翻译、跑测试、清理缓存，然后调用 `pyside6-android-deploy`；打包期间临时修改 `[buildozer] mode/arch` 和 `[app] icon`，结束后恢复 `pysidedeploy.spec`。生成物在项目根目录：
+
+- `CToD-<版本>-arm64-v8a-debug.apk`（debug）
+- `CToD-<版本>-arm64-v8a-release.aab`（release）
+
+安装：
+
+```bash
+adb install -r CToD-*-arm64-v8a-debug.apk
+```
+
+注意：
+
+- 不要把 `[qt] modules` 或 `[android] plugins` 写死：`pyside6-android-deploy` 会根据 Python import 和 QML 自动计算；显式填写会覆盖自动结果。定位权限由工具根据 QtPositioning 的依赖信息加入 AndroidManifest。
+- 生成的 `buildozer.spec`、`.buildozer/`、`*.apk`、`*.aab` 已在 `.gitignore` 中，不要提交。
+- 应用图标由 `res/make_icons.py` 生成 `res/android/icon.png`（512×512）。
+- Android 返回键通过 `Main.qml` 中的 `"Back"` 快捷键处理：先关闭图片查看或详细信息页，再退出应用。
+- 文件选择器是 Android 原生对话框，可能返回 `content://` URI；`ImageStore` 已使用 `QFile` 复制这类图片，需在真机上验证。
+- **提醒（闹钟）在 Android 上不会触发**：`create_notifier()` 只实现了 Windows 和 iOS，Android 上返回空实现。要支持系统提醒，需要 pyjnius、广播接收器和通知/精确闹钟权限；`pyside6-android-deploy` 目前把 buildozer 的 Python 依赖固定为 `python3,shiboken6,PySide6`，还需要在生成的 `buildozer.spec` 中额外加依赖，属于后续工作。
+- 地图、定位、返回键和图片选择尚未在 Android 真机上验证；如果地图空白，先检查生成工程的 `libs` 中是否包含 `geoservices` 插件。
+- WSL2 内无法直接访问 Windows 的 USB 设备：可在 Windows 侧执行 `adb install`（把 APK 从 WSL 拷贝出来），或用 usbipd-win / Wi-Fi adb。
+
+详见官方文档 <https://doc.qt.io/qtforpython-6/deployment/deployment-pyside6-android-deploy.html>。

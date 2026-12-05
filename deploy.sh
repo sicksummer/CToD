@@ -1,117 +1,479 @@
 #!/usr/bin/env bash
-# Build CToD with pyside6-deploy (run from Git Bash on Windows).
+# Build CToD for Windows, Android or iOS with the matching pyside6 deploy tool.
 #
-# Usage: ./deploy.sh [--dist | --onefile] [--console] [--skip-tests]
-#   --dist        standalone folder CToD.dist/CToD.exe (default); ship the whole folder
-#   --onefile     single CToD.exe (may be flagged by antivirus when the console is hidden)
-#   --console     show a console window (black box) next to the app; hidden by default
-#   --skip-tests  do not run pytest before building
-# Env:   PYTHON=<path to python.exe>   (default: repo .venv, then python on PATH)
+# Usage: ./deploy.sh [windows|android|ios] [options]
+#   The target may also be given as -t/--target and defaults to windows.
+#
+# Windows (pyside6-deploy; run from Git Bash on Windows):
+#   --dist                   standalone folder CToD.dist/CToD.exe (default); ship the folder
+#   --onefile                single CToD.exe (may be flagged by antivirus without a console)
+#   --console                show a console window (black box) next to the app; hidden by default
+#
+# Android (pyside6-android-deploy; Linux or macOS host, e.g. WSL2):
+#   --release                build a release .aab instead of a debug .apk
+#   --arch ARCH              aarch64 (real devices, default) or x86_64 (emulator)
+#   --wheel-pyside=PATH      PySide6 Android wheel (or set WHEEL_PYSIDE)
+#   --wheel-shiboken=PATH    shiboken6 Android wheel (or set WHEEL_SHIBOKEN)
+#   --keep-deployment-files  keep buildozer.spec and the generated build files
+#
+# iOS (pyside6-ios-deploy; macOS host; generates an Xcode project):
+#   --team-id ID             Apple Developer Team ID for device builds (or set TEAM_ID)
+#   --bundle-id ID           bundle identifier (default com.example.<app name>; or BUNDLE_ID)
+#   --wheel-pyside=PATH      PySide6 iOS wheel (or set WHEEL_PYSIDE)
+#   --wheel-shiboken=PATH    shiboken6 iOS wheel (or set WHEEL_SHIBOKEN)
+#   --no-rubicon             do not fetch rubicon-objc for the iOS notifications
+#
+# Common:
+#   --skip-tests             do not run pytest before building
+#   --dry-run                print what would be deployed without building (android, ios)
+#   -h, --help               show this help
+# Env: PYTHON, WHEEL_PYSIDE, WHEEL_SHIBOKEN, ARCH, TEAM_ID, BUNDLE_ID
 set -euo pipefail
 
 cd "$(dirname "$0")"
 
-MODE=standalone
+# Print the comment block above as help.
+usage() {
+    awk 'NR > 1 { if ($0 !~ /^#/) exit; sub(/^# ?/, ""); print }' "$0"
+}
+
+die() {
+    echo "$*" >&2
+    exit 2
+}
+
+need_value() {
+    if [[ $# -lt 2 || -z "$2" ]]; then
+        die "Missing value for $1"
+    fi
+}
+
+SPEC=pysidedeploy.spec
+APP_NAME="$(sed -n 's/^title = //p' "$SPEC" | tr -d '\r')"
+APP_NAME="${APP_NAME:-CToD}"
+VERSION="$(sed -n 's/^__version__ = "\(.*\)".*/\1/p' todo/__init__.py | tr -d '\r')"
+AUTHOR="$(sed -n 's/^__author__ = "\(.*\)".*/\1/p' todo/__init__.py | tr -d '\r')"
+
+TARGET=windows
+WIN_MODE=standalone
+WIN_MODE_SET=0
 CONSOLE_MODE=disable
+CONSOLE_SET=0
+ANDROID_MODE=debug
+ANDROID_MODE_SET=0
+ARCH="${ARCH:-aarch64}"
+ARCH_SET=0
+KEEP_DEPLOYMENT=0
+KEEP_SET=0
+DRY_RUN=0
 SKIP_TESTS=0
-for arg in "$@"; do
-    case "$arg" in
-        --dist) MODE=standalone ;;
-        --onefile) MODE=onefile ;;
-        --console) CONSOLE_MODE=force ;;
+WHEEL_PYSIDE="${WHEEL_PYSIDE:-}"
+WHEEL_SHIBOKEN="${WHEEL_SHIBOKEN:-}"
+TEAM_ID="${TEAM_ID:-}"
+BUNDLE_ID="${BUNDLE_ID:-}"
+TEAM_SET=0
+BUNDLE_SET=0
+RUBICON=1
+RUBICON_SET=0
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        windows|desktop|win) TARGET=windows ;;
+        android) TARGET=android ;;
+        ios) TARGET=ios ;;
+        -t|--target) need_value "$1" "${2:-}"; TARGET="$2"; shift ;;
+        --target=*) TARGET="${1#*=}" ;;
+        --dist) WIN_MODE=standalone; WIN_MODE_SET=1 ;;
+        --onefile) WIN_MODE=onefile; WIN_MODE_SET=1 ;;
+        --console) CONSOLE_MODE=force; CONSOLE_SET=1 ;;
+        --release) ANDROID_MODE=release; ANDROID_MODE_SET=1 ;;
+        --debug) ANDROID_MODE=debug; ANDROID_MODE_SET=1 ;;
+        --arch) need_value "$1" "${2:-}"; ARCH="$2"; ARCH_SET=1; shift ;;
+        --arch=*) ARCH="${1#*=}"; ARCH_SET=1 ;;
+        --keep-deployment-files) KEEP_DEPLOYMENT=1; KEEP_SET=1 ;;
+        --wheel-pyside) need_value "$1" "${2:-}"; WHEEL_PYSIDE="$2"; shift ;;
+        --wheel-pyside=*) WHEEL_PYSIDE="${1#*=}" ;;
+        --wheel-shiboken) need_value "$1" "${2:-}"; WHEEL_SHIBOKEN="$2"; shift ;;
+        --wheel-shiboken=*) WHEEL_SHIBOKEN="${1#*=}" ;;
+        --team-id) need_value "$1" "${2:-}"; TEAM_ID="$2"; TEAM_SET=1; shift ;;
+        --team-id=*) TEAM_ID="${1#*=}"; TEAM_SET=1 ;;
+        --bundle-id) need_value "$1" "${2:-}"; BUNDLE_ID="$2"; BUNDLE_SET=1; shift ;;
+        --bundle-id=*) BUNDLE_ID="${1#*=}"; BUNDLE_SET=1 ;;
+        --no-rubicon) RUBICON=0; RUBICON_SET=1 ;;
+        --dry-run) DRY_RUN=1 ;;
         --skip-tests) SKIP_TESTS=1 ;;
-        -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
-        *) echo "Unknown option: $arg" >&2; exit 2 ;;
+        -h|--help) usage; exit 0 ;;
+        *) die "Unknown target or option: $1 (see --help)" ;;
     esac
+    shift
 done
 
+case "$TARGET" in
+    windows|desktop|win) TARGET=windows ;;
+    android|ios) ;;
+    *) die "Unknown target '$TARGET' (use windows, android or ios)" ;;
+esac
+
+# Reject options that belong to another target instead of silently ignoring them.
+if [[ "$TARGET" == windows ]]; then
+    [[ "$ANDROID_MODE_SET" -eq 0 ]] || die "--release/--debug: only for the android target"
+    [[ "$ARCH_SET" -eq 0 ]] || die "--arch: only for the android target"
+    [[ "$KEEP_SET" -eq 0 ]] || die "--keep-deployment-files: only for the android target"
+    [[ "$TEAM_SET" -eq 0 ]] || die "--team-id: only for the ios target"
+    [[ "$BUNDLE_SET" -eq 0 ]] || die "--bundle-id: only for the ios target"
+    [[ "$RUBICON_SET" -eq 0 ]] || die "--no-rubicon: only for the ios target"
+    [[ "$DRY_RUN" -eq 0 ]] || die "--dry-run: only for the android and ios targets"
+    [[ -z "$WHEEL_PYSIDE$WHEEL_SHIBOKEN" ]] || die "--wheel-pyside/--wheel-shiboken: only for android and ios"
+elif [[ "$TARGET" == android ]]; then
+    [[ "$WIN_MODE_SET" -eq 0 ]] || die "--dist/--onefile: only for the windows target"
+    [[ "$CONSOLE_SET" -eq 0 ]] || die "--console: only for the windows target"
+    [[ "$TEAM_SET" -eq 0 ]] || die "--team-id: only for the ios target"
+    [[ "$BUNDLE_SET" -eq 0 ]] || die "--bundle-id: only for the ios target"
+    [[ "$RUBICON_SET" -eq 0 ]] || die "--no-rubicon: only for the ios target"
+else
+    [[ "$WIN_MODE_SET" -eq 0 ]] || die "--dist/--onefile: only for the windows target"
+    [[ "$CONSOLE_SET" -eq 0 ]] || die "--console: only for the windows target"
+    [[ "$ANDROID_MODE_SET" -eq 0 ]] || die "--release/--debug: only for the android target"
+    [[ "$ARCH_SET" -eq 0 ]] || die "--arch: only for the android target"
+    [[ "$KEEP_SET" -eq 0 ]] || die "--keep-deployment-files: only for the android target"
+fi
+
 if [[ -z "${PYTHON:-}" ]]; then
-    for candidate in ../.venv/Scripts/python.exe .venv/Scripts/python.exe; do
-        if [[ -x "$candidate" ]]; then PYTHON="$candidate"; break; fi
-    done
+    if [[ "$TARGET" == windows ]]; then
+        for candidate in ../.venv/Scripts/python.exe .venv/Scripts/python.exe; do
+            if [[ -x "$candidate" ]]; then PYTHON="$candidate"; break; fi
+        done
+    elif command -v python3 >/dev/null 2>&1; then
+        PYTHON=python3
+    else
+        PYTHON=python
+    fi
 fi
 PYTHON="${PYTHON:-python}"
 
 # PySide6 tools next to the chosen Python, falling back to PATH.
 find_tool() {
-    local tool="$(dirname "$PYTHON")/$1.exe"
-    if [[ ! -x "$tool" ]]; then
-        tool="$(command -v "$1" || true)"
+    local name="$1" candidate
+    candidate="$(dirname "$PYTHON")/$name"
+    if [[ "$TARGET" == windows ]]; then
+        candidate="$candidate.exe"
     fi
-    if [[ -z "$tool" ]]; then
-        echo "$1 not found; install PySide6 for $PYTHON" >&2
+    if [[ ! -x "$candidate" ]]; then
+        candidate="$(command -v "$name" || true)"
+        # Git Bash prints native executables without the .exe suffix, which Windows cannot
+        # execute directly; use the real file next to it.
+        if [[ "$TARGET" == windows && -n "$candidate" && "$candidate" != *.exe && -f "$candidate.exe" ]]; then
+            candidate="$candidate.exe"
+        fi
+    fi
+    if [[ -z "$candidate" ]]; then
+        echo "$name not found; install PySide6 for $PYTHON" >&2
         exit 1
     fi
-    echo "$tool"
+    echo "$candidate"
 }
-DEPLOY="$(find_tool pyside6-deploy)"
-LRELEASE="$(find_tool pyside6-lrelease)"
-RCC="$(find_tool pyside6-rcc)"
 
-SPEC=pysidedeploy.spec
-APP_NAME="$(sed -n 's/^title = //p' "$SPEC" | tr -d '\r')"
-APP_NAME="${APP_NAME:-CToD}"
-DIST="$APP_NAME.dist"
-if [[ "$MODE" == standalone ]]; then
-    EXE="$DIST/$APP_NAME.exe"
-else
-    EXE="$APP_NAME.exe"
-fi
+compile_translations() {
+    echo "==> Compiling translations"
+    "$LRELEASE" i18n/*.ts
+    # Embedded as a Python module so they also reach iOS builds (which only copy .py/QML files).
+    "$RCC" i18n/translations.qrc -o todo/translations_rc.py
+}
 
-echo "Python:         $PYTHON"
-echo "pyside6-deploy: $DEPLOY"
-echo "Mode:           $MODE (console: $CONSOLE_MODE)"
-echo "Version:        $(sed -n 's/^__version__ = "\(.*\)".*/\1/p' todo/__init__.py | tr -d '\r')"
+run_tests() {
+    if [[ "$SKIP_TESTS" -eq 0 ]]; then
+        echo "==> Running tests"
+        "$PYTHON" -m pytest -q
+    fi
+}
 
-echo "==> Compiling translations"
-"$LRELEASE" i18n/*.ts
-# Embedded as a Python module so they also reach iOS builds (which only copy .py/QML files).
-"$RCC" i18n/translations.qrc -o todo/translations_rc.py
+# The spec is modified for a build (mode/arch/icon) and the tools also write absolute local
+# paths into it; restore the committed version when the script exits.
+SPEC_BACKUP=""
+backup_spec() {
+    SPEC_BACKUP="$(mktemp "${TMPDIR:-/tmp}/ctod-spec.XXXXXX")"
+    cp "$SPEC" "$SPEC_BACKUP"
+    trap 'cp "$SPEC_BACKUP" "$SPEC"; rm -f "$SPEC_BACKUP"' EXIT
+}
 
-if [[ "$SKIP_TESTS" -eq 0 ]]; then
-    echo "==> Running tests"
-    "$PYTHON" -m pytest -q
-fi
+deploy_windows() {
+    DEPLOY="$(find_tool pyside6-deploy)"
+    LRELEASE="$(find_tool pyside6-lrelease)"
+    RCC="$(find_tool pyside6-rcc)"
+    DIST="$APP_NAME.dist"
+    local exe
+    if [[ "$WIN_MODE" == standalone ]]; then
+        exe="$DIST/$APP_NAME.exe"
+    else
+        exe="$APP_NAME.exe"
+    fi
 
-echo "==> Cleaning"
-# pyside6-deploy bundles every subfolder, so remove caches and previous output.
-find . -name __pycache__ -type d -prune -exec rm -rf {} +
-# Removes every *.dist / *.exe, including output built under an earlier app name.
-rm -rf .pytest_cache deployment ./*.dist ./*.exe
+    echo "Python:         $PYTHON"
+    echo "pyside6-deploy: $DEPLOY"
+    echo "Mode:           $WIN_MODE (console: $CONSOLE_MODE)"
+    echo "Version:        $VERSION"
 
-# The spec is modified for this build (mode/console) and pyside6-deploy also rewrites
-# python_path/icon with absolute local paths; restore the original spec afterwards.
-SPEC_BACKUP="$(mktemp)"
-cp "$SPEC" "$SPEC_BACKUP"
-trap 'cp "$SPEC_BACKUP" "$SPEC"; rm -f "$SPEC_BACKUP"' EXIT
+    compile_translations
+    run_tests
 
-# pyside6-deploy takes the mode from the spec (it overrides --mode), and Nuitka options only from extra_args.
-EXTRA_ARGS="$(sed -n 's/^extra_args = //p' "$SPEC" | tr -d '\r' \
-    | sed -E 's/(^| )--windows-console-mode=[^ ]*//g; s/(^| )--output-filename=[^ ]*//g; s/^ +//')"
-EXTRA_ARGS="$EXTRA_ARGS --windows-console-mode=$CONSOLE_MODE"
-# Version and author (todo/__init__.py) in the executable's file properties.
-VERSION="$(sed -n 's/^__version__ = "\(.*\)".*/\1/p' todo/__init__.py | tr -d '\r')"
-AUTHOR="$(sed -n 's/^__author__ = "\(.*\)".*/\1/p' todo/__init__.py | tr -d '\r')"
-EXTRA_ARGS="$EXTRA_ARGS --product-name=$APP_NAME --file-version=$VERSION --product-version=$VERSION --company-name=$AUTHOR"
-if [[ "$MODE" == standalone ]]; then
-    # Onefile must keep Nuitka's default name (main.exe), which pyside6-deploy then copies to $APP_NAME.exe.
-    EXTRA_ARGS="$EXTRA_ARGS --output-filename=$APP_NAME.exe"
-fi
-sed -i -E \
-    -e "/^\[nuitka\]/,/^\[/ s|^mode = .*|mode = $MODE|" \
-    -e "s|^extra_args = .*|extra_args = $EXTRA_ARGS|" \
-    "$SPEC"
+    echo "==> Cleaning"
+    # pyside6-deploy bundles every subfolder, so remove caches and previous output.
+    find . -name __pycache__ -type d -prune -exec rm -rf {} +
+    # Removes every *.dist / *.exe, including output built under an earlier app name.
+    rm -rf .pytest_cache deployment ./*.dist ./*.exe
 
-echo "==> Building $APP_NAME"
-# main.py must be passed explicitly, otherwise the QML files are not bundled.
-"$DEPLOY" main.py -c "$SPEC" -f
+    backup_spec
+    # pyside6-deploy takes the mode from the spec (it overrides --mode), and Nuitka options
+    # only from extra_args.
+    local extra_args
+    extra_args="$(sed -n 's/^extra_args = //p' "$SPEC" | tr -d '\r' \
+        | sed -E 's/(^| )--windows-console-mode=[^ ]*//g; s/(^| )--output-filename=[^ ]*//g; s/^ +//')"
+    extra_args="$extra_args --windows-console-mode=$CONSOLE_MODE"
+    # Version and author (todo/__init__.py) in the executable's file properties.
+    extra_args="$extra_args --product-name=$APP_NAME --file-version=$VERSION --product-version=$VERSION --company-name=$AUTHOR"
+    if [[ "$WIN_MODE" == standalone ]]; then
+        # Onefile must keep Nuitka's default name (main.exe), which pyside6-deploy then copies
+        # to $APP_NAME.exe.
+        extra_args="$extra_args --output-filename=$APP_NAME.exe"
+    fi
+    sed -i -E \
+        -e "/^\[nuitka\]/,/^\[/ s|^mode = .*|mode = $WIN_MODE|" \
+        -e "s|^extra_args = .*|extra_args = $extra_args|" \
+        "$SPEC"
 
-if [[ ! -f "$EXE" ]]; then
-    echo "Build failed: $EXE not produced" >&2
-    exit 1
-fi
-if [[ "$MODE" == standalone ]]; then
-    echo "==> Done: $(pwd)/$EXE (folder $(du -sh "$DIST" | cut -f1))"
-else
-    echo "==> Done: $(pwd)/$EXE ($(du -h "$EXE" | cut -f1))"
-fi
+    echo "==> Building $APP_NAME"
+    # main.py must be passed explicitly, otherwise the QML files are not bundled.
+    "$DEPLOY" main.py -c "$SPEC" -f
+
+    if [[ ! -f "$exe" ]]; then
+        echo "Build failed: $exe not produced" >&2
+        exit 1
+    fi
+    if [[ "$WIN_MODE" == standalone ]]; then
+        echo "==> Done: $(pwd)/$exe (folder $(du -sh "$DIST" | cut -f1))"
+    else
+        echo "==> Done: $(pwd)/$exe ($(du -h "$exe" | cut -f1))"
+    fi
+}
+
+deploy_android() {
+    case "$(uname -s)" in
+        Linux|Darwin) ;;
+        *)
+            echo "pyside6-android-deploy only runs on Linux or macOS." >&2
+            echo "On Windows, install WSL2 (Ubuntu 22.04) and run this script there." >&2
+            exit 1
+            ;;
+    esac
+
+    case "$ARCH" in
+        aarch64|arm64-v8a) ARCH=aarch64 ;;
+        x86_64) ;;
+        *) die "Unsupported arch '$ARCH' (use aarch64 or x86_64)" ;;
+    esac
+
+    if ! "$PYTHON" -c 'import sys; raise SystemExit(sys.version_info < (3, 10))'; then
+        echo "Python 3.10 or newer is required (found $("$PYTHON" --version 2>&1))." >&2
+        exit 1
+    fi
+
+    DEPLOY="$(find_tool pyside6-android-deploy)"
+    LRELEASE="$(find_tool pyside6-lrelease)"
+    RCC="$(find_tool pyside6-rcc)"
+
+    if [[ -z "$WHEEL_PYSIDE" || -z "$WHEEL_SHIBOKEN" ]]; then
+        echo "Android wheels are required." >&2
+        echo "Set WHEEL_PYSIDE and WHEEL_SHIBOKEN, or pass --wheel-pyside/--wheel-shiboken." >&2
+        echo "Download them with: qtpip download PySide6 --android --arch $ARCH" >&2
+        exit 2
+    fi
+    local wheel
+    for wheel in "$WHEEL_PYSIDE" "$WHEEL_SHIBOKEN"; do
+        if [[ ! -f "$wheel" ]]; then
+            echo "Wheel not found: $wheel" >&2
+            exit 2
+        fi
+    done
+
+    echo "Python:                 $PYTHON"
+    echo "pyside6-android-deploy: $DEPLOY"
+    echo "Mode:                   $ANDROID_MODE"
+    echo "Arch:                   $ARCH"
+    echo "PySide6 wheel:          $WHEEL_PYSIDE"
+    echo "shiboken6 wheel:        $WHEEL_SHIBOKEN"
+    echo "Version:                $VERSION"
+
+    compile_translations
+    run_tests
+
+    echo "==> Cleaning"
+    find . -name __pycache__ -type d -prune -exec rm -rf {} +
+    rm -rf .pytest_cache deployment
+    # pyside6-android-deploy writes buildozer.spec on every run; a stale one makes it
+    # reuse old paths, permissions and icon, so always regenerate it.
+    rm -f buildozer.spec ./*.apk ./*.aab
+
+    backup_spec
+    # The tool writes wheel/SDK/NDK paths into the spec; keep those local to this run.
+    # Buildozer needs a raster icon rather than the Windows .ico used by the desktop build.
+    sed -i.bak -E \
+        -e "/^\[buildozer\]/,/^\[/ s|^mode = .*|mode = $ANDROID_MODE|" \
+        -e "/^\[buildozer\]/,/^\[/ s|^arch = .*|arch = $ARCH|" \
+        -e "s|^icon = .*|icon = res/android/icon.png|" \
+        "$SPEC"
+    rm -f "$SPEC.bak"
+
+    local args=(main.py -c "$SPEC" -f --extra-ignore-dirs=tests,deployment,.buildozer)
+    args+=("--wheel-pyside=$WHEEL_PYSIDE" "--wheel-shiboken=$WHEEL_SHIBOKEN")
+    if [[ "$KEEP_DEPLOYMENT" -eq 1 ]]; then
+        args+=(--keep-deployment-files)
+    fi
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        args+=(--dry-run)
+    fi
+
+    echo "==> Building $APP_NAME ($ANDROID_MODE, $ARCH)"
+    "$DEPLOY" "${args[@]}"
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        exit 0
+    fi
+
+    local artifacts expected
+    shopt -s nullglob
+    if [[ "$ANDROID_MODE" == release ]]; then
+        artifacts=(./*.aab)
+        expected=".aab"
+    else
+        artifacts=(./*.apk)
+        expected=".apk"
+    fi
+    shopt -u nullglob
+    if [[ ${#artifacts[@]} -eq 0 ]]; then
+        echo "Build failed: no $expected produced in $(pwd)" >&2
+        exit 1
+    fi
+    echo "==> Done:"
+    printf '    %s\n' "${artifacts[@]}"
+}
+
+# pyside6-ios-deploy copies every .py file under the project directory into the app bundle,
+# so the pure-Python rubicon-objc package has to sit next to the sources during Xcode builds.
+ensure_rubicon() {
+    if [[ -d rubicon/objc ]]; then
+        return
+    fi
+    echo "==> Fetching rubicon-objc (iOS notifications)"
+    local tmp
+    tmp="$(mktemp -d)"
+    if ! "$PYTHON" -m pip download rubicon-objc --no-deps --only-binary=:all: --quiet -d "$tmp"; then
+        echo "warning: could not download rubicon-objc; the app will run without reminders on iOS." >&2
+        rm -rf "$tmp"
+        return
+    fi
+    if ! "$PYTHON" - "$tmp" <<'EOF'
+import glob
+import sys
+import zipfile
+
+wheel = glob.glob(sys.argv[1] + "/rubicon_objc-*.whl")[0]
+with zipfile.ZipFile(wheel) as archive:
+    for name in archive.namelist():
+        if name.startswith("rubicon/"):
+            archive.extract(name, ".")
+EOF
+    then
+        echo "warning: could not unpack rubicon-objc; the app will run without reminders on iOS." >&2
+    fi
+    rm -rf "$tmp"
+}
+
+deploy_ios() {
+    case "$(uname -s)" in
+        Darwin) ;;
+        *)
+            echo "pyside6-ios-deploy only runs on macOS (it generates an Xcode project)." >&2
+            exit 1
+            ;;
+    esac
+
+    DEPLOY="$(find_tool pyside6-ios-deploy)"
+    LRELEASE="$(find_tool pyside6-lrelease)"
+    RCC="$(find_tool pyside6-rcc)"
+
+    if [[ -z "$WHEEL_PYSIDE" || -z "$WHEEL_SHIBOKEN" ]]; then
+        echo "iOS wheels are required." >&2
+        echo "Set WHEEL_PYSIDE and WHEEL_SHIBOKEN, or pass --wheel-pyside/--wheel-shiboken." >&2
+        echo "Download them with: qtpip download PySide6 --ios --arch arm64 --platform device" >&2
+        exit 2
+    fi
+    local wheel
+    for wheel in "$WHEEL_PYSIDE" "$WHEEL_SHIBOKEN"; do
+        if [[ ! -f "$wheel" ]]; then
+            echo "Wheel not found: $wheel" >&2
+            exit 2
+        fi
+    done
+
+    echo "Python:             $PYTHON"
+    echo "pyside6-ios-deploy: $DEPLOY"
+    echo "PySide6 wheel:      $WHEEL_PYSIDE"
+    echo "shiboken6 wheel:    $WHEEL_SHIBOKEN"
+    echo "Version:            $VERSION"
+    echo "Team ID:            ${TEAM_ID:-<none: simulator builds only>}"
+
+    compile_translations
+    run_tests
+
+    echo "==> Cleaning"
+    find . -name __pycache__ -type d -prune -exec rm -rf {} +
+    # deployment/ keeps the generated project and the unpacked wheel cache; the tool refreshes it.
+    rm -rf .pytest_cache
+    if [[ "$RUBICON" -eq 1 ]]; then
+        ensure_rubicon
+    fi
+
+    backup_spec
+    local args=(main.py -c "$SPEC" --name "$APP_NAME" "--app-version=$VERSION"
+        "--wheel-pyside=$WHEEL_PYSIDE" "--wheel-shiboken=$WHEEL_SHIBOKEN")
+    if [[ -n "$TEAM_ID" ]]; then
+        args+=("--team-id=$TEAM_ID")
+    fi
+    if [[ -n "$BUNDLE_ID" ]]; then
+        args+=("--bundle-id=$BUNDLE_ID")
+    fi
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        args+=(--dry-run)
+    fi
+
+    echo "==> Generating the Xcode project"
+    "$DEPLOY" "${args[@]}"
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        exit 0
+    fi
+
+    local projects=()
+    shopt -s nullglob
+    projects=(deployment/*/"$APP_NAME.xcodeproj")
+    shopt -u nullglob
+    if [[ ${#projects[@]} -eq 0 ]]; then
+        echo "Deployment failed: no $APP_NAME.xcodeproj in deployment/" >&2
+        exit 1
+    fi
+    cat <<EOF
+==> Done: $(pwd)/${projects[0]}
+
+Build, sign and run it from Xcode:
+    open "${projects[0]}"
+
+pyside6-ios-deploy cannot do these steps, so repeat them after every run:
+    1. Drag res/ios/Assets.xcassets into the project (Copy items if needed, app target).
+    2. Target > General > App Icons and Launch Screen: App Icon = AppIcon.
+    3. For reminders: add the Time Sensitive Notifications capability.
+EOF
+}
+
+case "$TARGET" in
+    windows) deploy_windows ;;
+    android) deploy_android ;;
+    ios) deploy_ios ;;
+esac

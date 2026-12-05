@@ -1,7 +1,7 @@
 import pytest
 from PySide6.QtCore import QUrl
 
-from todo.images import ImageStore
+from todo.images import ImageStore, _format_suffix
 from todo.model import TodoListModel, linkify, notes_rich_text
 from todo.storage import TodoRepository
 
@@ -26,6 +26,17 @@ def test_notes_rich_text_keeps_whitespace_and_links():
     # Tabs, leading spaces and newlines are kept verbatim; pre-wrap renders them like the editor.
     assert "\n\t1. 打开 " in rich and "\n    2. &lt;done&gt;" in rich
     assert '<a href="https://qt.io" style="color:#007AFF;">https://qt.io</a>' in rich
+
+
+@pytest.mark.parametrize("format_name, suffix", [("png", ".png"), ("JPEG", ".jpg"),
+                                                 ("webp", ".webp"), ("svg", None)])
+def test_image_format_suffixes(format_name, suffix):
+    assert _format_suffix(format_name) == suffix
+
+
+def test_content_uri_is_not_a_stored_file(tmp_path):
+    store = ImageStore(tmp_path / "images")
+    assert store.stored_name("content://media/external/images/media/42") is None
 
 
 def test_images_are_inline_where_they_are_in_the_notes():

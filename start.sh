@@ -4,15 +4,24 @@
 #
 # Usage: ./start.sh [--check]     --check: only check / install the dependencies, do not start
 # Env:   PYTHON=<path to python.exe>   (default: python on PATH)
+#        PIP_INDEX=<url>               pip source for the install (default: Tsinghua mirror;
+#                                      set to "" to use the official PyPI)
 set -euo pipefail
 
 cd "$(dirname "$0")"
 PYTHON="${PYTHON:-python}"
+# Use a fast mirror for the big wheels (PySide6 is ~100 MB). An explicit PIP_INDEX_URL wins; the
+# default is only a fallback, so `PIP_INDEX= ./start.sh` still installs from the official PyPI.
+PIP_INDEX="${PIP_INDEX-https://pypi.tuna.tsinghua.edu.cn/simple}"
+PIP_ARGS=()
+if [[ -z "${PIP_INDEX_URL:-}" && -n "$PIP_INDEX" ]]; then
+    PIP_ARGS=(--index-url "$PIP_INDEX")
+fi
 CHECK_ONLY=0
 for arg in "$@"; do
     case "$arg" in
         --check) CHECK_ONLY=1 ;;
-        -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
         *) echo "Unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -65,13 +74,13 @@ EOF
 echo "==> Checking dependencies ($("$PYTHON" --version 2>&1))"
 MISSING="$(missing_requirements | tr -d '\r')"
 if [[ -n "$MISSING" ]]; then
-    echo "Installing:"
+    echo "Installing (source: ${PIP_INDEX_URL:-${PIP_INDEX:-https://pypi.org/simple}}):"
     echo "$MISSING" | sed 's/^/    /'
     if ! "$PYTHON" -m pip --version >/dev/null 2>&1; then
         "$PYTHON" -m ensurepip --upgrade
     fi
     mapfile -t SPECS <<< "$MISSING"
-    if ! "$PYTHON" -m pip install "${SPECS[@]}"; then
+    if ! "$PYTHON" -m pip install ${PIP_ARGS[@]+"${PIP_ARGS[@]}"} "${SPECS[@]}"; then
         echo "Installing the dependencies failed (see above); not starting." >&2
         exit 1
     fi

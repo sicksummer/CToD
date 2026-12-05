@@ -44,6 +44,13 @@ def test_copied_image_files_used_as_is(qapp, tmp_path):
     assert paster(tmp_path, mime).paste() == [QUrl.fromLocalFile(str(photo)).toString()]
 
 
+def test_copied_content_uri_used_as_is(qapp, tmp_path):
+    url = QUrl("content://media/external/images/media/42")
+    mime = QMimeData()
+    mime.setUrls([url])
+    assert paster(tmp_path, mime).paste() == [url.toString()]
+
+
 def test_text_is_pasted_as_text(qapp, tmp_path):
     mime = QMimeData()
     mime.setText("hello")

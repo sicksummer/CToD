@@ -32,8 +32,11 @@ class ImagePaster(QObject):
         if mime is None:
             return []
         if mime.hasUrls():
-            urls = [url for url in mime.urls() if url.isLocalFile()
-                    and Path(url.toLocalFile()).suffix.lower() in IMAGE_SUFFIXES]
+            # Android file managers put content:// URIs on the clipboard instead of local paths.
+            urls = [url for url in mime.urls()
+                    if (url.isLocalFile()
+                        and Path(url.toLocalFile()).suffix.lower() in IMAGE_SUFFIXES)
+                    or url.scheme() == "content"]
             if urls:
                 return [url.toString() for url in urls]
         # Office apps put a picture of copied text on the clipboard too: text wins.

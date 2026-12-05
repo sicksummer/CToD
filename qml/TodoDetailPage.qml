@@ -683,7 +683,10 @@ Page {
         title: qsTr("Choose images")
         fileMode: FileDialog.OpenFiles
         nameFilters: [qsTr("Images") + " (*.png *.jpg *.jpeg *.gif *.bmp *.webp)"]
-        currentFolder: StandardPaths.writableLocation(StandardPaths.PicturesLocation)
+        // The Android document picker chooses its own start folder.
+        currentFolder: Qt.platform.os === "android"
+            ? ""
+            : StandardPaths.writableLocation(StandardPaths.PicturesLocation)
         onAccepted: page.addImages(selectedFiles)
     }
 

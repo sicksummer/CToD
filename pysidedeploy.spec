@@ -27,7 +27,7 @@ python_path =
 packages = Nuitka==2.7.11
 
 # buildozer = for deploying Android application
-android_packages = buildozer==1.5.0,cython==0.29.33
+android_packages = buildozer==1.6.0,cython==0.29.33
 
 [qt]
 
@@ -74,7 +74,7 @@ extra_args = --quiet --noinclude-qt-translations --assume-yes-for-downloads --wi
 [buildozer]
 
 # build mode
-# possible values = ["aarch64", "armv7a", "i686", "x86_64"]
+# possible values = [debug, release]
 # release creates a .aab, while debug creates a .apk
 mode = debug
 
@@ -93,6 +93,6 @@ sdk_path =
 # other libraries to be loaded at app startup. comma separated.
 local_libs = 
 
-# architecture of deployed platform
-arch = 
+# architecture of deployed platform: aarch64 (real devices) or x86_64 (emulator)
+arch = aarch64
 

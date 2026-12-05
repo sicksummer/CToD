@@ -4,6 +4,7 @@
 
 - res/wawaj.ico: Windows executable icon (pysidedeploy.spec), several sizes.
 - res/ios/Assets.xcassets: iOS app icon (a single 1024 x 1024 image) to add to the Xcode project.
+- res/android/icon.png: Android launcher icon (512 x 512), used by deploy.sh (android target).
 """
 
 import json
@@ -17,6 +18,7 @@ from PySide6.QtGui import QGuiApplication, QImage
 RES = Path(__file__).resolve().parent
 SOURCE = RES / "wawaj.png"
 ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
+ANDROID_ICON_SIZE = 512
 
 
 def scaled_png(image: QImage, size: int, alpha: bool = True) -> bytes:
@@ -43,6 +45,11 @@ def write_ico(image: QImage, path: Path) -> None:
     path.write_bytes(header + entries + b"".join(images))
 
 
+def write_android_icon(image: QImage, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(scaled_png(image, ANDROID_ICON_SIZE))
+
+
 def write_ios_assets(image: QImage, folder: Path) -> None:
     info = {"author": "xcode", "version": 1}
     icon_set = folder / "Assets.xcassets" / "AppIcon.appiconset"
@@ -62,6 +69,7 @@ def main() -> int:
         return 1
     write_ico(image, RES / "wawaj.ico")
     write_ios_assets(image, RES / "ios")
+    write_android_icon(image, RES / "android" / "icon.png")
     return 0
 
 
