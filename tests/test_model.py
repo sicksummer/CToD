@@ -440,3 +440,73 @@ def test_list_view_shows_only_todays_diary(model):
     proxy.timeFilter = ""
     proxy.date = "2026-12-01"
     assert shown() == ["old diary", "old task"]
+
+
+def test_day_counts_for_the_progress_bar(model):
+    model.roll_repeats(TODAY)  # today is 2026-12-03 for the model
+    first = model.save(-1, {"title": "a", "dueDate": "2026-12-03"})
+    model.save(-1, {"title": "b", "dueDate": "2026-12-03"})
+    model.save(-1, {"title": "later", "dueDate": "2026-12-04"})
+    model.save(-1, {"title": "journal", "dueDate": "2026-12-03", "diary": True})
+    model.save(-1, {"title": "office", "dueDate": "2026-12-03", "address": True})
+    # A diary or address entry is not a task, and an undated todo is on no day.
+    assert model.dayCounts("2026-12-03") == {"total": 2, "done": 0}
+    model.setDone(first, True)
+    assert model.dayCounts("2026-12-03") == {"total": 2, "done": 1}
+    assert model.dayCounts("2026-12-04") == {"total": 1, "done": 0}
+    assert model.dayCounts("2026-01-01") == {"total": 0, "done": 0}
+
+    # A change bumps revision, so QML counts again.
+    revision = model.revision
+    model.save(-1, {"title": "c", "dueDate": "2026-12-03"})
+    assert model.revision > revision
+    assert model.dayCounts("2026-12-03") == {"total": 3, "done": 1}
+
+
+def test_address_entries_only_show_in_the_address_view(model):
+    model.roll_repeats(TODAY)
+    model.save(-1, {"title": "office", "dueDate": "2026-12-03", "location": "Main Street 1",
+                    "address": True})
+    model.save(-1, {"title": "old office", "dueDate": "2026-11-01", "address": True})
+    model.save(-1, {"title": "task", "dueDate": "2026-12-03"})
+
+    def shown(proxy):
+        return [proxy.data(proxy.index(r, 0), TodoListModel.TitleRole) for r in range(proxy.rowCount())]
+
+    listing = TodoFilterModel(model)
+    day = TodoFilterModel(model)
+    day.showCompleted = True
+    day.date = "2026-12-03"
+    assert shown(listing) == ["existing", "task"]
+    assert shown(day) == ["task"]
+
+    addresses = TodoFilterModel(model)
+    addresses.addressView = True
+    assert shown(addresses) == ["office", "old office"]
+    # The filter menu does not apply to the address view.
+    listing.timeFilter = "today"
+    assert shown(addresses) == ["office", "old office"]
+    addresses.addressView = False
+    assert shown(addresses) == ["existing", "task"]
+
+
+def test_an_address_entry_is_a_record_that_cannot_be_completed(model):
+    todo_id = model.save(-1, {"title": "Office", "dueDate": "2026-12-04", "dueTime": "08:30",
+                              "repeat": True, "priority": 2, "location": "Main Street 1",
+                              "address": True})
+    got = model.get(todo_id)
+    assert (got["address"], got["diary"], got["location"]) == (True, False, "Main Street 1")
+    # No alarm, repeat rule or priority; the date stays.
+    assert (got["dueDate"], got["dueTime"], got["repeat"], got["priority"]) == ("2026-12-04", "", False, 1)
+    assert model.data(model.index(1), TodoListModel.AddressRole) is True
+    assert model.setDone(todo_id, True) is False
+    # Changes that do not touch the flag keep it (they go through update()).
+    assert model.setPriority(todo_id, 2) is True
+    assert model.get(todo_id)["address"] is True
+    # An address entry keeps its type: saving without the flag does not turn it back into a task.
+    data = model.get(todo_id)
+    data.pop("address")
+    assert model.save(todo_id, data) == todo_id
+    assert model.get(todo_id)["address"] is True
+    # Address entries are not tasks: they do not even mark their day in the calendar.
+    assert model.dueDays == {}

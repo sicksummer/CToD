@@ -216,3 +216,34 @@ def test_diary_rows_are_normalized_when_the_database_is_opened(tmp_path):
     assert (got.due_time, got.diary) == (None, True)
     assert (got.repeat, got.repeat_unit, got.repeat_every) == (False, "day", 1)
     assert (got.priority, got.urgent, got.last_alarm) == (1, False, None)
+
+
+def test_address_entries_cannot_be_completed_and_have_no_schedule(repo):
+    t = repo.add("Office", location="Main Street 1", due_date="2026-12-05", due_time="08:30",
+                 repeat=True, repeat_every=2, priority=2, address=True)
+    got = repo.get(t.id)
+    assert (got.address, got.plain, got.location) == (True, True, "Main Street 1")
+    assert (got.due_date, got.due_time) == ("2026-12-05", None)
+    assert (got.repeat, got.repeat_every, got.priority) == (False, 1, 1)
+    assert repo.set_done(t.id, True) is False
+    assert repo.get(t.id).done is False
+
+    assert repo.update(t.id, "Office", location="Other Street 2", due_date="2026-12-05",
+                       address=True) is True
+    got = repo.get(t.id)
+    assert (got.address, got.location) == (True, "Other Street 2")
+
+
+def test_an_address_entry_keeps_its_type(repo):
+    t = repo.add("Office", location="Main Street 1", address=True)
+    # Not even an update without the flag turns it back into a task.
+    assert repo.update(t.id, "Office", due_date="2026-12-05", due_time="08:00") is True
+    got = repo.get(t.id)
+    assert (got.address, got.plain, got.due_date) == (True, True, "2026-12-05")
+    assert (got.due_time, got.priority) == (None, 1)  # still an address entry: no alarm or priority
+
+
+def test_a_diary_entry_is_not_an_address_entry(repo):
+    t = repo.add("day", diary=True)
+    got = repo.get(t.id)
+    assert (got.diary, got.address, got.plain) == (True, False, True)

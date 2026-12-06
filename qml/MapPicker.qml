@@ -63,6 +63,12 @@ Popup {
 
     signal picked(string address)
 
+    // The status bar of the phone is drawn over the popup (it fills the whole window), so the top
+    // row is moved below it, and the bottom bar above the navigation bar. (Not `topInset` /
+    // `bottomInset`: Popup has those, and they are final.)
+    readonly property real safeTop: parent ? parent.SafeArea.margins.top : 0
+    readonly property real safeBottom: parent ? parent.SafeArea.margins.bottom : 0
+
     function openWith(text) {
         text = (text || "").trim()
         searchField.text = text
@@ -91,6 +97,13 @@ Popup {
     function moveTo(coordinate) {
         mapView.map.center = coordinate
         mapView.map.zoomLevel = 16
+    }
+
+    // Zoom around the pin (the map center): the buttons and double-click / double-tap.
+    function zoomBy(delta) {
+        const map = mapView.map
+        map.zoomLevel = Math.max(map.minimumZoomLevel,
+                                 Math.min(map.maximumZoomLevel, map.zoomLevel + delta))
     }
 
     function search(text) {
@@ -282,6 +295,8 @@ Popup {
 
     ColumnLayout {
         anchors.fill: parent
+        anchors.topMargin: picker.safeTop
+        anchors.bottomMargin: picker.safeBottom
         spacing: 0
 
         Item {
@@ -359,6 +374,23 @@ Popup {
                         visible: searchField.text.length === 0
                     }
                 }
+
+                // Searching does not need the keyboard's Enter key, which is easy to miss on a phone.
+                Button {
+                    id: searchButton
+                    objectName: "mapSearchButton"
+                    text: qsTr("Search")
+                    flat: true
+                    leftPadding: 10
+                    rightPadding: 10
+                    enabled: searchField.text.trim() !== ""
+                    Material.foreground: enabled ? "#007AFF" : "#C7C7CC"
+                    Layout.alignment: Qt.AlignVCenter
+                    onClicked: {
+                        searchField.focus = false  // also hides the on-screen keyboard
+                        picker.search(searchField.text)
+                    }
+                }
             }
         }
 
@@ -377,6 +409,46 @@ Popup {
                 map.center: QtPositioning.coordinate(30, 105)
                 // The custom (AMap) map type is the last one the plugin offers.
                 map.activeMapType: map.supportedMapTypes[map.supportedMapTypes.length - 1]
+
+                // Double-click / double-tap zooms in (pinch does not work on every touch screen).
+                TapHandler {
+                    onDoubleTapped: picker.zoomBy(1)
+                }
+            }
+
+            // Zoom controls: two fingers on the map do not zoom on all devices (MapView's drag
+            // handler wins over its pinch handler), so the map has explicit buttons.
+            Column {
+                objectName: "zoomControls"
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.rightMargin: 16
+                spacing: 10
+
+                RoundButton {
+                    objectName: "zoomInButton"
+                    width: 44
+                    height: 44
+                    text: "+"
+                    font.pixelSize: 22
+                    Material.background: "white"
+                    Material.foreground: "#007AFF"
+                    enabled: mapView.map.zoomLevel < mapView.map.maximumZoomLevel
+                    opacity: enabled ? 1 : 0.4
+                    onClicked: picker.zoomBy(1)
+                }
+                RoundButton {
+                    objectName: "zoomOutButton"
+                    width: 44
+                    height: 44
+                    text: "−"
+                    font.pixelSize: 24
+                    Material.background: "white"
+                    Material.foreground: "#007AFF"
+                    enabled: mapView.map.zoomLevel > mapView.map.minimumZoomLevel
+                    opacity: enabled ? 1 : 0.4
+                    onClicked: picker.zoomBy(-1)
+                }
             }
 
             // The pin's tip marks the map center.

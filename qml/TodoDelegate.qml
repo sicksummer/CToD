@@ -24,6 +24,11 @@ SwipeDelegate {
     required property bool carried      // a repeating todo's uncompleted day that moved on
     // A diary entry: like a todo, but it cannot be completed.
     required property bool diary
+    // An address entry: a place; like a diary it cannot be completed.
+    required property bool address
+    // A diary or address entry: a record rather than a task, so it has no completion circle,
+    // alarm, repeat rule or priority.
+    readonly property bool plain: diary || address
     // Days an uncompleted todo has been put off (see delay_days in model.py).
     required property int delayDays
     required property string location
@@ -221,9 +226,9 @@ SwipeDelegate {
             implicitWidth: 32
             implicitHeight: 32
             Layout.alignment: Qt.AlignTop
-            // A carried-over day can no longer be completed, nor a diary entry, nor a locked todo
-            // reopened.
-            enabled: !delegate.carried && !delegate.locked && !delegate.diary
+            // A carried-over day can no longer be completed, nor a diary or address entry, nor a
+            // locked todo reopened.
+            enabled: !delegate.carried && !delegate.locked && !delegate.plain
             onClicked: delegate.toggleDone()
 
             background: Item {
@@ -234,7 +239,8 @@ SwipeDelegate {
                     size: 20
                     color: "#FF9500"
                 }
-                // Diary entries never get a completion circle: a notebook marks them instead.
+                // A diary gets a notebook and an address a map pin instead of the completion circle:
+                // neither can be completed.
                 Icon {
                     anchors.centerIn: parent
                     visible: delegate.diary && !delegate.carried
@@ -242,8 +248,15 @@ SwipeDelegate {
                     size: 22
                     color: "#8E8E93"
                 }
+                Icon {
+                    anchors.centerIn: parent
+                    visible: delegate.address && !delegate.diary && !delegate.carried
+                    name: "place"
+                    size: 22
+                    color: "#8E8E93"
+                }
                 Rectangle {
-                    visible: !delegate.carried && !delegate.diary
+                    visible: !delegate.carried && !delegate.plain
                     anchors.centerIn: parent
                     width: 22
                     height: 22
@@ -283,8 +296,8 @@ SwipeDelegate {
 
                 Tag {
                     objectName: "delayTag"
-                    // A diary never completes, so it is not "delayed" either.
-                    visible: delegate.delayDays > 0 && !delegate.diary
+                    // A diary or address entry never completes, so it is not "delayed" either.
+                    visible: delegate.delayDays > 0 && !delegate.plain
                     text: delegate.shortRepeat ? qsTr("Delayed %1 times").arg(delegate.delayDays)
                                                : qsTr("Delayed %1 d").arg(delegate.delayDays)
                     color: delegate.delayColor
@@ -312,8 +325,9 @@ SwipeDelegate {
                 }
                 Tag {
                     objectName: "timeTag"
-                    // Only the diary's own day matters; it has no Today / Earlier / Upcoming tag.
-                    visible: delegate.timeTag !== "" && !delegate.diary
+                    // Only the diary's or address entry's own day matters; it has no Today / Earlier
+                    // / Upcoming tag.
+                    visible: delegate.timeTag !== "" && !delegate.plain
                     text: delegate.timeTag === "past" ? qsTr("Earlier")
                         : delegate.timeTag === "today" ? qsTr("Today") : qsTr("Upcoming")
                     color: delegate.timeTag === "past" ? "#E5E5EA"
@@ -329,8 +343,9 @@ SwipeDelegate {
                     IconButton {
                         id: priorityButton
                         objectName: "priorityButton"
-                        // A diary has no priority, repeat rule or alarm, so it gets none of these icons.
-                        visible: !delegate.diary
+                        // A diary or address entry has no priority, repeat rule or alarm, so it gets
+                        // none of these icons.
+                        visible: !delegate.plain
                         iconName: "flag"
                         iconColor: delegate.priorityColor
                         enabled: !delegate.locked
@@ -343,7 +358,7 @@ SwipeDelegate {
                     IconButton {
                         id: repeatButton
                         objectName: "repeatButton"
-                        visible: !delegate.diary
+                        visible: !delegate.plain
                         iconName: "repeat"
                         iconColor: delegate.repeatColor
                         enabled: !delegate.locked
@@ -352,7 +367,7 @@ SwipeDelegate {
                     }
                     IconButton {
                         objectName: "alarmButton"
-                        visible: !delegate.diary
+                        visible: !delegate.plain
                         iconName: delegate.alarmEnded ? "alarmOff" : "alarm"
                         iconColor: delegate.alarmColor
                         // No alarm on completed todos or carried-over days.

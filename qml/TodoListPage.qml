@@ -4,16 +4,19 @@ import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Main page with two views, switched in the ••• menu:
+// Main page with three views, switched in the ••• menu:
 // list view: all uncompleted todos, any date; date view: a calendar (dots mark days with todos:
 // green when all are done, red otherwise) and the selected day's todos, completed ones included
-// unless hidden from the menu. Completed todos are deleted one by one from the date view.
+// unless hidden from the menu; address view: the address entries (places), which no other view
+// shows. Completed todos are deleted one by one from the date view.
 Page {
     id: page
 
     required property var todoModel
     required property var todoFilter
     required property var dayFilter
+    // The address entries, for the address view.
+    required property var addressFilter
     required property var languageManager
     property var amapService: null
     // Motto and sort order (Preferences); optional.
@@ -21,14 +24,15 @@ Page {
     readonly property bool mottoShown: preferences !== null && preferences.mottoVisible && preferences.motto !== ""
     // Chinese lunar dates in the date view (LunarCalendar); optional.
     property var lunarCalendar: null
-    // "list" or "date"
+    // "list", "date" or "address"
     property string viewMode: "list"
     // {version, author} for the About dialog.
     property var appInfo: ({})
 
     signal openRequested(int todoId)
-    // date: the due date for the new todo ("YYYY-MM-DD", or "" for none)
-    signal newRequested(string date)
+    // date: the due date for the new todo ("YYYY-MM-DD", or "" for none); address: a new address
+    // entry (added from the address view)
+    signal newRequested(string date, bool address)
     signal imageRequested(string url)
     signal trashRequested()
 
@@ -118,6 +122,16 @@ Page {
                     onTriggered: {
                         checked = Qt.binding(() => page.viewMode === "date")
                         page.viewMode = "date"
+                    }
+                }
+                MenuItem {
+                    objectName: "addressViewItem"
+                    text: qsTr("Address view")
+                    checkable: true
+                    checked: page.viewMode === "address"
+                    onTriggered: {
+                        checked = Qt.binding(() => page.viewMode === "address")
+                        page.viewMode = "address"
                     }
                 }
                 Menu {
@@ -352,12 +366,83 @@ Page {
         }
     }
 
+    // Progress of the day shown above the first row: today in the list view, the day picked in the
+    // calendar in the date view (see TodoListModel.dayCounts).
+    readonly property string statsDay: viewMode !== "date" ? isoDate(now)
+                                                                  : dayCalendar ? isoDate(dayCalendar.selectedDate) : ""
+    readonly property var dayCounts: {
+        page.todoModel.revision  // count again whenever a todo changes
+        return page.todoModel.dayCounts(page.statsDay)
+    }
+
+    // "Completed 3 / 8" with a progress bar; hidden when the day has no tasks.
+    component DayProgress: ColumnLayout {
+        id: dayProgress
+        property int done: 0
+        property int total: 0
+        spacing: 6
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Label {
+                objectName: "dayProgressLabel"
+                text: qsTr("Completed %1 / %2").arg(dayProgress.done).arg(dayProgress.total)
+                color: "#8E8E93"
+                font.pixelSize: 13
+                Layout.fillWidth: true
+            }
+            Label {
+                objectName: "dayProgressPercent"
+                text: dayProgress.total > 0 ? Math.round(100 * dayProgress.done / dayProgress.total) + "%" : ""
+                color: dayProgress.done > 0 && dayProgress.done === dayProgress.total ? "#34C759" : "#8E8E93"
+                font.pixelSize: 13
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: 6
+            radius: 3
+            color: "#E5E5EA"
+
+            Rectangle {
+                width: dayProgress.total > 0 ? parent.width * dayProgress.done / dayProgress.total : 0
+                height: parent.height
+                radius: 3
+                color: "#34C759"
+            }
+        }
+    }
+
+    // The list view's progress bar, above the first row and below the motto.
+    Item {
+        id: statsBar
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: mottoBar.bottom
+        visible: page.viewMode === "list" && page.dayCounts.total > 0
+        height: visible ? dayProgress.implicitHeight + 16 : 0
+
+        DayProgress {
+            id: dayProgress
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 16
+            anchors.topMargin: 8
+            done: page.dayCounts.done
+            total: page.dayCounts.total
+        }
+    }
+
     ListView {
         id: listView
         objectName: "todoList"
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: mottoBar.bottom
+        anchors.top: statsBar.bottom
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 8
         visible: page.viewMode === "list"
@@ -423,6 +508,18 @@ Page {
             }
         }
 
+        // The picked day's progress, above its first row.
+        DayProgress {
+            objectName: "dayProgress"
+            visible: page.dayCounts.total > 0
+            done: page.dayCounts.done
+            total: page.dayCounts.total
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+            Layout.bottomMargin: 6
+        }
+
         ListView {
             id: dayList
             objectName: "dayList"
@@ -438,6 +535,27 @@ Page {
                 text: qsTr("No tasks")
                 opacity: 0.5
             }
+        }
+    }
+    // Address entries, whatever their day (they are not tasks, so they show in no other view).
+    ListView {
+        id: addressList
+        objectName: "addressList"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 8
+        visible: page.viewMode === "address"
+        clip: true
+        model: page.addressFilter
+        delegate: rowDelegate
+
+        Label {
+            anchors.centerIn: parent
+            visible: addressList.count === 0
+            text: qsTr("No addresses")
+            opacity: 0.5
         }
     }
 
@@ -821,7 +939,8 @@ Page {
     RoundButton {
         objectName: "addButton"
         // No new tasks on a past day in the date view.
-        visible: page.viewMode !== "date" || page.isoDate(dayCalendar.selectedDate) >= page.isoDate(page.now)
+        visible: page.viewMode !== "date"
+                 || page.isoDate(dayCalendar.selectedDate) >= page.isoDate(page.now)
                  || page.todoModel.testMode
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -831,7 +950,8 @@ Page {
         text: "+"
         font.pixelSize: 30
         highlighted: true
-        onClicked: page.newRequested(page.viewMode === "date" ? page.isoDate(dayCalendar.selectedDate) : "")
+        onClicked: page.newRequested(page.viewMode === "date" ? page.isoDate(dayCalendar.selectedDate) : "",
+                                     page.viewMode === "address")
     }
     // AMap "Web服务" key (and the digital signature secret, if enabled for the key).
     Dialog {

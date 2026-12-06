@@ -36,11 +36,18 @@ class Todo:
     repeat_from: Optional[str] = None
     repeat_at: Optional[str] = None
     diary: bool = False  # a diary entry: like a todo, but it cannot be completed
+    address: bool = False  # an address entry: a place, also never completed
+
+    @property
+    def plain(self) -> bool:
+        """A diary or address entry: a record rather than a task, so it has no alarm, repeat rule
+        or priority and cannot be completed."""
+        return self.diary or self.address
 
 
 _COLUMNS = ("id, title, notes, created_at, done, due_date, due_time, urgent, location, images, repeat,"
             " done_date, deleted_at, priority, missed_days, carried, last_alarm, done_at, reopened_at,"
-            " repeat_unit, repeat_every, repeat_from, repeat_at, diary")
+            " repeat_unit, repeat_every, repeat_from, repeat_at, diary, address")
 
 # Columns added after the first release, with their definitions for ALTER TABLE.
 _ADDED_COLUMNS = {
@@ -64,6 +71,7 @@ _ADDED_COLUMNS = {
     "repeat_from": "TEXT",
     "repeat_at": "TEXT",
     "diary": "INTEGER NOT NULL DEFAULT 0",
+    "address": "INTEGER NOT NULL DEFAULT 0",
 }
 
 PRIORITY_LOW, PRIORITY_NORMAL, PRIORITY_URGENT = 0, 1, 2
@@ -93,11 +101,12 @@ class TodoRepository:
                     self._conn.execute("UPDATE todos SET priority = ? WHERE urgent = 1", (PRIORITY_URGENT,))
                 elif name == "last_alarm":
                     self._conn.execute("UPDATE todos SET last_alarm = due_time")
-        # A diary entry has no alarm, repeat rule or priority (and cannot be completed).
+        # A diary or address entry has no alarm, repeat rule or priority (and cannot be completed).
         self._conn.execute(
             "UPDATE todos SET due_time = NULL, urgent = 0, repeat = 0, repeat_unit = 'day',"
-            " repeat_every = 1, repeat_from = NULL, repeat_at = NULL, last_alarm = NULL, priority = ?"
-            " WHERE diary = 1", (PRIORITY_NORMAL,))
+            " repeat_every = 1, repeat_from = NULL, repeat_at = NULL, last_alarm = NULL, priority = ?,"
+            " done = 0, done_date = NULL, done_at = NULL"
+            " WHERE diary = 1 OR address = 1", (PRIORITY_NORMAL,))
         self._conn.commit()
 
     @staticmethod
@@ -140,11 +149,11 @@ class TodoRepository:
         return unit, every, repeat_from or None, repeat_at or None
 
     @staticmethod
-    def _clean_diary(diary: bool, due_time: Optional[str], urgent: bool, repeat: bool,
+    def _clean_plain(plain: bool, due_time: Optional[str], urgent: bool, repeat: bool,
                      repeat_unit: str, repeat_every: int, repeat_from: Optional[str],
                      repeat_at: Optional[str], priority: int):
-        """A diary entry has no alarm (time), repeat rule or priority."""
-        if not diary:
+        """A diary or address entry has no alarm (time), repeat rule or priority."""
+        if not plain:
             return due_time, urgent, repeat, repeat_unit, repeat_every, repeat_from, repeat_at, priority
         return None, False, False, "day", 1, None, None, PRIORITY_NORMAL
 
@@ -175,6 +184,7 @@ class TodoRepository:
             row["repeat_from"],
             row["repeat_at"],
             bool(row["diary"]),
+            bool(row["address"]),
         )
 
     def list(self) -> List[Todo]:
@@ -216,24 +226,25 @@ class TodoRepository:
         repeat_from: Optional[str] = None,
         repeat_at: Optional[str] = None,
         diary: bool = False,
+        address: bool = False,
     ) -> Todo:
         title = self._clean_title(title)
         due_date, due_time = self._clean_due(due_date, due_time)
         repeat_unit, repeat_every, repeat_from, repeat_at = self._clean_repeat(
             repeat_unit, repeat_every, repeat_from, repeat_at)
         due_time, urgent, repeat, repeat_unit, repeat_every, repeat_from, repeat_at, priority = (
-            self._clean_diary(diary, due_time, urgent, repeat, repeat_unit, repeat_every,
+            self._clean_plain(diary or address, due_time, urgent, repeat, repeat_unit, repeat_every,
                               repeat_from, repeat_at, priority))
         created_at = datetime.now().isoformat(timespec="seconds")
         cur = self._conn.execute(
             "INSERT INTO todos (title, notes, created_at, due_date, due_time, urgent, location,"
             " images, repeat, priority, missed_days, carried, last_alarm, repeat_unit, repeat_every,"
-            " repeat_from, repeat_at, diary)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " repeat_from, repeat_at, diary, address)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (title, notes or "", created_at, due_date, due_time, 1 if urgent else 0,
              location or "", json.dumps(list(images)), 1 if repeat else 0,
              self._clean_priority(priority), max(0, int(missed_days)), 1 if carried else 0, due_time,
-             repeat_unit, repeat_every, repeat_from, repeat_at, 1 if diary else 0),
+             repeat_unit, repeat_every, repeat_from, repeat_at, 1 if diary else 0, 1 if address else 0),
         )
         self._conn.commit()
         return self.get(cur.lastrowid)
@@ -255,25 +266,30 @@ class TodoRepository:
         repeat_from: Optional[str] = None,
         repeat_at: Optional[str] = None,
         diary: bool = False,
+        address: bool = False,
     ) -> bool:
         title = self._clean_title(title)
+        # An address entry keeps its type: it cannot be turned back into a task (see Todo.address).
+        row = self._conn.execute("SELECT address FROM todos WHERE id = ?", (todo_id,)).fetchone()
+        address = address or bool(row is not None and row["address"])
         due_date, due_time = self._clean_due(due_date, due_time)
         repeat_unit, repeat_every, repeat_from, repeat_at = self._clean_repeat(
             repeat_unit, repeat_every, repeat_from, repeat_at)
         due_time, urgent, repeat, repeat_unit, repeat_every, repeat_from, repeat_at, priority = (
-            self._clean_diary(diary, due_time, urgent, repeat, repeat_unit, repeat_every,
+            self._clean_plain(diary or address, due_time, urgent, repeat, repeat_unit, repeat_every,
                               repeat_from, repeat_at, priority))
         cur = self._conn.execute(
             "UPDATE todos SET title = ?, notes = ?, due_date = ?, due_time = ?, urgent = ?,"
             " location = ?, images = ?, repeat = ?, priority = ?, last_alarm = COALESCE(?, last_alarm),"
-            " repeat_unit = ?, repeat_every = ?, repeat_from = ?, repeat_at = ?, diary = ?"
+            " repeat_unit = ?, repeat_every = ?, repeat_from = ?, repeat_at = ?, diary = ?, address = ?"
             " WHERE id = ?",
             (title, notes or "", due_date, due_time, 1 if urgent else 0, location or "",
              json.dumps(list(images)), 1 if repeat else 0, self._clean_priority(priority), due_time,
-             repeat_unit, repeat_every, repeat_from, repeat_at, 1 if diary else 0, todo_id),
+             repeat_unit, repeat_every, repeat_from, repeat_at, 1 if diary else 0, 1 if address else 0,
+             todo_id),
         )
-        if diary:
-            # A diary entry cannot be completed and keeps no alarm.
+        if diary or address:
+            # A diary or address entry cannot be completed and keeps no alarm.
             self._conn.execute(
                 "UPDATE todos SET done = 0, done_date = NULL, done_at = NULL, last_alarm = NULL"
                 " WHERE id = ?", (todo_id,))
@@ -290,9 +306,10 @@ class TodoRepository:
         """
         now = datetime.now().strftime("%Y-%m-%d %H:%M")
         if done:
-            row = self._conn.execute("SELECT diary FROM todos WHERE id = ?", (todo_id,)).fetchone()
-            if row is not None and row["diary"]:
-                return False  # a diary entry cannot be completed
+            row = self._conn.execute("SELECT diary, address FROM todos WHERE id = ?",
+                                     (todo_id,)).fetchone()
+            if row is not None and (row["diary"] or row["address"]):
+                return False  # a diary or address entry cannot be completed
             cur = self._conn.execute(
                 "UPDATE todos SET done = 1, done_date = ?, done_at = ? WHERE id = ?",
                 ((today or date.today()).isoformat(), done_at or now, todo_id),

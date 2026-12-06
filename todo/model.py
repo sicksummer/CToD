@@ -20,7 +20,7 @@ from .storage import PRIORITY_NORMAL, REPEAT_LIMITS, Todo, TodoRepository
 
 # Keys used by QML for a todo's editable fields (see get()/save()).
 _FIELDS = ("title", "notes", "dueDate", "dueTime", "urgent", "repeat", "repeatUnit", "repeatEvery", "priority",
-           "location", "images", "diary")
+           "location", "images", "diary", "address")
 # Repeat units that run on a fixed schedule within the day (see TodoListModel.roll_repeats).
 SHORT_UNITS = ("minute", "hour")
 _STAMP = "%Y-%m-%d %H:%M"
@@ -152,10 +152,13 @@ class TodoListModel(QAbstractListModel):
     RepeatEveryRole = Qt.UserRole + 22
     RepeatAtRole = Qt.UserRole + 23
     DiaryRole = Qt.UserRole + 24
+    AddressRole = Qt.UserRole + 25
 
     dueDaysChanged = Signal()
     trashChanged = Signal()
     testModeChanged = Signal()
+    # The todos (or their data) changed: see revision and dayCounts.
+    revisionChanged = Signal()
 
     def __init__(self, repo: TodoRepository, images: Optional[ImageStore] = None, parent=None):
         super().__init__(parent)
@@ -163,11 +166,13 @@ class TodoListModel(QAbstractListModel):
         self._images = images
         self._items = repo.list()
         self._today = date.today()
+        self._revision = 0
         # Test mode (About -> tap the version 5 times): todos on earlier days can be added and
         # completed ones there changed or reopened. Not saved: every start is in normal mode.
         self._test_mode = False
         for signal in (self.rowsInserted, self.rowsRemoved, self.dataChanged, self.modelReset):
             signal.connect(self.dueDaysChanged)
+            signal.connect(self._bump_revision)
 
     def _get_test_mode(self) -> bool:
         return self._test_mode
@@ -179,12 +184,34 @@ class TodoListModel(QAbstractListModel):
 
     testMode = Property(bool, _get_test_mode, _set_test_mode, notify=testModeChanged)
 
+    def _bump_revision(self, *_args) -> None:
+        self._revision += 1
+        self.revisionChanged.emit()
+
+    def _get_revision(self) -> int:
+        return self._revision
+
+    # Changes with every edit of a todo: a QML binding that reads an @Slot result through it is
+    # evaluated again (see dayCounts).
+    revision = Property(int, _get_revision, notify=revisionChanged)
+
+    @Slot(str, result="QVariantMap")
+    def dayCounts(self, day):
+        """Tasks on `day` ("YYYY-MM-DD"): how many there are ("total") and how many are done
+        ("done"). Diary and address entries are not tasks."""
+        total = done = 0
+        for item in self._items:
+            if item.due_date == day and not item.plain:
+                total += 1
+                done += 1 if item.done else 0
+        return {"total": total, "done": done}
+
     def _get_due_days(self) -> Dict[str, bool]:
         """"YYYY-MM-DD" of every day with todos -> whether all of that day's todos are done.
-        Diary entries are not tasks, so they do not count (see diaryDays)."""
+        Diary and address entries are not tasks, so they do not count (see diaryDays)."""
         days: Dict[str, bool] = {}
         for item in self._items:
-            if item.due_date and not item.diary:
+            if item.due_date and not item.plain:
                 days[item.due_date] = days.get(item.due_date, True) and item.done
         return days
 
@@ -252,6 +279,8 @@ class TodoListModel(QAbstractListModel):
             return item.repeat_at or ""
         if role == self.DiaryRole:
             return item.diary
+        if role == self.AddressRole:
+            return item.address
         return None
 
     def roleNames(self):
@@ -280,6 +309,7 @@ class TodoListModel(QAbstractListModel):
             self.RepeatEveryRole: QByteArray(b"repeatEvery"),
             self.RepeatAtRole: QByteArray(b"repeatAt"),
             self.DiaryRole: QByteArray(b"diary"),
+            self.AddressRole: QByteArray(b"address"),
         }
 
     def _image_urls(self, todo: Todo) -> List[str]:
@@ -358,6 +388,7 @@ class TodoListModel(QAbstractListModel):
             "location": t.location,
             "images": self._image_urls(t),
             "diary": t.diary,
+            "address": t.address,
         }
 
     def _store_images(self, urls) -> Tuple[List[str], List[str], List[int]]:
@@ -406,6 +437,7 @@ class TodoListModel(QAbstractListModel):
             "location": (values["location"] or "").strip(),
             "images": names,
             "diary": bool(values["diary"]),
+            "address": bool(values["address"]),
         }
         if fields["repeat_unit"] == "year":
             fields["repeat_every"] = 1
@@ -479,7 +511,7 @@ class TodoListModel(QAbstractListModel):
         fields = dict(due_date=t.due_date, due_time=t.due_time, urgent=t.urgent, location=t.location,
                       images=t.images, repeat=t.repeat, priority=t.priority, repeat_unit=t.repeat_unit,
                       repeat_every=t.repeat_every, repeat_from=t.repeat_from, repeat_at=t.repeat_at,
-                      diary=t.diary)
+                      diary=t.diary, address=t.address)
         fields.update(changes)
         if schedule:
             fields = self._with_schedule(t, fields, start)
@@ -547,7 +579,7 @@ class TodoListModel(QAbstractListModel):
         fields = self._with_schedule(None, dict(
             due_date=day, due_time=due_time, urgent=t.urgent, location=t.location, images=names,
             repeat=t.repeat, priority=t.priority, repeat_unit=t.repeat_unit, repeat_every=t.repeat_every,
-            diary=t.diary))
+            diary=t.diary, address=t.address))
         copy = self.add(t.title, notes, **fields)
         if copy is None:
             self._delete_images(names)
@@ -576,8 +608,8 @@ class TodoListModel(QAbstractListModel):
         row = self._row_of(todo_id)
         if row < 0:
             return False
-        if self._items[row].diary and done:
-            return False  # a diary entry cannot be completed
+        if self._items[row].plain and done:
+            return False  # a diary or address entry cannot be completed
         if self._items[row].done == bool(done):
             return True  # nothing to change; keeps the completion / reopening time
         if self._locked(self._items[row]):
@@ -688,7 +720,7 @@ class TodoListModel(QAbstractListModel):
                         due_time=item.due_time if day == item.due_date else None,
                         urgent=item.urgent, location=item.location, images=names,
                         priority=item.priority, missed_days=item.missed_days, carried=not done,
-                        diary=item.diary)
+                        diary=item.diary, address=item.address)
         if copy is None:
             self._delete_images(names)
         elif done:
@@ -797,13 +829,17 @@ class TodoFilterModel(QSortFilterProxyModel):
     """Todos of one day (date "YYYY-MM-DD"), or all todos for "" (without carried-over days);
     completed ones only with showCompleted. sortMode: "created" (oldest first) or "priority"
     (urgent first, then by creation); sortReversed turns the order of the mode around (newest
-    first / least urgent first; todos of the same priority stay oldest first)."""
+    first / least urgent first; todos of the same priority stay oldest first).
+
+    addressView: the address view, which lists every address entry whatever its day (and nothing
+    else); everywhere else address entries stay hidden, since they are not tasks."""
 
     showCompletedChanged = Signal()
     dateChanged = Signal()
     sortModeChanged = Signal()
     sortReversedChanged = Signal()
     timeFilterChanged = Signal()
+    addressViewChanged = Signal()
 
     SORT_MODES = ("created", "priority")
     # "" (all), "today", "earlier", "future" (by the todo's day), "delayed" (put off at least a day)
@@ -817,6 +853,7 @@ class TodoFilterModel(QSortFilterProxyModel):
         self._sort_mode = "created"
         self._sort_reversed = False
         self._time_filter = ""
+        self._address_view = False
         self.setSourceModel(source)
         self.setSortRole(TodoListModel.IdRole)
         self.sort(0)
@@ -896,6 +933,18 @@ class TodoFilterModel(QSortFilterProxyModel):
 
     timeFilter = Property(str, _get_time_filter, _set_time_filter, notify=timeFilterChanged)
 
+    def _get_address_view(self) -> bool:
+        return self._address_view
+
+    def _set_address_view(self, value: bool) -> None:
+        value = bool(value)
+        if value == self._address_view:
+            return
+        self._refilter(lambda: setattr(self, "_address_view", value))
+        self.addressViewChanged.emit()
+
+    addressView = Property(bool, _get_address_view, _set_address_view, notify=addressViewChanged)
+
     def _accepts_time(self, index) -> bool:
         source = self.sourceModel()
         if self._time_filter == "diary":
@@ -924,6 +973,12 @@ class TodoFilterModel(QSortFilterProxyModel):
         source = self.sourceModel()
         index = source.index(source_row, 0, source_parent)
         diary = source.data(index, TodoListModel.DiaryRole)
+        if self._address_view:
+            # The address view lists every address entry, whatever its day (the filter menu does
+            # not apply there).
+            return bool(source.data(index, TodoListModel.AddressRole))
+        if source.data(index, TodoListModel.AddressRole):
+            return False  # address entries have a view of their own
         if self._date:
             if source.data(index, TodoListModel.DueDateRole) != self._date:
                 return False

@@ -6,6 +6,7 @@ import QtQuick.Controls as QQC
 import QtQuick.Controls.Material
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import QtQuick.Window
 
 // Details sheet for adding (todoId < 0) or editing a todo: ✕ cancels, ✓ saves.
 Page {
@@ -24,6 +25,8 @@ Page {
     property int todoId: -1
     // Due date ("YYYY-MM-DD") of a new todo, e.g. the day selected in the date view.
     property string defaultDate: ""
+    // New todos added from the address view are address entries.
+    property bool defaultAddress: false
 
     signal closeRequested()
     signal imageRequested(string url)
@@ -61,11 +64,34 @@ Page {
     property int priority: 1
     property bool hasLocation: false
     property string locationText: ""
+    // The location field is always there for an address entry (it stands for a place, so it always
+    // has one and shows no switch), otherwise only when the Location switch is on.
+    readonly property bool locationShown: address || hasLocation
     // A diary entry: like a todo, but it cannot be completed.
     property bool diary: false
+    // An address entry: a place; like a diary it cannot be completed.
+    property bool address: false
+    // A diary or address entry: a record rather than a task, so it has no alarm, repeat rule or
+    // priority.
+    readonly property bool plain: diary || address
 
     property bool timeExpanded: false
     property var initialData: ({})
+
+    // How much of the page the on-screen keyboard covers (0 when it is closed). Android reports the
+    // keyboard rectangle in physical pixels, while items are laid out in logical ones, and it may
+    // leave out the keyboard's own toolbar above the keys: keep extra room for that.
+    readonly property real keyboardOverlap: {
+        // qmllint disable missing-property
+        const keyboard = Qt.inputMethod.keyboardRectangle
+        const shown = Qt.inputMethod.visible
+        // qmllint enable missing-property
+        if (!shown || keyboard.height <= 0)
+            return 0
+        const scale = Qt.platform.os === "android" ? Screen.devicePixelRatio : 1
+        const headroom = Qt.platform.os === "android" ? 80 : 0
+        return Math.max(0, height - keyboard.y / scale) + headroom
+    }
 
     readonly property bool canSave: titleText.trim().length > 0 && !alarmInvalid
                                     && !(repeat && !repeatEditor.valid) && !readOnly
@@ -86,16 +112,17 @@ Page {
             title: titleText.trim(),
             notes: notesText,
             dueDate: hasDate ? isoDate(selectedDate) : "",
-            dueTime: hasDate && hasTime && !diary ? pad(hour) + ":" + pad(minute) : "",
+            dueTime: hasDate && hasTime && !plain ? pad(hour) + ":" + pad(minute) : "",
             urgent: false,
-            repeat: repeat && !diary,
+            repeat: repeat && !plain,
             repeatUnit: repeatUnit,
             repeatEvery: repeatEvery,
-            repeatStart: repeat && !diary ? repeatEditor.start : "",
-            priority: diary ? 1 : priority,
-            location: hasLocation ? locationText.trim() : "",
+            repeatStart: repeat && !plain ? repeatEditor.start : "",
+            priority: plain ? 1 : priority,
+            location: locationShown ? locationText.trim() : "",
             images: images.slice(),
-            diary: diary
+            diary: diary,
+            address: address
         }
     }
 
@@ -153,10 +180,14 @@ Page {
             locationText = t.location
             hasLocation = t.location !== ""
             diary = t.diary
+            address = t.address
         } else {
             hasDate = true
             selectedDate = defaultDate !== "" ? new Date(defaultDate + "T00:00:00") : new Date()
             repeatEditor.setStart("", isoDate(selectedDate))
+            address = defaultAddress
+            // A new address entry asks for its place: the location field starts open.
+            hasLocation = defaultAddress
         }
         notesLoaded = true
         syncNotes()
@@ -222,6 +253,54 @@ Page {
 
     function setRepeat(on) {
         repeat = on
+    }
+
+    // The text control that has (or last had) focus: the page is scrolled to keep it above the
+    // on-screen keyboard.
+    property var typingItem: null
+
+    function scrollToFocus(item) {
+        if (item)
+            typingItem = item
+        else
+            item = typingItem
+        if (!item || page.keyboardOverlap <= 0 || flick.height <= 0)
+            return
+        const top = item.mapToItem(flick.contentItem, 0, 0).y
+        const bottom = top + item.height + 12
+        const visibleBottom = flick.contentY + flick.height - page.keyboardOverlap
+        if (bottom > visibleBottom) {
+            flick.contentY = Math.min(bottom + page.keyboardOverlap - flick.height,
+                                      Math.max(0, flick.contentHeight - flick.height))
+        } else if (top < flick.contentY + 8) {
+            flick.contentY = Math.max(0, top - 12)
+        }
+    }
+
+    // The keyboard may report its size once it is fully up.
+    onKeyboardOverlapChanged: scrollFocusTimer.restart()
+
+    Timer {
+        id: scrollFocusTimer
+        interval: 200
+        onTriggered: page.scrollToFocus()
+    }
+
+    // Diary and address entries drop what such a record cannot have; the rows for these are hidden
+    // while it is on. An address entry stands for a place, so it opens the location field.
+    function setPlain(on, kind) {
+        const asDiary = kind === "diary" && on
+        const asAddress = kind === "address" && on
+        diary = asDiary
+        address = asAddress
+        if (asAddress)
+            hasLocation = true
+        if (!asDiary && !asAddress)
+            return
+        hasTime = false
+        timeExpanded = false
+        repeat = false
+        priority = 1
     }
 
     function repeatSummary() {
@@ -365,7 +444,10 @@ Page {
     Flickable {
         id: flick
         anchors.fill: parent
-        contentHeight: column.implicitHeight + 32
+        // The on-screen keyboard covers the bottom of the page instead of resizing it, so the page
+        // gets that much more content to scroll: everything below (the notes image button, the
+        // location row, …) can be brought above the keyboard.
+        contentHeight: column.implicitHeight + 32 + page.keyboardOverlap
         clip: true
         boundsBehavior: Flickable.StopAtBounds
 
@@ -374,6 +456,9 @@ Page {
             x: 16
             width: flick.width - 32
             spacing: 6
+            // Rows appearing or growing (a switch opened, notes typed) move the field being typed in:
+            // scroll again once the layout has caught up.
+            onImplicitHeightChanged: if (page.keyboardOverlap > 0) scrollFocusTimer.restart()
 
             Label {
                 objectName: "lockedHint"
@@ -399,6 +484,7 @@ Page {
                         objectName: "titleField"
                         text: page.titleText
                         onTextEdited: page.titleText = text
+                        onActiveFocusChanged: if (activeFocus) page.scrollToFocus(titleField)
                         font.pixelSize: 22
                         font.bold: true
                         leftPadding: 16
@@ -421,25 +507,36 @@ Page {
                 }
 
                 Card {
+                    objectName: "typeRowCard"
                     enabled: !page.readOnly
+                    // An address entry keeps its type, so it shows no switch at all (a new one from
+                    // the address view is already an address entry, and opening the switch on a
+                    // normal task hides it right away).
+                    visible: !page.address
                     Layout.topMargin: 18
 
                     ToggleRow {
                         objectName: "diaryRow"
-                        text: qsTr("Diary")
+                        text: qsTr("Diary Event Type")
                         subtitle: qsTr("A diary entry cannot be completed and has no alarm, repeat or priority")
                         on: page.diary
-                        onSwitched: function(on) {
-                            page.diary = on
-                            if (!on)
-                                return
-                            // Drop what a diary cannot have (the rows are hidden while it is on).
-                            page.hasTime = false
-                            page.timeExpanded = false
-                            page.repeat = false
-                            page.priority = 1
-                        }
-                        onClicked: page.diary = !page.diary
+                        onSwitched: function(on) { page.setPlain(on, "diary") }
+                        onClicked: page.setPlain(!page.diary, "diary")
+                    }
+
+                    // Only between the two switches: a diary entry has no Address one.
+                    Separator {
+                        visible: !page.plain
+                    }
+
+                    ToggleRow {
+                        objectName: "addressRow"
+                        visible: !page.diary
+                        text: qsTr("Address Event Type")
+                        subtitle: qsTr("An address entry cannot be completed and has no alarm, repeat or priority")
+                        on: page.address
+                        onSwitched: function(on) { page.setPlain(on, "address") }
+                        onClicked: page.setPlain(!page.address, "address")
                     }
                 }
 
@@ -454,6 +551,7 @@ Page {
                         // Plain text plus inline images, inserted and read back by notesEditor.
                         textFormat: TextEdit.PlainText
                         onTextChanged: page.syncNotes()
+                        onActiveFocusChanged: if (activeFocus) page.scrollToFocus(notesArea)
                         wrapMode: TextEdit.Wrap
                         leftPadding: 16
                         rightPadding: 16
@@ -518,14 +616,14 @@ Page {
                     }
                 }
 
-                // A diary entry has no alarm, repeat rule or priority.
+                // A diary or address entry has no alarm, repeat rule or priority.
                 SectionHeader {
                     text: qsTr("Alarm")
-                    visible: !page.diary
+                    visible: !page.plain
                 }
                 Card {
                     enabled: !page.readOnly
-                    visible: !page.diary
+                    visible: !page.plain
                     ToggleRow {
                         objectName: "alarmRow"
                         text: qsTr("Alarm")
@@ -556,7 +654,7 @@ Page {
                 }
                 Label {
                     objectName: "alarmPassedLabel"
-                    visible: !page.diary && page.alarmInvalid
+                    visible: !page.plain && page.alarmInvalid
                     text: qsTr("This time has already passed")
                     color: "#FF3B30"
                     font.pixelSize: 12
@@ -565,7 +663,7 @@ Page {
 
                 Card {
                     enabled: !page.readOnly
-                    visible: !page.diary
+                    visible: !page.plain
                     Layout.topMargin: 18
 
                     ToggleRow {
@@ -593,11 +691,11 @@ Page {
 
                 SectionHeader {
                     text: qsTr("Priority")
-                    visible: !page.diary
+                    visible: !page.plain
                 }
                 Card {
                     enabled: !page.readOnly
-                    visible: !page.diary
+                    visible: !page.plain
                     RowLayout {
                         spacing: 8
                         Layout.fillWidth: true
@@ -640,15 +738,18 @@ Page {
                     enabled: !page.readOnly
                     Layout.topMargin: 18
 
+                    // An address entry always has a place, so it shows no Location switch: the field
+                    // is always there instead.
                     ToggleRow {
                         objectName: "locationRow"
+                        visible: !page.address
                         text: qsTr("Location")
                         on: page.hasLocation
                         onSwitched: function(on) { page.hasLocation = on }
                         onClicked: page.hasLocation = !page.hasLocation
                     }
                     RowLayout {
-                        visible: page.hasLocation
+                        visible: page.locationShown
                         spacing: 0
                         Layout.fillWidth: true
                         Layout.bottomMargin: 6
@@ -659,6 +760,7 @@ Page {
                             objectName: "locationField"
                             text: page.locationText
                             onTextEdited: page.locationText = text
+                            onActiveFocusChanged: if (activeFocus) page.scrollToFocus(locationField)
                             leftPadding: 16
                             rightPadding: 8
                             background: Item {}
@@ -766,3 +868,4 @@ Page {
         }
     }
 }
+

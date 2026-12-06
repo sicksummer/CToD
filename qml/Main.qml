@@ -10,6 +10,8 @@ ApplicationWindow {
     required property var todoModel
     required property var todoFilter
     required property var dayFilter
+    // The address view's todos (address entries only).
+    required property var addressFilter
     required property var languageManager
     required property var notesEditor
     property var locationService: null
@@ -39,9 +41,11 @@ ApplicationWindow {
 
     Material.accent: "#007AFF"
 
-    // defaultDate ("YYYY-MM-DD" or "") is the due date of a new todo.
-    function openDetail(todoId, defaultDate) {
-        stack.push(detailComponent, { todoId: todoId, defaultDate: defaultDate || "" })
+    // defaultDate ("YYYY-MM-DD" or "") is the due date of a new todo; address: a new address entry
+    // (added from the address view).
+    function openDetail(todoId, defaultDate, address) {
+        stack.push(detailComponent, { todoId: todoId, defaultDate: defaultDate || "",
+                                      defaultAddress: address === true })
     }
 
     function showFromTray() {
@@ -169,13 +173,14 @@ ApplicationWindow {
             todoModel: root.todoModel
             todoFilter: root.todoFilter
             dayFilter: root.dayFilter
+            addressFilter: root.addressFilter
             languageManager: root.languageManager
             amapService: root.amapService
             preferences: root.preferences
             lunarCalendar: root.lunarCalendar
             appInfo: root.appInfo
             onOpenRequested: function(todoId) { root.openDetail(todoId) }
-            onNewRequested: function(date) { root.openDetail(-1, date) }
+            onNewRequested: function(date, address) { root.openDetail(-1, date, address) }
             onImageRequested: function(url) { imageViewer.show(url) }
             onTrashRequested: stack.push(trashComponent)
         }

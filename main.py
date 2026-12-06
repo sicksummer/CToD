@@ -93,11 +93,14 @@ def main() -> int:
     # Date view: the selected day's todos, completed ones included until hidden from the menu.
     day_filter = TodoFilterModel(model)
     day_filter.showCompleted = True
+    # Address view: the address entries, which no other view shows.
+    address_filter = TodoFilterModel(model)
+    address_filter.addressView = True
     trash = TrashModel(model, repo)
     preferences = Preferences(QSettings())
 
     def apply_sort_mode():
-        for proxy in (todo_filter, day_filter):
+        for proxy in (todo_filter, day_filter, address_filter):
             proxy.sortMode = preferences.sortMode
             proxy.sortReversed = preferences.sortReversed
 
@@ -135,7 +138,8 @@ def main() -> int:
     tray = sys.platform == "win32"
     app.setQuitOnLastWindowClosed(not tray)
     engine.setInitialProperties(
-        {"todoModel": model, "todoFilter": todo_filter, "dayFilter": day_filter, "trashModel": trash,
+        {"todoModel": model, "todoFilter": todo_filter, "dayFilter": day_filter,
+         "addressFilter": address_filter, "trashModel": trash,
          "preferences": preferences,
          "languageManager": languages,
          "locationService": location, "imagePaster": image_paster, "notesEditor": notes_editor,

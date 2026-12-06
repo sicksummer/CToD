@@ -307,7 +307,9 @@ EOF
 # (extra_manifest_xml ends up inside <manifest>, extra_manifest_application_arguments only adds
 # attributes) and it resets its own checkout on every run, so the reminder components are added to
 # the generated manifest afterwards and gradle is run again on the result (incremental, well under
-# a minute).
+# a minute). The main activity also gets android:windowSoftInputMode="adjustResize": without it the
+# window is shifted up for the keyboard (adjustPan), which pushes the page header under the status
+# bar.
 add_reminder_receiver() {
     local android_arch="$ARCH"
     if [[ "$android_arch" == aarch64 ]]; then
@@ -371,25 +373,41 @@ existing = re.compile(
     re.S)
 root = Path(sys.argv[1])
 changed = False
+# The keyboard resizes the window instead of shifting it up (adjustPan would move the page header
+# under the status bar when a field near the bottom gets the focus).
+activity = re.compile(r'<activity[^>]*android:name="org\.ctod\.ctod\.CtodActivity"[^>]*>')
+
+
+def fix_activity(match):
+    tag = match.group(0)
+    if "windowSoftInputMode" in tag:
+        return tag
+    if tag.rstrip().endswith("/>"):
+        return tag.rstrip()[:-2].rstrip() + ' android:windowSoftInputMode="adjustResize" />'
+    return tag.rstrip()[:-1].rstrip() + ' android:windowSoftInputMode="adjustResize">'
+
+
 for name in ("AndroidManifest.xml", "src/main/AndroidManifest.xml"):
     path = root / name
-    text = path.read_text(encoding="utf-8")
-    text = existing.sub("", text)
-    if components in text:
-        continue
-    index = text.rfind("</application>")
-    if index < 0:
-        sys.exit(f"no </application> in {path}")
-    path.write_text(text[:index] + components + text[index:], encoding="utf-8")
-    changed = True
+    original = path.read_text(encoding="utf-8")
+    text = existing.sub("", original)
+    text = activity.sub(fix_activity, text)
+    if components not in text:
+        index = text.rfind("</application>")
+        if index < 0:
+            sys.exit(f"no </application> in {path}")
+        text = text[:index] + components + text[index:]
+    if text != original:
+        path.write_text(text, encoding="utf-8")
+        changed = True
 print("changed" if changed else "unchanged")
 EOF
-)" || die "cannot add the reminder components to the manifest"
+)" || die "cannot patch the Android manifest"
     if [[ "$changed" != changed ]]; then
         return
     fi
 
-    echo "==> Adding the reminder receiver and ringing service, repackaging"
+    echo "==> Patching the manifest (reminder components, keyboard resize), repackaging"
     local task=assembleDebug ext=apk
     if [[ "$ANDROID_MODE" == release ]]; then
         task=bundleRelease ext=aab
