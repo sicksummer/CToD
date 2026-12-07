@@ -40,6 +40,7 @@ SwipeDelegate {
     // "YYYY-MM-DD HH:MM" an uncompleted todo was reopened after being completed, else "".
     required property string reopenedAt
     required property string createdAt  // "YYYY-MM-DD HH:MM"
+    required property int index          // row in the view
 
     // When completed items are hidden, keep the filled circle visible briefly before hiding the row.
     property bool hideWhenDone: true
@@ -207,36 +208,88 @@ SwipeDelegate {
     property bool reorderable: false
     property bool dragging: false
     property int dragId: -1
+    // Pointer position while dragging, in the list's coordinates (the list may scroll under it).
     property real dragY: 0
+    property var dragView: null
 
     readonly property var listView: ListView.view
     readonly property bool dragged: delegate.dragging && delegate.todoId === delegate.dragId
+    // Above the rows sliding out of its way.
+    z: dragged ? 1 : 0
 
     // A DragHandler cannot start after the press has begun, so the row tracks the pointer with a
     // MouseArea below its content (labels do not take presses; the buttons and the icons do).
-    function startDrag() {
+    function startDrag(mouse) {
         const view = delegate.listView
         if (!delegate.reorderable || !view || !view.model || view.draggingId >= 0)
             return
+        delegate.swipe.close()
+        dragView = view
         dragId = delegate.todoId
+        dragY = dragArea.mapToItem(view, mouse.x, mouse.y).y
         dragging = true
         view.draggingId = dragId
         view.interactive = false  // the list must not scroll while the row is dragged
     }
 
     function dragTo(mouse) {
-        if (!dragging)
+        if (!dragging || !dragView)
             return
-        const view = delegate.listView
-        const point = delegate.mapToItem(view.contentItem, mouse.x, mouse.y)
-        dragY = point.y
-        if (point.y < 48)
-            view.contentY = Math.max(0, view.contentY - 20)
-        else if (point.y > view.height - 48)
-            view.contentY = Math.min(Math.max(0, view.contentHeight - view.height), view.contentY + 20)
-        const row = view.indexAt(view.width / 2, point.y)
-        if (row >= 0)
-            view.model.moveTodoToRow(dragId, row)
+        dragY = dragArea.mapToItem(dragView, mouse.x, mouse.y).y
+        reorder()
+    }
+
+    // Edge zone of the list in which a dragged row scrolls it, faster closer to the edge.
+    readonly property real scrollZone: 56
+
+    function edgeScroll() {
+        const view = dragView
+        if (!view)
+            return false
+        let step = 0
+        if (dragY < scrollZone)
+            step = -Math.min(1, (scrollZone - dragY) / scrollZone) * 14
+        else if (dragY > view.height - scrollZone)
+            step = Math.min(1, (dragY - view.height + scrollZone) / scrollZone) * 14
+        if (step === 0)
+            return false
+        const top = view.originY - view.topMargin
+        const bottom = Math.max(top, view.originY + view.contentHeight + view.bottomMargin - view.height)
+        const contentY = Math.max(top, Math.min(bottom, view.contentY + step))
+        if (contentY === view.contentY)
+            return false
+        view.contentY = contentY
+        return true
+    }
+
+    // Moves the dragged todo to the row under the pointer. Rows of different heights: it only
+    // swaps once the pointer would still be on it afterwards, so it does not flip back and forth.
+    function reorder() {
+        const view = dragView
+        if (!view || view.count === 0)
+            return
+        const y = view.mapToItem(view.contentItem, 0, dragY).y
+        let row = view.indexAt(view.width / 2, y)
+        if (row < 0) {
+            const first = view.itemAtIndex(0)
+            const last = view.itemAtIndex(view.count - 1)
+            if (last && y >= last.y + last.height)
+                row = view.count - 1
+            else if (first && y < first.y)
+                row = 0
+            else
+                return  // between rows (spacing)
+        }
+        if (row === delegate.index)
+            return
+        const target = view.itemAtIndex(row)
+        if (target) {
+            if (row > delegate.index && y < target.y + target.height - delegate.height)
+                return
+            if (row < delegate.index && y >= target.y + delegate.height)
+                return
+        }
+        view.model.moveTodoToRow(dragId, row)
     }
 
     function endDrag() {
@@ -244,12 +297,28 @@ SwipeDelegate {
             return
         dragging = false
         dragId = -1
-        const view = delegate.listView
+        const view = dragView
+        dragView = null
         if (view) {
             view.draggingId = -1
             view.interactive = true
         }
     }
+
+    // While dragging: scrolls the list when the pointer is held near its top or bottom edge, and
+    // keeps moving the row under the pointer as rows scroll by or finish sliding.
+    Timer {
+        interval: 16
+        repeat: true
+        running: delegate.dragging
+        onTriggered: {
+            delegate.edgeScroll()
+            delegate.reorder()
+        }
+    }
+
+    // The row may go away while it is dragged (deleted, or moved to another day at midnight).
+    Component.onDestruction: endDrag()
 
     Timer {
         id: hideTimer
@@ -345,24 +414,38 @@ SwipeDelegate {
                 property real pressX: 0
                 property real pressY: 0
                 property bool swiping: false
+                // The pointer went further than a tap allows: releasing it is not a click.
+                property bool moved: false
+                // Once a row is picked up, the list (or the swipe) must not take the drag over.
+                preventStealing: delegate.dragging
+                // Same long press on every platform (their defaults differ, e.g. 800 ms on Windows).
+                pressAndHoldInterval: 500
 
                 onPressed: (mouse) => {
                     pressX = mouse.x
                     pressY = mouse.y
                     swiping = false
+                    moved = false
                 }
-                onPressAndHold: delegate.startDrag()
+                onPressAndHold: (mouse) => {
+                    // Only when held still: not at the end of a swipe or another gesture.
+                    if (!moved)
+                        delegate.startDrag(mouse)
+                }
                 onPositionChanged: (mouse) => {
                     if (delegate.dragging) {
                         delegate.dragTo(mouse)
                         return
                     }
+                    const dx = mouse.x - pressX
+                    const dy = mouse.y - pressY
+                    const drift = Application.styleHints.startDragDistance
+                    if (Math.abs(dx) > drift || Math.abs(dy) > drift)
+                        moved = true
                     // The swipe actions: the press never reaches SwipeDelegate's own swipe (this
                     // MouseArea takes it), so a sideways drag opens or closes them here.
                     if (swiping || !delegate.swipe.enabled)
                         return
-                    const dx = mouse.x - pressX
-                    const dy = mouse.y - pressY
                     if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) {
                         swiping = true
                         if (dx < 0)
@@ -380,6 +463,8 @@ SwipeDelegate {
                     delegate.endDrag()
                 }
                 onClicked: {
+                    if (moved)
+                        return
                     if (delegate.swipe.position !== 0) {
                         delegate.swipe.close()
                     } else if (!delegate.onButton(doneButton) && !delegate.onButton(iconButtons)) {
@@ -557,44 +642,57 @@ SwipeDelegate {
         }
     }
 
+    // The actions show only in the strip the row has uncovered: the row's background is
+    // transparent, so while it slides back (e.g. dragged right from the buttons) its icons would
+    // otherwise be drawn over them. The item keeps its full width, which sets the swipe distance.
     swipe.right: Item {
         x: delegate.width - width
         width: actions.width + 8
         height: delegate.height
 
-        Row {
-            id: actions
+        Item {
+            objectName: "swipeActionsClip"
+            anchors.right: parent.right
+            width: Math.max(0, Math.min(1, -delegate.swipe.position)) * parent.width
             height: parent.height
-            spacing: 6
+            clip: true
 
-            // A locked todo opens read-only ("View") and can be copied instead.
-            SwipeAction {
-                labelName: "editAction"
-                text: delegate.locked ? qsTr("View") : qsTr("Edit")
-                baseColor: delegate.locked ? "#8E8E93" : "#007AFF"
-                pressedColor: delegate.locked ? "#636366" : "#0062CC"
-                onTriggered: {
-                    delegate.swipe.close()
-                    delegate.editRequested()
+            Row {
+                id: actions
+                anchors.right: parent.right
+                anchors.rightMargin: 8
+                height: parent.height
+                spacing: 6
+
+                // A locked todo opens read-only ("View") and can be copied instead.
+                SwipeAction {
+                    labelName: "editAction"
+                    text: delegate.locked ? qsTr("View") : qsTr("Edit")
+                    baseColor: delegate.locked ? "#8E8E93" : "#007AFF"
+                    pressedColor: delegate.locked ? "#636366" : "#0062CC"
+                    onTriggered: {
+                        delegate.swipe.close()
+                        delegate.editRequested()
+                    }
                 }
-            }
-            SwipeAction {
-                labelName: "copyAction"
-                visible: delegate.locked
-                text: qsTr("Copy")
-                baseColor: "#34C759"
-                pressedColor: "#248A3D"
-                onTriggered: {
-                    delegate.swipe.close()
-                    delegate.copyRequested()
+                SwipeAction {
+                    labelName: "copyAction"
+                    visible: delegate.locked
+                    text: qsTr("Copy")
+                    baseColor: "#34C759"
+                    pressedColor: "#248A3D"
+                    onTriggered: {
+                        delegate.swipe.close()
+                        delegate.copyRequested()
+                    }
                 }
-            }
-            SwipeAction {
-                labelName: "deleteAction"
-                text: qsTr("Delete")
-                baseColor: "#FF3B30"
-                pressedColor: "#D70015"
-                onTriggered: delegate.deleteRequested()
+                SwipeAction {
+                    labelName: "deleteAction"
+                    text: qsTr("Delete")
+                    baseColor: "#FF3B30"
+                    pressedColor: "#D70015"
+                    onTriggered: delegate.deleteRequested()
+                }
             }
         }
     }

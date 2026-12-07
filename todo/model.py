@@ -1,3 +1,4 @@
+import bisect
 import html
 import re
 from datetime import date, datetime, timedelta
@@ -6,9 +7,9 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from PySide6.QtCore import (
     Property,
     QAbstractListModel,
+    QAbstractProxyModel,
     QByteArray,
     QModelIndex,
-    QSortFilterProxyModel,
     Qt,
     Signal,
     Slot,
@@ -850,41 +851,175 @@ class TrashModel(QAbstractListModel):
         }
 
 
-class TodoFilterModel(QSortFilterProxyModel):
+class TodoFilterModel(QAbstractProxyModel):
     """Todos of one day (date "YYYY-MM-DD"), or all todos for "" (without carried-over days);
     completed ones only with showCompleted. The order is the manual one (drag and drop, see
     TodoListModel.move_row).
 
     addressView: the address view, which lists every address entry whatever its day (and nothing
-    else); everywhere else address entries stay hidden, since they are not tasks."""
+    else); everywhere else address entries stay hidden, since they are not tasks.
+
+    filters (the ••• -> Filter menu, list view): conditions from FILTERS; a todo is shown when it
+    meets any of them, or all of them with matchAll. No conditions: everything.
+
+    A flat filter instead of a QSortFilterProxyModel: that one passes a moved row on as a layout
+    change, which makes QML views recreate every row (and drop the row being dragged); here a
+    moved row stays a moved row, so the views keep their rows and animate the move."""
 
     showCompletedChanged = Signal()
     dateChanged = Signal()
-    timeFilterChanged = Signal()
+    filtersChanged = Signal()
+    matchAllChanged = Signal()
     addressViewChanged = Signal()
-    chosenDateChanged = Signal()
 
-    # "" (all), "today", "earlier", "future" (by the todo's day), "delayed" (put off at least a day),
-    # "diary" (diary entries only) or "chosen" (the day picked in chosenDate)
-    TIME_FILTERS = ("", "today", "earlier", "future", "delayed", "diary", "chosen")
+    # "today", "earlier", "future" (by the todo's day), "uncompleted" (not completed yet; for the
+    # date view, the list view shows no completed todos anyway), "delayed" (put off at least a
+    # day) and "diary" (diary entries)
+    FILTERS = ("today", "earlier", "future", "uncompleted", "delayed", "diary")
 
     def __init__(self, source: TodoListModel, parent=None):
         super().__init__(parent)
         self._show_completed = False
         self._date = ""
-        self._time_filter = ""
+        self._filters: List[str] = []
+        self._match_all = False
         self._address_view = False
-        self._chosen_date = ""
+        self._rows: List[int] = []  # the source rows shown, in ascending order
         self.setSourceModel(source)
+        self._rows = self._accepted_rows()
+        source.rowsInserted.connect(self._source_rows_inserted)
+        source.rowsAboutToBeRemoved.connect(self._source_rows_about_to_be_removed)
+        source.rowsRemoved.connect(self._source_rows_removed)
+        source.rowsMoved.connect(self._source_rows_moved)
+        source.dataChanged.connect(self._source_data_changed)
+        source.modelReset.connect(self._source_reset)
+        source.layoutChanged.connect(self._source_reset)
+
+    # --- QAbstractProxyModel ---
+
+    def index(self, row, column=0, parent=QModelIndex()):
+        if parent.isValid() or not (0 <= row < len(self._rows)) or column != 0:
+            return QModelIndex()
+        return self.createIndex(row, column)
+
+    def parent(self, index=QModelIndex()):
+        return QModelIndex()
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self._rows)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else 1
+
+    def hasChildren(self, parent=QModelIndex()):
+        return not parent.isValid() and bool(self._rows)
+
+    def sibling(self, row, column, index):
+        return self.index(row, column)
+
+    def mapToSource(self, proxy_index):
+        if not proxy_index.isValid() or not (0 <= proxy_index.row() < len(self._rows)):
+            return QModelIndex()
+        return self.sourceModel().index(self._rows[proxy_index.row()], 0)
+
+    def mapFromSource(self, source_index):
+        if not source_index.isValid():
+            return QModelIndex()
+        row = self._proxy_row(source_index.row())
+        return self.createIndex(row, 0) if row >= 0 else QModelIndex()
+
+    # --- keeping the rows in step with the source ---
+
+    def _proxy_row(self, source_row: int) -> int:
+        row = bisect.bisect_left(self._rows, source_row)
+        return row if row < len(self._rows) and self._rows[row] == source_row else -1
+
+    def _accepted_rows(self) -> List[int]:
+        return [row for row in range(self.sourceModel().rowCount())
+                if self.filterAcceptsRow(row, QModelIndex())]
+
+    def _insert(self, source_row: int) -> None:
+        row = bisect.bisect_left(self._rows, source_row)
+        self.beginInsertRows(QModelIndex(), row, row)
+        self._rows.insert(row, source_row)
+        self.endInsertRows()
+
+    def _remove(self, row: int) -> None:
+        self.beginRemoveRows(QModelIndex(), row, row)
+        del self._rows[row]
+        self.endRemoveRows()
+
+    def _source_rows_inserted(self, parent, first, last) -> None:
+        count = last - first + 1
+        self._rows = [row + count if row >= first else row for row in self._rows]
+        for source_row in range(first, last + 1):
+            if self.filterAcceptsRow(source_row, QModelIndex()):
+                self._insert(source_row)
+
+    def _source_rows_about_to_be_removed(self, parent, first, last) -> None:
+        for row in reversed(range(len(self._rows))):
+            if first <= self._rows[row] <= last:
+                self._remove(row)
+
+    def _source_rows_removed(self, parent, first, last) -> None:
+        count = last - first + 1
+        self._rows = [row - count if row > last else row for row in self._rows]
+
+    def _source_rows_moved(self, parent, start, end, destination, dest_row) -> None:
+        count = end - start + 1
+        new_start = dest_row if dest_row < start else dest_row - count
+
+        def moved(row: int) -> int:
+            if start <= row <= end:
+                return row - start + new_start
+            if dest_row <= row < start:
+                return row + count
+            if end < row < dest_row:
+                return row - count
+            return row
+
+        block = [row for row, source_row in enumerate(self._rows) if start <= source_row <= end]
+        new_rows = sorted(moved(row) for row in self._rows)
+        if block:
+            # The moved rows are next to each other here too; the others keep their order, so the
+            # block lands after the `before` other rows that now come ahead of it.
+            before = sum(1 for row in new_rows if row < new_start)
+            first, last = block[0], block[-1]
+            if before != first:
+                target = before if before < first else before + len(block)
+                self.beginMoveRows(QModelIndex(), first, last, QModelIndex(), target)
+                self._rows = new_rows
+                self.endMoveRows()
+                return
+        self._rows = new_rows
+
+    def _source_data_changed(self, top_left, bottom_right, roles=()) -> None:
+        for source_row in range(top_left.row(), bottom_right.row() + 1):
+            row = self._proxy_row(source_row)
+            accepted = self.filterAcceptsRow(source_row, QModelIndex())
+            if row >= 0 and not accepted:
+                self._remove(row)
+            elif row < 0 and accepted:
+                self._insert(source_row)
+            elif row >= 0:
+                index = self.index(row, 0)
+                self.dataChanged.emit(index, index, list(roles or []))
+
+    def _source_reset(self, *args) -> None:
+        self.beginResetModel()
+        self._rows = self._accepted_rows()
+        self.endResetModel()
 
     def _refilter(self, apply) -> None:
-        if hasattr(self, "endFilterChange"):  # Qt >= 6.10
-            self.beginFilterChange()
-            apply()
-            self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
-        else:
-            apply()
-            self.invalidateRowsFilter()
+        """Change a filter setting; rows leave and enter one by one (the views keep the rest)."""
+        apply()
+        accepted = set(self._accepted_rows())
+        for row in reversed(range(len(self._rows))):
+            if self._rows[row] not in accepted:
+                self._remove(row)
+        shown = set(self._rows)
+        for source_row in sorted(accepted - shown):
+            self._insert(source_row)
 
     def _get_show_completed(self) -> bool:
         return self._show_completed
@@ -911,17 +1046,37 @@ class TodoFilterModel(QSortFilterProxyModel):
 
     date = Property(str, _get_date, _set_date, notify=dateChanged)
 
-    def _get_time_filter(self) -> str:
-        return self._time_filter
+    def _get_filters(self) -> List[str]:
+        return list(self._filters)
 
-    def _set_time_filter(self, value: str) -> None:
-        value = value or ""
-        if value not in self.TIME_FILTERS or value == self._time_filter:
+    def _set_filters(self, value) -> None:
+        wanted = {str(key) for key in (value or [])}
+        value = [key for key in self.FILTERS if key in wanted]  # unknown keys are ignored
+        if value == self._filters:
             return
-        self._refilter(lambda: setattr(self, "_time_filter", value))
-        self.timeFilterChanged.emit()
+        self._refilter(lambda: setattr(self, "_filters", value))
+        self.filtersChanged.emit()
 
-    timeFilter = Property(str, _get_time_filter, _set_time_filter, notify=timeFilterChanged)
+    # The conditions of the Filter menu, in FILTERS order ([] for all todos).
+    filters = Property(list, _get_filters, _set_filters, notify=filtersChanged)
+
+    def _get_match_all(self) -> bool:
+        return self._match_all
+
+    def _set_match_all(self, value: bool) -> None:
+        value = bool(value)
+        if value == self._match_all:
+            return
+        self._refilter(lambda: setattr(self, "_match_all", value))
+        self.matchAllChanged.emit()
+
+    # With several filters: a todo must meet all of them (True) or any of them (False).
+    matchAll = Property(bool, _get_match_all, _set_match_all, notify=matchAllChanged)
+
+    @Slot(str)
+    def filterOnly(self, key):
+        """Show only the todos meeting this one condition ("" for all)."""
+        self.filters = [key] if key else []
 
     def _get_address_view(self) -> bool:
         return self._address_view
@@ -935,32 +1090,21 @@ class TodoFilterModel(QSortFilterProxyModel):
 
     addressView = Property(bool, _get_address_view, _set_address_view, notify=addressViewChanged)
 
-    def _get_chosen_date(self) -> str:
-        return self._chosen_date
-
-    def _set_chosen_date(self, value: str) -> None:
-        value = value or ""
-        if value == self._chosen_date:
-            return
-        self._refilter(lambda: setattr(self, "_chosen_date", value))
-        self.chosenDateChanged.emit()
-
-    # The day of the "chosen" filter ("YYYY-MM-DD"), picked in the Filter -> Choose menu.
-    chosenDate = Property(str, _get_chosen_date, _set_chosen_date, notify=chosenDateChanged)
-
-    def _accepts_time(self, index) -> bool:
+    def _meets(self, key: str, index) -> bool:
         source = self.sourceModel()
-        if self._time_filter == "diary":
-            return source.data(index, TodoListModel.DiaryRole)
-        if self._time_filter == "delayed":
-            return source.data(index, TodoListModel.DelayDaysRole) > 0
+        if key == "diary":
+            return bool(source.data(index, TodoListModel.DiaryRole))
+        if key == "uncompleted":
+            return not source.data(index, TodoListModel.DoneRole)
+        if key == "delayed":
+            # A diary is never put off (it shows no delay either).
+            return (source.data(index, TodoListModel.DelayDaysRole) > 0
+                    and not source.data(index, TodoListModel.DiaryRole))
         due = source.data(index, TodoListModel.DueDateRole)
         if not due:
             return False
-        if self._time_filter == "chosen":
-            return due == self._chosen_date
         today = source.today().isoformat()
-        return {"today": due == today, "earlier": due < today, "future": due > today}[self._time_filter]
+        return {"today": due == today, "earlier": due < today, "future": due > today}[key]
 
     @Slot(int, int, result=bool)
     def moveRow(self, from_row, to_row):
@@ -979,11 +1123,10 @@ class TodoFilterModel(QSortFilterProxyModel):
         from_row = source.row_of(todo_id)
         if from_row < 0 or not (0 <= to_row < self.rowCount()):
             return False
-        from_proxy = self.mapFromSource(source.index(from_row, 0)).row()
-        if from_proxy < 0:
-            return False
+        if self.mapFromSource(source.index(from_row, 0)).row() < 0:
+            return False  # not in this view
         to_source = self.mapToSource(self.index(to_row, 0)).row()
-        return source.move_row(from_proxy, to_source)
+        return source.move_row(from_row, to_source)
 
     def filterAcceptsRow(self, source_row, source_parent):
         source = self.sourceModel()
@@ -995,18 +1138,19 @@ class TodoFilterModel(QSortFilterProxyModel):
             return bool(source.data(index, TodoListModel.AddressRole))
         if source.data(index, TodoListModel.AddressRole):
             return False  # address entries have a view of their own
+        met = {key: self._meets(key, index) for key in self._filters}
+        if met and not (all(met.values()) if self._match_all else any(met.values())):
+            return False
         if self._date:
             if source.data(index, TodoListModel.DueDateRole) != self._date:
                 return False
         elif source.data(index, TodoListModel.CarriedRole):
             return False
-        elif diary and self._time_filter not in ("diary", "chosen"):
-            # The list view shows only today's diary entries (the diary filter shows them all): a
-            # diary never completes, so older ones would pile up there forever. A chosen day shows
-            # that day's entries, diary or not.
+        elif diary:
+            # The list view shows only today's diary entries: a diary never completes, so older
+            # ones would pile up there forever. They show when the diary filter picks them (not
+            # merely for being "earlier").
             due = source.data(index, TodoListModel.DueDateRole)
-            if due not in ("", source.today().isoformat()):
+            if due not in ("", source.today().isoformat()) and not met.get("diary"):
                 return False
-        if self._time_filter and not self._accepts_time(index):
-            return False
         return self._show_completed or not source.data(index, TodoListModel.DoneRole)

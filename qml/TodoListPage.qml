@@ -51,11 +51,31 @@ Page {
         return Qt.formatDate(d, "yyyy-MM-dd")
     }
 
-    // "M/d" of a "YYYY-MM-DD" day ("yyyy/M/d" when it is another year), for the filter menu.
-    function chooseLabel(day) {
-        const d = new Date(day + "T00:00:00")
-        return d.toLocaleDateString(Qt.locale(Qt.uiLanguage),
-                                    day.substring(0, 4) === Qt.formatDate(now, "yyyy") ? "M/d" : "yyyy/M/d")
+    // Conditions of the Filter menu (see TodoFilterModel.filters), and their short names.
+    readonly property var filterNames: ({
+        today: qsTr("Today"),
+        earlier: qsTr("Earlier"),
+        future: qsTr("Future"),
+        uncompleted: qsTr("Uncompleted"),
+        delayed: qsTr("Delayed"),
+        diary: qsTr("Diary")
+    })
+    // The Filter menu applies to the view shown; each view keeps its own filter. The date view
+    // shows a single day (picked in the calendar), so the conditions on the day are not offered
+    // there; the list view shows no completed todos, so "uncompleted" is only offered in the date view.
+    readonly property var activeFilter: viewMode === "date" ? dayFilter : todoFilter
+    readonly property var filterKeys: viewMode === "date" ? ["uncompleted", "delayed", "diary"]
+                                                          : ["today", "earlier", "future", "delayed", "diary"]
+    // The one condition of an "Only" filter, else "".
+    readonly property string onlyFilter: activeFilter.filters.length === 1 ? activeFilter.filters[0] : ""
+
+    // "Today or Delayed", "Earlier and Diary"... for the bar above a filtered list.
+    function filterSummary(filter) {
+        const keys = filter.filters
+        const names = []
+        for (let i = 0; i < keys.length; ++i)
+            names.push(filterNames[keys[i]])
+        return names.join(filter.matchAll ? qsTr(" and ") : qsTr(" or "))
     }
 
     // code "" follows the system language.
@@ -141,24 +161,14 @@ Page {
                         page.viewMode = "address"
                     }
                 }
-                // List view only: the date view shows a single day anyway.
-                // All / Only (today, earlier, ...) / Choose (a day picked in the calendar).
+                // List and date views (not the address view): Only (one condition, replacing the
+                // others) / Multiple… (several, in a dialog). The active conditions show in a bar
+                // above the list, whose ✕ shows all todos again.
                 Menu {
                     objectName: "filterMenu"
                     title: qsTr("Filter")
-                    enabled: page.viewMode === "list"
+                    enabled: page.viewMode !== "address"
                     onAboutToShow: currentIndex = -1
-
-                    MenuItem {
-                        objectName: "filter_all"
-                        text: qsTr("All")
-                        checkable: true
-                        checked: page.todoFilter.timeFilter === ""
-                        onTriggered: {
-                            checked = Qt.binding(() => page.todoFilter.timeFilter === "")
-                            page.todoFilter.timeFilter = ""
-                        }
-                    }
 
                     Menu {
                         objectName: "onlyMenu"
@@ -170,6 +180,7 @@ Page {
                                 { value: "today", name: qsTr("Only today") },
                                 { value: "earlier", name: qsTr("Only earlier") },
                                 { value: "future", name: qsTr("Only future") },
+                                { value: "uncompleted", name: qsTr("Only uncompleted") },
                                 { value: "delayed", name: qsTr("Only delayed") },
                                 { value: "diary", name: qsTr("Only diary") }
                             ]
@@ -179,49 +190,30 @@ Page {
                                 required property var modelData
                                 objectName: "filter_" + modelData.value
                                 text: modelData.name
+                                visible: page.filterKeys.indexOf(modelData.value) >= 0
+                                height: visible ? implicitHeight : 0
                                 checkable: true
-                                checked: page.todoFilter.timeFilter === modelData.value
+                                checked: page.onlyFilter === modelData.value
                                 onTriggered: {
-                                    checked = Qt.binding(() => page.todoFilter.timeFilter === onlyItem.modelData.value)
-                                    page.todoFilter.timeFilter = onlyItem.modelData.value
+                                    checked = Qt.binding(() => page.onlyFilter === onlyItem.modelData.value)
+                                    page.activeFilter.filterOnly(onlyItem.modelData.value)
                                 }
                             }
                         }
                     }
 
-                    Menu {
-                        objectName: "chooseMenu"
-                        // The picked day goes in the title: a long item would be elided, the menu is
-                        // only as wide as its widest item.
-                        title: page.todoFilter.timeFilter === "chosen" && page.todoFilter.chosenDate !== ""
-                               ? qsTr("Choose (%1)").arg(page.chooseLabel(page.todoFilter.chosenDate))
-                               : qsTr("Choose")
-                        onAboutToShow: currentIndex = -1
-
-                        MenuItem {
-                            objectName: "filter_choose"
-                            text: qsTr("Choose a day…")
-                            checkable: true
-                            checked: page.todoFilter.timeFilter === "chosen"
-                            onTriggered: {
-                                checked = Qt.binding(() => page.todoFilter.timeFilter === "chosen")
-                                filterCalendar.selectedDate = page.todoFilter.chosenDate !== ""
-                                    ? new Date(page.todoFilter.chosenDate + "T00:00:00")
-                                    : new Date()
-                                filterDateDialog.open()
-                            }
+                    MenuItem {
+                        objectName: "filter_multiple"
+                        text: qsTr("Multiple…")
+                        checkable: true
+                        checked: page.activeFilter.filters.length > 1
+                        onTriggered: {
+                            checked = Qt.binding(() => page.activeFilter.filters.length > 1)
+                            filterDialog.openDialog()
                         }
                     }
                 }
                 MenuSeparator {}
-                // Only the date view shows completed todos, so this exists only there.
-                MenuItem {
-                    objectName: "toggleCompletedItem"
-                    text: page.dayFilter.showCompleted ? qsTr("Hide completed") : qsTr("Show completed")
-                    visible: page.viewMode === "date"
-                    height: visible ? implicitHeight : 0
-                    onTriggered: page.dayFilter.showCompleted = !page.dayFilter.showCompleted
-                }
 
                 Menu {
                     objectName: "moreSubMenu"
@@ -315,8 +307,9 @@ Page {
             testMode: page.todoModel.testMode
             // Both views may be reordered by long press and drag (see the delegate).
             reorderable: true
-            // The list view never shows completed todos; the date view only when not hidden.
-            hideWhenDone: ListView.view === listView || !page.dayFilter.showCompleted
+            // The list view never shows completed todos; in the date view, a filter (uncompleted,
+            // delayed) drops a todo once it is completed.
+            hideWhenDone: ListView.view === listView || page.dayFilter.filters.length > 0
             onEditRequested: page.openRequested(row.todoId)
             onImageRequested: function(url) { page.imageRequested(url) }
             onDoneToggled: function(done) { page.todoModel.setDone(row.todoId, done) }
@@ -436,6 +429,58 @@ Page {
         }
     }
 
+    // The active filter conditions of a view ("Filter: Today or Delayed"): tap it to change them
+    // (openRequested), ✕ to show all todos again.
+    component FilterBar: Item {
+        id: bar
+        property var filter: null
+        property string summary: ""
+        signal openRequested()
+        implicitHeight: 36
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 16
+            anchors.rightMargin: 8
+            spacing: 4
+
+            Label {
+                objectName: "filterSummary"
+                text: qsTr("Filter: %1").arg(bar.summary)
+                color: "#007AFF"
+                font.pixelSize: 13
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+
+                TapHandler {
+                    onTapped: bar.openRequested()
+                }
+            }
+            ToolButton {
+                objectName: "clearFilterButton"
+                text: "✕"
+                font.pixelSize: 13
+                implicitWidth: 36
+                implicitHeight: 36
+                onClicked: bar.filter.filterOnly("")
+            }
+        }
+    }
+
+    // The list view's filter, below the progress bar.
+    FilterBar {
+        id: filterBar
+        objectName: "filterBar"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: statsBar.bottom
+        visible: page.viewMode === "list" && page.todoFilter.filters.length > 0
+        height: visible ? implicitHeight : 0
+        filter: page.todoFilter
+        summary: page.filterSummary(page.todoFilter)
+        onOpenRequested: filterDialog.openDialog()
+    }
+
     // Long press, then drag a row up or down: the rows reorder (the model saves the new order).
     // `draggingId` is set while a row of this list is dragged.
     ListView {
@@ -444,7 +489,7 @@ Page {
         property int draggingId: -1
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: statsBar.bottom
+        anchors.top: filterBar.bottom
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 8
         visible: page.viewMode === "list"
@@ -523,6 +568,16 @@ Page {
             Layout.leftMargin: 16
             Layout.rightMargin: 16
             Layout.bottomMargin: 6
+        }
+
+        // The date view's filter, above the day's first row.
+        FilterBar {
+            objectName: "dayFilterBar"
+            visible: page.dayFilter.filters.length > 0
+            filter: page.dayFilter
+            summary: page.filterSummary(page.dayFilter)
+            Layout.fillWidth: true
+            onOpenRequested: filterDialog.openDialog()
         }
 
         ListView {
@@ -741,39 +796,117 @@ Page {
         }
     }
 
-    // Filter -> Choose: the day whose todos are shown (any day, unlike "Only today").
+    // Filter -> Multiple…: several conditions, a todo meeting any (or all) of them is shown, in the
+    // view the dialog was opened from. Nothing changes until "Filter" is pressed.
     Dialog {
-        id: filterDateDialog
-        objectName: "filterDateDialog"
+        id: filterDialog
+        objectName: "filterDialog"
         anchors.centerIn: parent
         width: Math.max(260, Math.min(page.width - 32, 380))
         modal: true
-        title: qsTr("Choose a day")
-        onAccepted: {
-            page.todoFilter.chosenDate = page.isoDate(filterCalendar.selectedDate)
-            page.todoFilter.timeFilter = "chosen"
+        title: qsTr("Filter")
+        property var target: page.todoFilter
+        property var keys: []
+        property bool matchAll: false
+
+        function openDialog() {
+            target = page.activeFilter
+            const current = target.filters
+            const copy = []
+            for (let i = 0; i < current.length; ++i)
+                copy.push(current[i])
+            keys = copy
+            matchAll = target.matchAll
+            open()
         }
+
+        function has(key) {
+            return keys.indexOf(key) >= 0
+        }
+
+        function setKey(key, on) {
+            const next = keys.filter(k => k !== key)
+            if (on)
+                next.push(key)
+            keys = next
+        }
+
+        onAccepted: {
+            target.matchAll = matchAll
+            target.filters = keys
+        }
+        onReset: keys = []
 
         ColumnLayout {
             anchors.fill: parent
-            spacing: 4
+            spacing: 0
 
-            CalendarPicker {
-                id: filterCalendar
-                objectName: "filterCalendar"
+            Repeater {
+                model: page.filterKeys
+
+                CheckBox {
+                    id: keyBox
+                    required property string modelData
+                    objectName: "filterCheck_" + modelData
+                    text: page.filterNames[modelData]
+                    checked: filterDialog.has(modelData)
+                    onToggled: {
+                        filterDialog.setKey(modelData, checked)
+                        checked = Qt.binding(() => filterDialog.has(keyBox.modelData))
+                    }
+                }
+            }
+
+            Label {
+                text: qsTr("Show tasks that meet")
+                color: "#8E8E93"
+                font.pixelSize: 13
+                topPadding: 8
                 Layout.fillWidth: true
-                onPicked: function(date) { selectedDate = date }
+            }
+            RowLayout {
+                spacing: 8
+                Layout.fillWidth: true
+
+                // Checked from matchAll (kept as bindings, so reopening the dialog shows the
+                // current choice).
+                RadioButton {
+                    objectName: "filterMatchAny"
+                    text: qsTr("Any condition")
+                    autoExclusive: false
+                    checked: !filterDialog.matchAll
+                    onClicked: {
+                        filterDialog.matchAll = false
+                        checked = Qt.binding(() => !filterDialog.matchAll)
+                    }
+                }
+                RadioButton {
+                    objectName: "filterMatchAll"
+                    text: qsTr("All conditions")
+                    autoExclusive: false
+                    checked: filterDialog.matchAll
+                    onClicked: {
+                        filterDialog.matchAll = true
+                        checked = Qt.binding(() => filterDialog.matchAll)
+                    }
+                }
             }
         }
 
         footer: DialogButtonBox {
+            Button {
+                objectName: "filterClearButton"
+                text: qsTr("Clear")
+                flat: true
+                DialogButtonBox.buttonRole: DialogButtonBox.ResetRole
+            }
             Button {
                 text: qsTr("Cancel")
                 flat: true
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             }
             Button {
-                objectName: "filterDayButton"
+                objectName: "filterApplyButton"
                 text: qsTr("Filter")
                 flat: true
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole

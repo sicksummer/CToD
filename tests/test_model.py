@@ -284,6 +284,32 @@ def test_drag_and_drop_order_is_saved(model):
     assert proxy.moveTodoToRow(b, 9) is False
 
 
+def test_drag_in_a_filtered_view_moves_the_dragged_todo(model):
+    first = ids(model)[0]
+    a, b, c = (model.save(-1, {"title": t}) for t in "abc")
+    model.setDone(a, True)  # hidden from the view, so its rows differ from the model's
+    proxy = TodoFilterModel(model)
+    assert ids(proxy) == [first, b, c]
+    moved, layouts = [], []
+    proxy.rowsMoved.connect(lambda _p, start, end, _d, dest: moved.append((start, end, dest)))
+    proxy.layoutChanged.connect(lambda *args: layouts.append(args))
+
+    assert proxy.moveTodoToRow(c, 0) is True
+    assert ids(proxy) == [c, first, b]
+    assert ids(model) == [c, first, a, b]
+    # A row move, so QML views keep their rows (and the one being dragged), not a layout change.
+    assert moved == [(2, 2, 0)] and layouts == []
+
+    assert proxy.moveTodoToRow(c, 2) is True
+    assert ids(proxy) == [first, b, c]
+    assert moved[-1] == (0, 0, 3)
+    # Moving the hidden todo changes nothing in the view, which still maps to the right rows.
+    assert model.move_row(ids(model).index(a), 0) is True
+    assert len(moved) == 2 and ids(proxy) == [first, b, c]
+    model.setDone(a, False)
+    assert ids(proxy) == [a, first, b, c]
+
+
 def test_due_days_marks_days(model):
     a = model.save(-1, {"title": "a", "dueDate": "2026-12-03"})
     model.save(-1, {"title": "b", "dueDate": "2026-12-03"})
@@ -324,35 +350,68 @@ def test_filter_by_time(model):
     proxy = TodoFilterModel(model)
     expected = {"today": [today], "earlier": [earlier], "future": [future], "delayed": [earlier]}
     for value, wanted in expected.items():
-        proxy.timeFilter = value
+        proxy.filterOnly(value)
+        assert proxy.filters == [value]
         assert ids(proxy) == wanted, value
-    proxy.timeFilter = "bogus"
-    assert proxy.timeFilter == "delayed"
-    proxy.timeFilter = ""
+    proxy.filters = ["bogus"]
+    assert proxy.filters == []
     assert ids(proxy) == [ids(model)[0], earlier, today, future]
 
 
-def test_filter_by_a_chosen_day(model):
-    model.roll_repeats(TODAY)  # today is 2026-12-03 for the model
-    model.save(-1, {"title": "a", "dueDate": "2026-11-20"})
-    model.save(-1, {"title": "b", "dueDate": "2026-12-05"})
-    model.save(-1, {"title": "journal", "dueDate": "2026-11-20", "diary": True})
-    model.save(-1, {"title": "undated"})
+def test_filter_by_several_conditions(model):
+    model.roll_repeats(TODAY)
+    earlier = model.save(-1, {"title": "earlier", "dueDate": "2026-12-01"})
+    today = model.save(-1, {"title": "today", "dueDate": "2026-12-03"})
+    future = model.save(-1, {"title": "future", "dueDate": "2026-12-05"})
+    journal = model.save(-1, {"title": "journal", "dueDate": "2026-12-03", "diary": True})
     proxy = TodoFilterModel(model)
 
-    proxy.chosenDate = "2026-11-20"
-    assert proxy.timeFilter == ""  # a day alone does not filter
-    proxy.timeFilter = "chosen"
-    # That day's tasks, diary included; undated todos are on no day.
-    assert [proxy.data(proxy.index(r, 0), TodoListModel.TitleRole)
-            for r in range(proxy.rowCount())] == ["a", "journal"]
+    # Any of them (the default); the order of the keys does not matter.
+    proxy.filters = ["future", "today", "today", "bogus"]
+    assert proxy.filters == ["today", "future"]
+    assert ids(proxy) == [today, future, journal]
+    proxy.filters = ["today", "delayed"]
+    assert ids(proxy) == [earlier, today, journal]
 
-    proxy.chosenDate = "2026-12-05"
-    assert [proxy.data(proxy.index(r, 0), TodoListModel.TitleRole)
-            for r in range(proxy.rowCount())] == ["b"]
+    # All of them.
+    proxy.matchAll = True
+    assert ids(proxy) == []
+    proxy.filters = ["today", "diary"]
+    assert ids(proxy) == [journal]
+    proxy.matchAll = False
+    assert ids(proxy) == [today, journal]
 
-    proxy.timeFilter = ""
-    assert proxy.rowCount() == 4
+    proxy.filterOnly("")
+    assert proxy.filters == [] and proxy.rowCount() == 5
+
+
+def test_filter_in_the_date_view(model):
+    model.roll_repeats(TODAY)  # today is 2026-12-03 for the model
+    late = model.save(-1, {"title": "late", "dueDate": "2026-12-01"})
+    done = model.save(-1, {"title": "done", "dueDate": "2026-12-01"})
+    journal = model.save(-1, {"title": "journal", "dueDate": "2026-12-01", "diary": True})
+    model.save(-1, {"title": "other day", "dueDate": "2026-11-30"})
+    model.setDone(done, True)
+    day = TodoFilterModel(model)
+    day.showCompleted = True
+    day.date = "2026-12-01"
+    assert ids(day) == [late, done, journal]
+
+    # Conditions apply within the day; the day's diary is not "delayed", nor is a completed todo.
+    day.filterOnly("uncompleted")
+    assert day.filters == ["uncompleted"]
+    assert ids(day) == [late, journal]
+    day.filterOnly("diary")
+    assert ids(day) == [journal]
+    day.filterOnly("delayed")
+    assert ids(day) == [late]
+    day.filters = ["diary", "uncompleted"]
+    day.matchAll = True
+    assert ids(day) == [journal]
+    # Completing a todo takes it out of the uncompleted ones.
+    day.filterOnly("uncompleted")
+    model.setDone(late, True)
+    assert ids(day) == [journal]
 
 
 def test_completion_reopening_and_creation_times(model):
@@ -443,7 +502,7 @@ def test_diary_days_and_diary_filter(model):
     assert model.dueDays == {"2026-12-10": False}
 
     proxy = TodoFilterModel(model)
-    proxy.timeFilter = "diary"
+    proxy.filterOnly("diary")
     assert [proxy.data(proxy.index(r, 0), TodoListModel.TitleRole)
             for r in range(proxy.rowCount())] == ["journal", "undated diary"]
 
@@ -459,11 +518,16 @@ def test_list_view_shows_only_todays_diary(model):
     assert shown() == ["existing", "today diary", "old task"]
 
     # Browsing the journal: the diary filter lists them all, whatever their day.
-    proxy.timeFilter = "diary"
+    proxy.filterOnly("diary")
     assert shown() == ["today diary", "old diary"]
+    # Older diaries are not shown merely for being earlier, only when the diary filter picks them.
+    proxy.filters = ["earlier"]
+    assert shown() == ["old task"]
+    proxy.filters = ["earlier", "diary"]
+    assert shown() == ["today diary", "old diary", "old task"]
 
     # The date view still shows that day's diary.
-    proxy.timeFilter = ""
+    proxy.filterOnly("")
     proxy.date = "2026-12-01"
     assert shown() == ["old diary", "old task"]
 
@@ -510,7 +574,7 @@ def test_address_entries_only_show_in_the_address_view(model):
     addresses.addressView = True
     assert shown(addresses) == ["office", "old office"]
     # The filter menu does not apply to the address view.
-    listing.timeFilter = "today"
+    listing.filterOnly("today")
     assert shown(addresses) == ["office", "old office"]
     addresses.addressView = False
     assert shown(addresses) == ["existing", "task"]
