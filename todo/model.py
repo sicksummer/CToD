@@ -153,6 +153,7 @@ class TodoListModel(QAbstractListModel):
     RepeatAtRole = Qt.UserRole + 23
     DiaryRole = Qt.UserRole + 24
     AddressRole = Qt.UserRole + 25
+    SortIndexRole = Qt.UserRole + 26
 
     dueDaysChanged = Signal()
     trashChanged = Signal()
@@ -281,6 +282,8 @@ class TodoListModel(QAbstractListModel):
             return item.diary
         if role == self.AddressRole:
             return item.address
+        if role == self.SortIndexRole:
+            return item.sort_index
         return None
 
     def roleNames(self):
@@ -310,6 +313,7 @@ class TodoListModel(QAbstractListModel):
             self.RepeatAtRole: QByteArray(b"repeatAt"),
             self.DiaryRole: QByteArray(b"diary"),
             self.AddressRole: QByteArray(b"address"),
+            self.SortIndexRole: QByteArray(b"sortIndex"),
         }
 
     def _image_urls(self, todo: Todo) -> List[str]:
@@ -338,6 +342,27 @@ class TodoListModel(QAbstractListModel):
             if item.id == todo_id:
                 return row
         return -1
+
+    def row_of(self, todo_id: int) -> int:
+        """Row of the todo with this id, or -1."""
+        return self._row_of(todo_id)
+
+    def move_row(self, from_row: int, to_row: int) -> bool:
+        """Move a todo to another position (drag and drop); the order is saved."""
+        if not (0 <= from_row < len(self._items)) or not (0 <= to_row < len(self._items)):
+            return False
+        if from_row == to_row:
+            return True
+        destination = to_row if to_row < from_row else to_row + 1
+        if not self.beginMoveRows(QModelIndex(), from_row, from_row, QModelIndex(), destination):
+            return False
+        item = self._items.pop(from_row)
+        self._items.insert(to_row, item)
+        for index, todo in enumerate(self._items):
+            todo.sort_index = index + 1
+        self.endMoveRows()
+        self._repo.set_positions([(todo.id, todo.sort_index) for todo in self._items])
+        return True
 
     def add(self, title, notes="", **fields) -> Optional[Todo]:
         try:
@@ -827,36 +852,30 @@ class TrashModel(QAbstractListModel):
 
 class TodoFilterModel(QSortFilterProxyModel):
     """Todos of one day (date "YYYY-MM-DD"), or all todos for "" (without carried-over days);
-    completed ones only with showCompleted. sortMode: "created" (oldest first) or "priority"
-    (urgent first, then by creation); sortReversed turns the order of the mode around (newest
-    first / least urgent first; todos of the same priority stay oldest first).
+    completed ones only with showCompleted. The order is the manual one (drag and drop, see
+    TodoListModel.move_row).
 
     addressView: the address view, which lists every address entry whatever its day (and nothing
     else); everywhere else address entries stay hidden, since they are not tasks."""
 
     showCompletedChanged = Signal()
     dateChanged = Signal()
-    sortModeChanged = Signal()
-    sortReversedChanged = Signal()
     timeFilterChanged = Signal()
     addressViewChanged = Signal()
+    chosenDateChanged = Signal()
 
-    SORT_MODES = ("created", "priority")
-    # "" (all), "today", "earlier", "future" (by the todo's day), "delayed" (put off at least a day)
-    # or "diary" (diary entries only)
-    TIME_FILTERS = ("", "today", "earlier", "future", "delayed", "diary")
+    # "" (all), "today", "earlier", "future" (by the todo's day), "delayed" (put off at least a day),
+    # "diary" (diary entries only) or "chosen" (the day picked in chosenDate)
+    TIME_FILTERS = ("", "today", "earlier", "future", "delayed", "diary", "chosen")
 
     def __init__(self, source: TodoListModel, parent=None):
         super().__init__(parent)
         self._show_completed = False
         self._date = ""
-        self._sort_mode = "created"
-        self._sort_reversed = False
         self._time_filter = ""
         self._address_view = False
+        self._chosen_date = ""
         self.setSourceModel(source)
-        self.setSortRole(TodoListModel.IdRole)
-        self.sort(0)
 
     def _refilter(self, apply) -> None:
         if hasattr(self, "endFilterChange"):  # Qt >= 6.10
@@ -892,35 +911,6 @@ class TodoFilterModel(QSortFilterProxyModel):
 
     date = Property(str, _get_date, _set_date, notify=dateChanged)
 
-    def _get_sort_mode(self) -> str:
-        return self._sort_mode
-
-    def _set_sort_mode(self, mode: str) -> None:
-        if mode not in self.SORT_MODES or mode == self._sort_mode:
-            return
-        self._sort_mode = mode
-        # Re-sorting happens when this role changes (dynamic sorting).
-        self.setSortRole(TodoListModel.PriorityRole if mode == "priority" else TodoListModel.IdRole)
-        self.invalidate()
-        self.sort(0)
-        self.sortModeChanged.emit()
-
-    sortMode = Property(str, _get_sort_mode, _set_sort_mode, notify=sortModeChanged)
-
-    def _get_sort_reversed(self) -> bool:
-        return self._sort_reversed
-
-    def _set_sort_reversed(self, reversed_: bool) -> None:
-        reversed_ = bool(reversed_)
-        if reversed_ == self._sort_reversed:
-            return
-        self._sort_reversed = reversed_
-        self.invalidate()
-        self.sort(0)
-        self.sortReversedChanged.emit()
-
-    sortReversed = Property(bool, _get_sort_reversed, _set_sort_reversed, notify=sortReversedChanged)
-
     def _get_time_filter(self) -> str:
         return self._time_filter
 
@@ -945,6 +935,19 @@ class TodoFilterModel(QSortFilterProxyModel):
 
     addressView = Property(bool, _get_address_view, _set_address_view, notify=addressViewChanged)
 
+    def _get_chosen_date(self) -> str:
+        return self._chosen_date
+
+    def _set_chosen_date(self, value: str) -> None:
+        value = value or ""
+        if value == self._chosen_date:
+            return
+        self._refilter(lambda: setattr(self, "_chosen_date", value))
+        self.chosenDateChanged.emit()
+
+    # The day of the "chosen" filter ("YYYY-MM-DD"), picked in the Filter -> Choose menu.
+    chosenDate = Property(str, _get_chosen_date, _set_chosen_date, notify=chosenDateChanged)
+
     def _accepts_time(self, index) -> bool:
         source = self.sourceModel()
         if self._time_filter == "diary":
@@ -954,20 +957,33 @@ class TodoFilterModel(QSortFilterProxyModel):
         due = source.data(index, TodoListModel.DueDateRole)
         if not due:
             return False
+        if self._time_filter == "chosen":
+            return due == self._chosen_date
         today = source.today().isoformat()
         return {"today": due == today, "earlier": due < today, "future": due > today}[self._time_filter]
 
-    def lessThan(self, left, right):
+    @Slot(int, int, result=bool)
+    def moveRow(self, from_row, to_row):
+        """Move a row of this view to another position (drag and drop); the order is saved."""
+        if not (0 <= from_row < self.rowCount()) or not (0 <= to_row < self.rowCount()):
+            return False
         source = self.sourceModel()
-        left_id = source.data(left, TodoListModel.IdRole)
-        right_id = source.data(right, TodoListModel.IdRole)
-        if self._sort_mode == "priority":
-            left_p = source.data(left, TodoListModel.PriorityRole)
-            right_p = source.data(right, TodoListModel.PriorityRole)
-            if left_p != right_p:
-                return left_p < right_p if self._sort_reversed else left_p > right_p
-            return left_id < right_id
-        return left_id > right_id if self._sort_reversed else left_id < right_id
+        from_source = self.mapToSource(self.index(from_row, 0)).row()
+        to_source = self.mapToSource(self.index(to_row, 0)).row()
+        return source.move_row(from_source, to_source)
+
+    @Slot(int, int, result=bool)
+    def moveTodoToRow(self, todo_id, to_row):
+        """Move a todo (by id) to row `to_row` of this view (drag and drop); the order is saved."""
+        source = self.sourceModel()
+        from_row = source.row_of(todo_id)
+        if from_row < 0 or not (0 <= to_row < self.rowCount()):
+            return False
+        from_proxy = self.mapFromSource(source.index(from_row, 0)).row()
+        if from_proxy < 0:
+            return False
+        to_source = self.mapToSource(self.index(to_row, 0)).row()
+        return source.move_row(from_proxy, to_source)
 
     def filterAcceptsRow(self, source_row, source_parent):
         source = self.sourceModel()
@@ -984,9 +1000,10 @@ class TodoFilterModel(QSortFilterProxyModel):
                 return False
         elif source.data(index, TodoListModel.CarriedRole):
             return False
-        elif diary and self._time_filter != "diary":
+        elif diary and self._time_filter not in ("diary", "chosen"):
             # The list view shows only today's diary entries (the diary filter shows them all): a
-            # diary never completes, so older ones would pile up there forever.
+            # diary never completes, so older ones would pile up there forever. A chosen day shows
+            # that day's entries, diary or not.
             due = source.data(index, TodoListModel.DueDateRole)
             if due not in ("", source.today().isoformat()):
                 return False

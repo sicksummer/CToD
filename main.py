@@ -99,14 +99,6 @@ def main() -> int:
     trash = TrashModel(model, repo)
     preferences = Preferences(QSettings())
 
-    def apply_sort_mode():
-        for proxy in (todo_filter, day_filter, address_filter):
-            proxy.sortMode = preferences.sortMode
-            proxy.sortReversed = preferences.sortReversed
-
-    apply_sort_mode()
-    preferences.sortModeChanged.connect(apply_sort_mode)
-    preferences.sortReversedChanged.connect(apply_sort_mode)
     languages = LanguageManager(QSettings())
     reminders = ReminderScheduler(
         model,

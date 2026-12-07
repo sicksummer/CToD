@@ -3,7 +3,7 @@ import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Tuple
 
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
@@ -37,6 +37,7 @@ class Todo:
     repeat_at: Optional[str] = None
     diary: bool = False  # a diary entry: like a todo, but it cannot be completed
     address: bool = False  # an address entry: a place, also never completed
+    sort_index: int = 0  # position in the manually ordered list (drag and drop)
 
     @property
     def plain(self) -> bool:
@@ -47,7 +48,7 @@ class Todo:
 
 _COLUMNS = ("id, title, notes, created_at, done, due_date, due_time, urgent, location, images, repeat,"
             " done_date, deleted_at, priority, missed_days, carried, last_alarm, done_at, reopened_at,"
-            " repeat_unit, repeat_every, repeat_from, repeat_at, diary, address")
+            " repeat_unit, repeat_every, repeat_from, repeat_at, diary, address, sort_index")
 
 # Columns added after the first release, with their definitions for ALTER TABLE.
 _ADDED_COLUMNS = {
@@ -72,6 +73,7 @@ _ADDED_COLUMNS = {
     "repeat_at": "TEXT",
     "diary": "INTEGER NOT NULL DEFAULT 0",
     "address": "INTEGER NOT NULL DEFAULT 0",
+    "sort_index": "INTEGER NOT NULL DEFAULT 0",
 }
 
 PRIORITY_LOW, PRIORITY_NORMAL, PRIORITY_URGENT = 0, 1, 2
@@ -107,6 +109,8 @@ class TodoRepository:
             " repeat_every = 1, repeat_from = NULL, repeat_at = NULL, last_alarm = NULL, priority = ?,"
             " done = 0, done_date = NULL, done_at = NULL"
             " WHERE diary = 1 OR address = 1", (PRIORITY_NORMAL,))
+        # Todos created before the manual order existed keep the order they were created in.
+        self._conn.execute("UPDATE todos SET sort_index = id WHERE sort_index = 0")
         self._conn.commit()
 
     @staticmethod
@@ -185,12 +189,13 @@ class TodoRepository:
             row["repeat_at"],
             bool(row["diary"]),
             bool(row["address"]),
+            row["sort_index"],
         )
 
     def list(self) -> List[Todo]:
-        """Todos that are not in the trash."""
+        """Todos that are not in the trash, in their manual order."""
         rows = self._conn.execute(
-            f"SELECT {_COLUMNS} FROM todos WHERE deleted_at IS NULL ORDER BY id"
+            f"SELECT {_COLUMNS} FROM todos WHERE deleted_at IS NULL ORDER BY sort_index, id"
         ).fetchall()
         return [self._to_todo(r) for r in rows]
 
@@ -236,18 +241,28 @@ class TodoRepository:
             self._clean_plain(diary or address, due_time, urgent, repeat, repeat_unit, repeat_every,
                               repeat_from, repeat_at, priority))
         created_at = datetime.now().isoformat(timespec="seconds")
+        # A new todo goes to the end of the manual order.
+        sort_index = self._conn.execute(
+            "SELECT COALESCE(MAX(sort_index), 0) + 1 FROM todos").fetchone()[0]
         cur = self._conn.execute(
             "INSERT INTO todos (title, notes, created_at, due_date, due_time, urgent, location,"
             " images, repeat, priority, missed_days, carried, last_alarm, repeat_unit, repeat_every,"
-            " repeat_from, repeat_at, diary, address)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " repeat_from, repeat_at, diary, address, sort_index)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (title, notes or "", created_at, due_date, due_time, 1 if urgent else 0,
              location or "", json.dumps(list(images)), 1 if repeat else 0,
              self._clean_priority(priority), max(0, int(missed_days)), 1 if carried else 0, due_time,
-             repeat_unit, repeat_every, repeat_from, repeat_at, 1 if diary else 0, 1 if address else 0),
+             repeat_unit, repeat_every, repeat_from, repeat_at, 1 if diary else 0, 1 if address else 0,
+             sort_index),
         )
         self._conn.commit()
         return self.get(cur.lastrowid)
+
+    def set_positions(self, positions: Sequence[Tuple[int, int]]) -> None:
+        """Set the manual order: (todo_id, sort_index) pairs, all written at once."""
+        self._conn.executemany("UPDATE todos SET sort_index = ? WHERE id = ?",
+                               [(index, todo_id) for todo_id, index in positions])
+        self._conn.commit()
 
     def update(
         self,

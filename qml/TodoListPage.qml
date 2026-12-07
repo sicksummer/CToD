@@ -19,7 +19,7 @@ Page {
     required property var addressFilter
     required property var languageManager
     property var amapService: null
-    // Motto and sort order (Preferences); optional.
+    // Motto (Preferences); optional.
     property var preferences: null
     readonly property bool mottoShown: preferences !== null && preferences.mottoVisible && preferences.motto !== ""
     // Chinese lunar dates in the date view (LunarCalendar); optional.
@@ -49,6 +49,13 @@ Page {
 
     function isoDate(d) {
         return Qt.formatDate(d, "yyyy-MM-dd")
+    }
+
+    // "M/d" of a "YYYY-MM-DD" day ("yyyy/M/d" when it is another year), for the filter menu.
+    function chooseLabel(day) {
+        const d = new Date(day + "T00:00:00")
+        return d.toLocaleDateString(Qt.locale(Qt.uiLanguage),
+                                    day.substring(0, 4) === Qt.formatDate(now, "yyyy") ? "M/d" : "yyyy/M/d")
     }
 
     // code "" follows the system language.
@@ -134,84 +141,74 @@ Page {
                         page.viewMode = "address"
                     }
                 }
-                Menu {
-                    objectName: "sortMenu"
-                    title: qsTr("Sort")
-                    enabled: page.preferences !== null
-                    onAboutToShow: currentIndex = -1
-
-                    MenuItem {
-                        objectName: "sortCreatedItem"
-                        text: qsTr("By creation time")
-                        checkable: true
-                        checked: page.preferences !== null && page.preferences.sortMode === "created"
-                        onTriggered: {
-                            checked = Qt.binding(() => page.preferences !== null && page.preferences.sortMode === "created")
-                            page.preferences.sortMode = "created"
-                        }
-                    }
-                    MenuItem {
-                        objectName: "sortPriorityItem"
-                        text: qsTr("By priority")
-                        checkable: true
-                        checked: page.preferences !== null && page.preferences.sortMode === "priority"
-                        onTriggered: {
-                            checked = Qt.binding(() => page.preferences !== null && page.preferences.sortMode === "priority")
-                            page.preferences.sortMode = "priority"
-                        }
-                    }
-                    MenuSeparator {}
-                    // Direction, named after the chosen mode.
-                    MenuItem {
-                        objectName: "sortForwardItem"
-                        text: page.preferences !== null && page.preferences.sortMode === "priority"
-                              ? qsTr("Most urgent first") : qsTr("Oldest first")
-                        checkable: true
-                        checked: page.preferences !== null && !page.preferences.sortReversed
-                        onTriggered: {
-                            checked = Qt.binding(() => page.preferences !== null && !page.preferences.sortReversed)
-                            page.preferences.sortReversed = false
-                        }
-                    }
-                    MenuItem {
-                        objectName: "sortReversedItem"
-                        text: page.preferences !== null && page.preferences.sortMode === "priority"
-                              ? qsTr("Least urgent first") : qsTr("Newest first")
-                        checkable: true
-                        checked: page.preferences !== null && page.preferences.sortReversed
-                        onTriggered: {
-                            checked = Qt.binding(() => page.preferences !== null && page.preferences.sortReversed)
-                            page.preferences.sortReversed = true
-                        }
-                    }
-                }
                 // List view only: the date view shows a single day anyway.
+                // All / Only (today, earlier, ...) / Choose (a day picked in the calendar).
                 Menu {
                     objectName: "filterMenu"
                     title: qsTr("Filter")
                     enabled: page.viewMode === "list"
                     onAboutToShow: currentIndex = -1
 
-                    Repeater {
-                        model: [
-                            { value: "", name: qsTr("All") },
-                            { value: "today", name: qsTr("Only today") },
-                            { value: "earlier", name: qsTr("Only earlier") },
-                            { value: "future", name: qsTr("Only future") },
-                            { value: "delayed", name: qsTr("Only delayed") },
-                            { value: "diary", name: qsTr("Only diary") }
-                        ]
+                    MenuItem {
+                        objectName: "filter_all"
+                        text: qsTr("All")
+                        checkable: true
+                        checked: page.todoFilter.timeFilter === ""
+                        onTriggered: {
+                            checked = Qt.binding(() => page.todoFilter.timeFilter === "")
+                            page.todoFilter.timeFilter = ""
+                        }
+                    }
+
+                    Menu {
+                        objectName: "onlyMenu"
+                        title: qsTr("Only")
+                        onAboutToShow: currentIndex = -1
+
+                        Repeater {
+                            model: [
+                                { value: "today", name: qsTr("Only today") },
+                                { value: "earlier", name: qsTr("Only earlier") },
+                                { value: "future", name: qsTr("Only future") },
+                                { value: "delayed", name: qsTr("Only delayed") },
+                                { value: "diary", name: qsTr("Only diary") }
+                            ]
+
+                            MenuItem {
+                                id: onlyItem
+                                required property var modelData
+                                objectName: "filter_" + modelData.value
+                                text: modelData.name
+                                checkable: true
+                                checked: page.todoFilter.timeFilter === modelData.value
+                                onTriggered: {
+                                    checked = Qt.binding(() => page.todoFilter.timeFilter === onlyItem.modelData.value)
+                                    page.todoFilter.timeFilter = onlyItem.modelData.value
+                                }
+                            }
+                        }
+                    }
+
+                    Menu {
+                        objectName: "chooseMenu"
+                        // The picked day goes in the title: a long item would be elided, the menu is
+                        // only as wide as its widest item.
+                        title: page.todoFilter.timeFilter === "chosen" && page.todoFilter.chosenDate !== ""
+                               ? qsTr("Choose (%1)").arg(page.chooseLabel(page.todoFilter.chosenDate))
+                               : qsTr("Choose")
+                        onAboutToShow: currentIndex = -1
 
                         MenuItem {
-                            id: filterItem
-                            required property var modelData
-                            objectName: "filter_" + (modelData.value || "all")
-                            text: modelData.name
+                            objectName: "filter_choose"
+                            text: qsTr("Choose a day…")
                             checkable: true
-                            checked: page.todoFilter.timeFilter === modelData.value
+                            checked: page.todoFilter.timeFilter === "chosen"
                             onTriggered: {
-                                checked = Qt.binding(() => page.todoFilter.timeFilter === filterItem.modelData.value)
-                                page.todoFilter.timeFilter = filterItem.modelData.value
+                                checked = Qt.binding(() => page.todoFilter.timeFilter === "chosen")
+                                filterCalendar.selectedDate = page.todoFilter.chosenDate !== ""
+                                    ? new Date(page.todoFilter.chosenDate + "T00:00:00")
+                                    : new Date()
+                                filterDateDialog.open()
                             }
                         }
                     }
@@ -316,6 +313,8 @@ Page {
             width: ListView.view.width
             now: page.now
             testMode: page.todoModel.testMode
+            // Both views may be reordered by long press and drag (see the delegate).
+            reorderable: true
             // The list view never shows completed todos; the date view only when not hidden.
             hideWhenDone: ListView.view === listView || !page.dayFilter.showCompleted
             onEditRequested: page.openRequested(row.todoId)
@@ -437,9 +436,12 @@ Page {
         }
     }
 
+    // Long press, then drag a row up or down: the rows reorder (the model saves the new order).
+    // `draggingId` is set while a row of this list is dragged.
     ListView {
         id: listView
         objectName: "todoList"
+        property int draggingId: -1
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: statsBar.bottom
@@ -449,6 +451,9 @@ Page {
         clip: true
         model: page.todoFilter
         delegate: rowDelegate
+        // Rows sliding to their new place while one is dragged past them.
+        move: Transition { NumberAnimation { properties: "x,y"; duration: 150; easing.type: Easing.OutCubic } }
+        displaced: Transition { NumberAnimation { properties: "x,y"; duration: 150; easing.type: Easing.OutCubic } }
 
         Label {
             anchors.centerIn: parent
@@ -523,11 +528,14 @@ Page {
         ListView {
             id: dayList
             objectName: "dayList"
+            property int draggingId: -1
             clip: true
             model: page.dayFilter
             delegate: rowDelegate
             Layout.fillWidth: true
             Layout.fillHeight: true
+            move: Transition { NumberAnimation { properties: "x,y"; duration: 150; easing.type: Easing.OutCubic } }
+            displaced: Transition { NumberAnimation { properties: "x,y"; duration: 150; easing.type: Easing.OutCubic } }
 
             Label {
                 anchors.centerIn: parent
@@ -541,6 +549,7 @@ Page {
     ListView {
         id: addressList
         objectName: "addressList"
+        property int draggingId: -1
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
@@ -550,6 +559,8 @@ Page {
         clip: true
         model: page.addressFilter
         delegate: rowDelegate
+        move: Transition { NumberAnimation { properties: "x,y"; duration: 150; easing.type: Easing.OutCubic } }
+        displaced: Transition { NumberAnimation { properties: "x,y"; duration: 150; easing.type: Easing.OutCubic } }
 
         Label {
             anchors.centerIn: parent
@@ -725,6 +736,46 @@ Page {
                 text: qsTr("Copy")
                 flat: true
                 enabled: copyDialog.dayValid
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+    }
+
+    // Filter -> Choose: the day whose todos are shown (any day, unlike "Only today").
+    Dialog {
+        id: filterDateDialog
+        objectName: "filterDateDialog"
+        anchors.centerIn: parent
+        width: Math.max(260, Math.min(page.width - 32, 380))
+        modal: true
+        title: qsTr("Choose a day")
+        onAccepted: {
+            page.todoFilter.chosenDate = page.isoDate(filterCalendar.selectedDate)
+            page.todoFilter.timeFilter = "chosen"
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 4
+
+            CalendarPicker {
+                id: filterCalendar
+                objectName: "filterCalendar"
+                Layout.fillWidth: true
+                onPicked: function(date) { selectedDate = date }
+            }
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                text: qsTr("Cancel")
+                flat: true
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                objectName: "filterDayButton"
+                text: qsTr("Filter")
+                flat: true
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             }
         }

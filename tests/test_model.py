@@ -251,20 +251,37 @@ def test_filter_by_day_hides_carried_in_list(model):
     assert day.data(day.index(0, 0), TodoListModel.CarriedRole) is True
 
 
-def test_filter_sort_modes(model):
+def test_rows_are_in_the_manual_order(model):
     low = model.save(-1, {"title": "low", "priority": 0})
     urgent = model.save(-1, {"title": "urgent", "priority": 2})
     existing = ids(model)[0]
     proxy = TodoFilterModel(model)
+    # New todos go to the end, whatever their priority.
     assert ids(proxy) == [existing, low, urgent]
-    proxy.sortMode = "priority"
+    assert model.move_row(proxy.mapToSource(proxy.index(2, 0)).row(),
+                          proxy.mapToSource(proxy.index(0, 0)).row()) is True
     assert ids(proxy) == [urgent, existing, low]
-    model.setPriority(low, 2)
-    assert ids(proxy) == [low, urgent, existing]
-    proxy.sortMode = "unknown"
-    assert proxy.sortMode == "priority"
-    proxy.sortMode = "created"
-    assert ids(proxy) == [existing, low, urgent]
+
+
+def test_drag_and_drop_order_is_saved(model):
+    first = ids(model)[0]
+    a = model.save(-1, {"title": "a"})
+    b = model.save(-1, {"title": "b"})
+    proxy = TodoFilterModel(model)
+    assert ids(proxy) == [first, a, b]
+
+    # Dragging "b" onto the first row (as the delegate does: by id, to a row of the view).
+    assert proxy.moveTodoToRow(b, 0) is True
+    assert ids(proxy) == [b, first, a]
+    # The order is stored, so a new model reads the same one.
+    again = TodoListModel(model._repo)
+    assert ids(again) == [b, first, a]
+    assert [t.sort_index for t in again.todos()] == [1, 2, 3]
+
+    assert proxy.moveTodoToRow(b, 2) is True
+    assert ids(proxy) == [first, a, b]
+    assert proxy.moveTodoToRow(9999, 0) is False
+    assert proxy.moveTodoToRow(b, 9) is False
 
 
 def test_due_days_marks_days(model):
@@ -299,20 +316,6 @@ def test_new_day_updates_delay(model):
     assert model.data(model.index(1), TodoListModel.DelayDaysRole) == 2
 
 
-def test_filter_sort_reversed(model):
-    low = model.save(-1, {"title": "low", "priority": 0})
-    urgent = model.save(-1, {"title": "urgent", "priority": 2})
-    normal = model.save(-1, {"title": "normal"})
-    existing = ids(model)[0]
-    proxy = TodoFilterModel(model)
-    proxy.sortReversed = True
-    assert ids(proxy) == [normal, urgent, low, existing]
-    proxy.sortMode = "priority"
-    assert ids(proxy) == [low, existing, normal, urgent]  # same priority: still oldest first
-    proxy.sortReversed = False
-    assert ids(proxy) == [urgent, existing, normal, low]
-
-
 def test_filter_by_time(model):
     model.roll_repeats(TODAY)
     earlier = model.save(-1, {"title": "earlier", "dueDate": "2026-12-01"})
@@ -327,6 +330,29 @@ def test_filter_by_time(model):
     assert proxy.timeFilter == "delayed"
     proxy.timeFilter = ""
     assert ids(proxy) == [ids(model)[0], earlier, today, future]
+
+
+def test_filter_by_a_chosen_day(model):
+    model.roll_repeats(TODAY)  # today is 2026-12-03 for the model
+    model.save(-1, {"title": "a", "dueDate": "2026-11-20"})
+    model.save(-1, {"title": "b", "dueDate": "2026-12-05"})
+    model.save(-1, {"title": "journal", "dueDate": "2026-11-20", "diary": True})
+    model.save(-1, {"title": "undated"})
+    proxy = TodoFilterModel(model)
+
+    proxy.chosenDate = "2026-11-20"
+    assert proxy.timeFilter == ""  # a day alone does not filter
+    proxy.timeFilter = "chosen"
+    # That day's tasks, diary included; undated todos are on no day.
+    assert [proxy.data(proxy.index(r, 0), TodoListModel.TitleRole)
+            for r in range(proxy.rowCount())] == ["a", "journal"]
+
+    proxy.chosenDate = "2026-12-05"
+    assert [proxy.data(proxy.index(r, 0), TodoListModel.TitleRole)
+            for r in range(proxy.rowCount())] == ["b"]
+
+    proxy.timeFilter = ""
+    assert proxy.rowCount() == 4
 
 
 def test_completion_reopening_and_creation_times(model):

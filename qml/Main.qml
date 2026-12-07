@@ -22,7 +22,7 @@ ApplicationWindow {
     property var amapService: null
     // Deleted todos (TrashModel).
     property var trashModel: null
-    // Motto and sort order (Preferences).
+    // Motto (Preferences).
     property var preferences: null
     // Chinese lunar dates for the date view (LunarCalendar).
     property var lunarCalendar: null

@@ -45,11 +45,11 @@ CToD 的功能说明、架构、平台约束和已知限制**全部写在 [READM
   - QML 用 `Qt.platform.os === "android"` 之类的判断。桌面/iOS 上没有的控制器（如 `imagePicker`、`locationService`）属性默认必须是 `null`，用之前判空或看 `available` 之类的属性，不能假定它存在。
 - Android 专属的东西只放 Android 路径：Java 类放 `android/src/org/ctod/ctod/`，清单组件由 `deploy.sh` 注入；不要为了 Android 去改 `deploy_windows` / `deploy_ios` 的打包流程。
 - 新模块在三个平台都必须能被导入：顶层不 import 平台专属包（需要时在函数内按平台导入），只用纯 Python 的第三方包（iOS 打包不能处理 C 扩展）。
-- 改动完成前核对一遍三个平台各走哪条分支，并按第 5 节验证：至少在 Windows 上跑通 `python -m pytest` 和 `python main.py`；用户可见的 Android 行为在真机确认；iOS 无法在本机构建，靠上面的隔离约定保证能导入、不执行 Android/Windows 分支，实在无法判断时在 README 里标**未验证**并说明原因。
+- 改动完成前核对一遍三个平台各走哪条分支，并按第 5 节验证：在 Windows 上跑通 `python -m pytest`、`python main.py` 和 QML 渲染检查；Android 用 `./deploy.sh android` 打包 `adb install -r` 装到真机即可（**不需要**在真机上逐项点验）；iOS 无法在本机构建，靠上面的隔离约定保证能导入、不执行 Android/Windows 分支，实在无法判断时在 README 里标**未验证**并说明原因。
 
 ## 5. 验证
 
 - 单元测试在 Windows 上跑：`python -m pytest`（本机是 `D:\python\python.exe`；WSL 里缺 `libxkbcommon.so.0`，跑不了）。QML 改动再跑 `pyside6-qmllint`，命令见 README「测试与检查」。
-- 测试基线（1.0.0 时）：`153 passed / 4 failed`，之后每次改动都会增加用例，目前是 `160 passed / 4 failed`。这 4 条是历史遗留、与当前改动无关，**不要**为了让它们通过去改代码或用例：`tests/test_model.py` 的 3 条（角色/字段期望，新增角色后它们的期望值本来就是旧的）、`tests/test_reminders.py::test_add_update_done_remove_keep_schedule_in_sync`（用例里写死了一个已经过去的日期）。
-- Android 的行为只能在真机上验证：`./deploy.sh android` 打包 → `adb install -r` → 用 `adb logcat`、`adb shell dumpsys`、`adb shell input tap/text` 检查（touch 注入需要开启“USB 调试（安全设置）”）。
+- 测试基线（1.0.0 时）：`153 passed / 4 failed`，之后每次改动都会增加用例，目前是 `161 passed / 4 failed`。这 4 条是历史遗留、与当前改动无关，**不要**为了让它们通过去改代码或用例：`tests/test_model.py` 的 3 条（角色/字段期望，新增角色后它们的期望值本来就是旧的）、`tests/test_reminders.py::test_add_update_done_remove_keep_schedule_in_sync`（用例里写死了一个已经过去的日期）。
+- Android 的行为**在 Windows 上验证**（`pytest` + QML 渲染检查），打包后 `adb install -r` 装到真机就行，不需要再在真机上逐项点验；只有在排查真机专属问题时才用 `adb logcat`、`adb shell dumpsys`、`adb shell input tap/text`（touch 注入需要开启“USB 调试（安全设置）”）。
 - 改动 README 里的验证状态时，只写实际验证过的东西。

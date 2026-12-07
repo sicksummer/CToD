@@ -202,6 +202,55 @@ SwipeDelegate {
         return item.visible && item.contains(item.mapFromItem(delegate, pressX, pressY))
     }
 
+    // Long press, then drag up or down: the row moves to that position (the list's model does the
+    // move, see startDrag/dragTo/endDrag below). Off unless the view allows reordering.
+    property bool reorderable: false
+    property bool dragging: false
+    property int dragId: -1
+    property real dragY: 0
+
+    readonly property var listView: ListView.view
+    readonly property bool dragged: delegate.dragging && delegate.todoId === delegate.dragId
+
+    // A DragHandler cannot start after the press has begun, so the row tracks the pointer with a
+    // MouseArea below its content (labels do not take presses; the buttons and the icons do).
+    function startDrag() {
+        const view = delegate.listView
+        if (!delegate.reorderable || !view || !view.model || view.draggingId >= 0)
+            return
+        dragId = delegate.todoId
+        dragging = true
+        view.draggingId = dragId
+        view.interactive = false  // the list must not scroll while the row is dragged
+    }
+
+    function dragTo(mouse) {
+        if (!dragging)
+            return
+        const view = delegate.listView
+        const point = delegate.mapToItem(view.contentItem, mouse.x, mouse.y)
+        dragY = point.y
+        if (point.y < 48)
+            view.contentY = Math.max(0, view.contentY - 20)
+        else if (point.y > view.height - 48)
+            view.contentY = Math.min(Math.max(0, view.contentHeight - view.height), view.contentY + 20)
+        const row = view.indexAt(view.width / 2, point.y)
+        if (row >= 0)
+            view.model.moveTodoToRow(dragId, row)
+    }
+
+    function endDrag() {
+        if (!dragging)
+            return
+        dragging = false
+        dragId = -1
+        const view = delegate.listView
+        if (view) {
+            view.draggingId = -1
+            view.interactive = true
+        }
+    }
+
     Timer {
         id: hideTimer
         interval: 700
@@ -215,6 +264,11 @@ SwipeDelegate {
         enabled: delegate.swipe.enabled
         onSwipedLeft: delegate.swipe.open(SwipeDelegate.Right)
         onSwipedRight: delegate.swipe.close()
+    }
+
+    // Highlight while this row is being dragged.
+    background: Rectangle {
+        color: delegate.dragged ? "#E8F1FF" : "transparent"
     }
 
     contentItem: RowLayout {
@@ -277,144 +331,203 @@ SwipeDelegate {
             }
         }
 
-        ColumnLayout {
-            spacing: 2
+        // Long press, then drag up or down: the row moves (a MouseArea, because a DragHandler
+        // cannot start once the press has begun). The labels let presses through to it; the
+        // buttons and icons handle their own, and a plain tap still expands the row.
+        Item {
             Layout.fillWidth: true
+            implicitHeight: column.implicitHeight
 
-            RowLayout {
-                spacing: 8
-                Layout.fillWidth: true
-                Layout.minimumHeight: 32
+            MouseArea {
+                id: dragArea
+                objectName: "dragArea"
+                anchors.fill: parent
+                property real pressX: 0
+                property real pressY: 0
+                property bool swiping: false
+
+                onPressed: (mouse) => {
+                    pressX = mouse.x
+                    pressY = mouse.y
+                    swiping = false
+                }
+                onPressAndHold: delegate.startDrag()
+                onPositionChanged: (mouse) => {
+                    if (delegate.dragging) {
+                        delegate.dragTo(mouse)
+                        return
+                    }
+                    // The swipe actions: the press never reaches SwipeDelegate's own swipe (this
+                    // MouseArea takes it), so a sideways drag opens or closes them here.
+                    if (swiping || !delegate.swipe.enabled)
+                        return
+                    const dx = mouse.x - pressX
+                    const dy = mouse.y - pressY
+                    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+                        swiping = true
+                        if (dx < 0)
+                            delegate.swipe.open(SwipeDelegate.Right)
+                        else
+                            delegate.swipe.close()
+                    }
+                }
+                onReleased: {
+                    swiping = false
+                    delegate.endDrag()
+                }
+                onCanceled: {
+                    swiping = false
+                    delegate.endDrag()
+                }
+                onClicked: {
+                    if (delegate.swipe.position !== 0) {
+                        delegate.swipe.close()
+                    } else if (!delegate.onButton(doneButton) && !delegate.onButton(iconButtons)) {
+                        delegate.expanded = !delegate.expanded
+                    }
+                }
+            }
+
+            ColumnLayout {
+                id: column
+                width: parent.width
+                spacing: 2
+
+                RowLayout {
+                    spacing: 8
+                    Layout.fillWidth: true
+                    Layout.minimumHeight: 32
+
+                    Label {
+                        text: delegate.title
+                        font.pixelSize: 16
+                        color: delegate.shownDone || delegate.carried ? "#8E8E93" : Material.foreground
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+
+                    Tag {
+                        objectName: "delayTag"
+                        // A diary or address entry never completes, so it is not "delayed" either.
+                        visible: delegate.delayDays > 0 && !delegate.plain
+                        text: delegate.shortRepeat ? qsTr("Delayed %1 times").arg(delegate.delayDays)
+                                                   : qsTr("Delayed %1 d").arg(delegate.delayDays)
+                        color: delegate.delayColor
+                        textColor: delegate.delayColor.hslLightness < 0.6 ? "white" : "#7A3300"
+                    }
+
+                    // "Carried over" on a repeating todo's uncompleted past day.
+                    Tag {
+                        objectName: "carriedTag"
+                        visible: delegate.carried
+                        text: qsTr("Carried over")
+                        color: "#E5E5EA"
+                        textColor: "#8E8E93"
+                    }
+                    // Only with a location; before the time tag, so the icons on the right stay lined
+                    // up across rows.
+                    IconButton {
+                        objectName: "navigateButton"
+                        visible: delegate.location !== ""
+                        iconName: "navigation"
+                        iconColor: "#007AFF"
+                        toolTip: delegate.location
+                        Layout.alignment: Qt.AlignVCenter
+                        onClicked: delegate.navigateRequested()
+                    }
+                    Tag {
+                        objectName: "timeTag"
+                        // Only the diary's or address entry's own day matters; it has no Today / Earlier
+                        // / Upcoming tag.
+                        visible: delegate.timeTag !== "" && !delegate.plain
+                        text: delegate.timeTag === "past" ? qsTr("Earlier")
+                            : delegate.timeTag === "today" ? qsTr("Today") : qsTr("Upcoming")
+                        color: delegate.timeTag === "past" ? "#E5E5EA"
+                             : delegate.timeTag === "today" ? "#E3F9E9" : "#E5F1FF"
+                        textColor: delegate.timeTag === "past" ? "#636366"
+                                 : delegate.timeTag === "today" ? "#248A3D" : "#007AFF"
+                    }
+                    Row {
+                        id: iconButtons
+                        spacing: 2
+                        Layout.alignment: Qt.AlignVCenter
+
+                        IconButton {
+                            id: priorityButton
+                            objectName: "priorityButton"
+                            // A diary or address entry has no priority, repeat rule or alarm, so it gets
+                            // none of these icons.
+                            visible: !delegate.plain
+                            iconName: "flag"
+                            iconColor: delegate.priorityColor
+                            enabled: !delegate.locked
+                            toolTip: delegate.priorityName
+                            onClicked: delegate.priorityRequested(priorityButton)
+                        }
+
+                        // Colored by repeat type (minutes purple, hours orange, days blue, yearly
+                        // green), light gray when not repeating; opens the repeat editor.
+                        IconButton {
+                            id: repeatButton
+                            objectName: "repeatButton"
+                            visible: !delegate.plain
+                            iconName: "repeat"
+                            iconColor: delegate.repeatColor
+                            enabled: !delegate.locked
+                            toolTip: delegate.repeatText()
+                            onClicked: delegate.repeatRequested(repeatButton)
+                        }
+                        IconButton {
+                            objectName: "alarmButton"
+                            visible: !delegate.plain
+                            iconName: delegate.alarmEnded ? "alarmOff" : "alarm"
+                            iconColor: delegate.alarmColor
+                            // No alarm on completed todos or carried-over days.
+                            enabled: !delegate.done && !delegate.carried
+                            toolTip: delegate.hasAlarm ? delegate.dueLabel() : qsTr("Alarm")
+                            onClicked: delegate.alarmToggled(!delegate.hasAlarm)
+                        }
+                    }
+                }
 
                 Label {
-                    text: delegate.title
-                    font.pixelSize: 16
-                    color: delegate.shownDone || delegate.carried ? "#8E8E93" : Material.foreground
-                    elide: Text.ElideRight
+                    id: notesLabel
+                    objectName: "notesLabel"
+                    visible: delegate.notes !== ""
+                    // StyledText elides the one-line preview; RichText (pre-wrap) keeps tabs and indentation.
+                    text: delegate.expanded ? delegate.notesRich : delegate.notesHtml
+                    textFormat: delegate.expanded ? Text.RichText : Text.StyledText
+                    linkColor: "#007AFF"
+                    color: "#8E8E93"
+                    font.pixelSize: 13
+                    wrapMode: delegate.expanded ? Text.Wrap : Text.NoWrap
+                    maximumLineCount: delegate.expanded ? 10000 : 1
+                    elide: delegate.expanded ? Text.ElideNone : Text.ElideRight
                     Layout.fillWidth: true
-                }
-
-                Tag {
-                    objectName: "delayTag"
-                    // A diary or address entry never completes, so it is not "delayed" either.
-                    visible: delegate.delayDays > 0 && !delegate.plain
-                    text: delegate.shortRepeat ? qsTr("Delayed %1 times").arg(delegate.delayDays)
-                                               : qsTr("Delayed %1 d").arg(delegate.delayDays)
-                    color: delegate.delayColor
-                    textColor: delegate.delayColor.hslLightness < 0.6 ? "white" : "#7A3300"
-                }
-
-                // "Carried over" on a repeating todo's uncompleted past day.
-                Tag {
-                    objectName: "carriedTag"
-                    visible: delegate.carried
-                    text: qsTr("Carried over")
-                    color: "#E5E5EA"
-                    textColor: "#8E8E93"
-                }
-                // Only with a location; before the time tag, so the icons on the right stay lined
-                // up across rows.
-                IconButton {
-                    objectName: "navigateButton"
-                    visible: delegate.location !== ""
-                    iconName: "navigation"
-                    iconColor: "#007AFF"
-                    toolTip: delegate.location
-                    Layout.alignment: Qt.AlignVCenter
-                    onClicked: delegate.navigateRequested()
-                }
-                Tag {
-                    objectName: "timeTag"
-                    // Only the diary's or address entry's own day matters; it has no Today / Earlier
-                    // / Upcoming tag.
-                    visible: delegate.timeTag !== "" && !delegate.plain
-                    text: delegate.timeTag === "past" ? qsTr("Earlier")
-                        : delegate.timeTag === "today" ? qsTr("Today") : qsTr("Upcoming")
-                    color: delegate.timeTag === "past" ? "#E5E5EA"
-                         : delegate.timeTag === "today" ? "#E3F9E9" : "#E5F1FF"
-                    textColor: delegate.timeTag === "past" ? "#636366"
-                             : delegate.timeTag === "today" ? "#248A3D" : "#007AFF"
-                }
-                Row {
-                    id: iconButtons
-                    spacing: 2
-                    Layout.alignment: Qt.AlignVCenter
-
-                    IconButton {
-                        id: priorityButton
-                        objectName: "priorityButton"
-                        // A diary or address entry has no priority, repeat rule or alarm, so it gets
-                        // none of these icons.
-                        visible: !delegate.plain
-                        iconName: "flag"
-                        iconColor: delegate.priorityColor
-                        enabled: !delegate.locked
-                        toolTip: delegate.priorityName
-                        onClicked: delegate.priorityRequested(priorityButton)
+                    Layout.bottomMargin: 4
+                    onLinkActivated: function(link) {
+                        // Inline images link to "ctod-image:<index>" (see notes_rich_text).
+                        if (link.startsWith("ctod-image:"))
+                            delegate.imageRequested(delegate.images[parseInt(link.substring(11), 10)])
+                        else
+                            Qt.openUrlExternally(link)
                     }
 
-                    // Colored by repeat type (minutes purple, hours orange, days blue, yearly
-                    // green), light gray when not repeating; opens the repeat editor.
-                    IconButton {
-                        id: repeatButton
-                        objectName: "repeatButton"
-                        visible: !delegate.plain
-                        iconName: "repeat"
-                        iconColor: delegate.repeatColor
-                        enabled: !delegate.locked
-                        toolTip: delegate.repeatText()
-                        onClicked: delegate.repeatRequested(repeatButton)
-                    }
-                    IconButton {
-                        objectName: "alarmButton"
-                        visible: !delegate.plain
-                        iconName: delegate.alarmEnded ? "alarmOff" : "alarm"
-                        iconColor: delegate.alarmColor
-                        // No alarm on completed todos or carried-over days.
-                        enabled: !delegate.done && !delegate.carried
-                        toolTip: delegate.hasAlarm ? delegate.dueLabel() : qsTr("Alarm")
-                        onClicked: delegate.alarmToggled(!delegate.hasAlarm)
+                    HoverHandler {
+                        cursorShape: notesLabel.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
                     }
                 }
-            }
 
-            Label {
-                id: notesLabel
-                objectName: "notesLabel"
-                visible: delegate.notes !== ""
-                // StyledText elides the one-line preview; RichText (pre-wrap) keeps tabs and indentation.
-                text: delegate.expanded ? delegate.notesRich : delegate.notesHtml
-                textFormat: delegate.expanded ? Text.RichText : Text.StyledText
-                linkColor: "#007AFF"
-                color: "#8E8E93"
-                font.pixelSize: 13
-                wrapMode: delegate.expanded ? Text.Wrap : Text.NoWrap
-                maximumLineCount: delegate.expanded ? 10000 : 1
-                elide: delegate.expanded ? Text.ElideNone : Text.ElideRight
-                Layout.fillWidth: true
-                Layout.bottomMargin: 4
-                onLinkActivated: function(link) {
-                    // Inline images link to "ctod-image:<index>" (see notes_rich_text).
-                    if (link.startsWith("ctod-image:"))
-                        delegate.imageRequested(delegate.images[parseInt(link.substring(11), 10)])
-                    else
-                        Qt.openUrlExternally(link)
+                // Completed / reopened / created time, recorded automatically; read-only.
+                Label {
+                    objectName: "historyLabel"
+                    visible: delegate.expanded && text !== ""
+                    text: delegate.historyLabel()
+                    color: "#8E8E93"
+                    font.pixelSize: 12
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: 4
                 }
-
-                HoverHandler {
-                    cursorShape: notesLabel.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
-                }
-            }
-
-            // Completed / reopened / created time, recorded automatically; read-only.
-            Label {
-                objectName: "historyLabel"
-                visible: delegate.expanded && text !== ""
-                text: delegate.historyLabel()
-                color: "#8E8E93"
-                font.pixelSize: 12
-                Layout.fillWidth: true
-                Layout.bottomMargin: 4
             }
         }
     }
