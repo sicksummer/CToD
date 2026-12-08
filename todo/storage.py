@@ -38,6 +38,10 @@ class Todo:
     diary: bool = False  # a diary entry: like a todo, but it cannot be completed
     address: bool = False  # an address entry: a place, also never completed
     sort_index: int = 0  # position in the manually ordered list (drag and drop)
+    # When the todo takes place on its day ("HH:MM", start <= end); None: not chosen, it then
+    # counts from its creation time (see TodoListModel's StartTimeRole).
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
 
     @property
     def plain(self) -> bool:
@@ -48,7 +52,8 @@ class Todo:
 
 _COLUMNS = ("id, title, notes, created_at, done, due_date, due_time, urgent, location, images, repeat,"
             " done_date, deleted_at, priority, missed_days, carried, last_alarm, done_at, reopened_at,"
-            " repeat_unit, repeat_every, repeat_from, repeat_at, diary, address, sort_index")
+            " repeat_unit, repeat_every, repeat_from, repeat_at, diary, address, sort_index, start_time,"
+            " end_time")
 
 # Columns added after the first release, with their definitions for ALTER TABLE.
 _ADDED_COLUMNS = {
@@ -74,6 +79,8 @@ _ADDED_COLUMNS = {
     "diary": "INTEGER NOT NULL DEFAULT 0",
     "address": "INTEGER NOT NULL DEFAULT 0",
     "sort_index": "INTEGER NOT NULL DEFAULT 0",
+    "start_time": "TEXT",
+    "end_time": "TEXT",
 }
 
 PRIORITY_LOW, PRIORITY_NORMAL, PRIORITY_URGENT = 0, 1, 2
@@ -141,6 +148,24 @@ class TodoRepository:
         return priority
 
     @staticmethod
+    def _clean_span(start_time: Optional[str], end_time: Optional[str]):
+        """Start and end time ("HH:MM"): both or neither; an end alone is invalid, a start alone
+        ends at once."""
+        start_time = start_time or None
+        end_time = end_time or None
+        if start_time is None:
+            if end_time is not None:
+                raise ValueError("end_time requires start_time")
+            return None, None
+        end_time = end_time or start_time
+        for value in (start_time, end_time):
+            if not _TIME_RE.match(value):
+                raise ValueError(f"invalid time: {value!r}")
+        if end_time < start_time:
+            raise ValueError(f"end {end_time} before start {start_time}")
+        return start_time, end_time
+
+    @staticmethod
     def _clean_repeat(unit: str, every, repeat_from: Optional[str], repeat_at: Optional[str]):
         if unit not in REPEAT_LIMITS:
             raise ValueError(f"invalid repeat unit: {unit!r}")
@@ -190,6 +215,8 @@ class TodoRepository:
             bool(row["diary"]),
             bool(row["address"]),
             row["sort_index"],
+            start_time=row["start_time"],
+            end_time=row["end_time"],
         )
 
     def list(self) -> List[Todo]:
@@ -232,9 +259,12 @@ class TodoRepository:
         repeat_at: Optional[str] = None,
         diary: bool = False,
         address: bool = False,
+        start_time: Optional[str] = None,
+        end_time: Optional[str] = None,
     ) -> Todo:
         title = self._clean_title(title)
         due_date, due_time = self._clean_due(due_date, due_time)
+        start_time, end_time = self._clean_span(start_time, end_time)
         repeat_unit, repeat_every, repeat_from, repeat_at = self._clean_repeat(
             repeat_unit, repeat_every, repeat_from, repeat_at)
         due_time, urgent, repeat, repeat_unit, repeat_every, repeat_from, repeat_at, priority = (
@@ -247,13 +277,13 @@ class TodoRepository:
         cur = self._conn.execute(
             "INSERT INTO todos (title, notes, created_at, due_date, due_time, urgent, location,"
             " images, repeat, priority, missed_days, carried, last_alarm, repeat_unit, repeat_every,"
-            " repeat_from, repeat_at, diary, address, sort_index)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " repeat_from, repeat_at, diary, address, sort_index, start_time, end_time)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (title, notes or "", created_at, due_date, due_time, 1 if urgent else 0,
              location or "", json.dumps(list(images)), 1 if repeat else 0,
              self._clean_priority(priority), max(0, int(missed_days)), 1 if carried else 0, due_time,
              repeat_unit, repeat_every, repeat_from, repeat_at, 1 if diary else 0, 1 if address else 0,
-             sort_index),
+             sort_index, start_time, end_time),
         )
         self._conn.commit()
         return self.get(cur.lastrowid)
@@ -282,12 +312,15 @@ class TodoRepository:
         repeat_at: Optional[str] = None,
         diary: bool = False,
         address: bool = False,
+        start_time: Optional[str] = None,
+        end_time: Optional[str] = None,
     ) -> bool:
         title = self._clean_title(title)
         # An address entry keeps its type: it cannot be turned back into a task (see Todo.address).
         row = self._conn.execute("SELECT address FROM todos WHERE id = ?", (todo_id,)).fetchone()
         address = address or bool(row is not None and row["address"])
         due_date, due_time = self._clean_due(due_date, due_time)
+        start_time, end_time = self._clean_span(start_time, end_time)
         repeat_unit, repeat_every, repeat_from, repeat_at = self._clean_repeat(
             repeat_unit, repeat_every, repeat_from, repeat_at)
         due_time, urgent, repeat, repeat_unit, repeat_every, repeat_from, repeat_at, priority = (
@@ -296,12 +329,13 @@ class TodoRepository:
         cur = self._conn.execute(
             "UPDATE todos SET title = ?, notes = ?, due_date = ?, due_time = ?, urgent = ?,"
             " location = ?, images = ?, repeat = ?, priority = ?, last_alarm = COALESCE(?, last_alarm),"
-            " repeat_unit = ?, repeat_every = ?, repeat_from = ?, repeat_at = ?, diary = ?, address = ?"
+            " repeat_unit = ?, repeat_every = ?, repeat_from = ?, repeat_at = ?, diary = ?, address = ?,"
+            " start_time = ?, end_time = ?"
             " WHERE id = ?",
             (title, notes or "", due_date, due_time, 1 if urgent else 0, location or "",
              json.dumps(list(images)), 1 if repeat else 0, self._clean_priority(priority), due_time,
              repeat_unit, repeat_every, repeat_from, repeat_at, 1 if diary else 0, 1 if address else 0,
-             todo_id),
+             start_time, end_time, todo_id),
         )
         if diary or address:
             # A diary or address entry cannot be completed and keeps no alarm.

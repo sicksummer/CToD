@@ -40,7 +40,12 @@ SwipeDelegate {
     // "YYYY-MM-DD HH:MM" an uncompleted todo was reopened after being completed, else "".
     required property string reopenedAt
     required property string createdAt  // "YYYY-MM-DD HH:MM"
+    // "HH:MM" it starts / ends on its day (its creation time when none was chosen).
+    required property string startTime
+    required property string endTime
     required property int index          // row in the view
+    // The date view shows the time in a column on the left, like a calendar's day.
+    property bool showTime: false
 
     // When completed items are hidden, keep the filled circle visible briefly before hiding the row.
     property bool hideWhenDone: true
@@ -342,6 +347,31 @@ SwipeDelegate {
 
     contentItem: RowLayout {
         spacing: 12
+
+        // Start above end (the end only when it differs), level with the title.
+        Column {
+            objectName: "timeColumn"
+            visible: delegate.showTime
+            Layout.alignment: Qt.AlignTop
+            Layout.topMargin: 6
+            Layout.preferredWidth: 40
+
+            Label {
+                objectName: "startTimeLabel"
+                text: delegate.startTime
+                font.pixelSize: 13
+                font.features: { "tnum": 1 }
+                color: delegate.shownDone || delegate.carried ? "#8E8E93" : Material.foreground
+            }
+            Label {
+                objectName: "endTimeLabel"
+                visible: delegate.endTime !== delegate.startTime
+                text: delegate.endTime
+                font.pixelSize: 12
+                font.features: { "tnum": 1 }
+                color: "#8E8E93"
+            }
+        }
 
         AbstractButton {
             id: doneButton

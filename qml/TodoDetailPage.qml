@@ -39,9 +39,28 @@ Page {
     property bool notesLoaded: false
     // Where "+" inserts images: the notes cursor if the notes have focus, else the end.
     property int imageInsertPosition: -1
-    // The todo's day: today for new todos (or the day picked in the date view); not editable here.
+    // The todo's day: today for new todos (or the day picked in the date view); changed in the
+    // "Date & Time" card, to today or later (any day in test mode). Older todos may have none.
     property bool hasDate: false
     property date selectedDate: new Date()
+    property bool dateExpanded: false
+    // When it takes place that day ("Time" on): start and end. Off, it starts and ends when it is
+    // created. Like the day, a time chosen here must be ahead (any in test mode).
+    property bool hasSpan: false
+    property int startHour: 9
+    property int startMinute: 0
+    property int endHour: 10
+    property int endMinute: 0
+    // The time picker shown: "start", "end" or "".
+    property string spanEditing: ""
+    readonly property bool testMode: todoModel.testMode
+    readonly property bool dateInvalid: !testMode && hasDate && currentData().dueDate !== initialData.dueDate
+                                        && currentData().dueDate < isoDate(now)
+    readonly property bool endBeforeStart: hasSpan && endHour * 60 + endMinute < startHour * 60 + startMinute
+    // A start or end chosen (or moved to another day) here before the current minute.
+    readonly property bool spanInvalid: !testMode && hasSpan
+                                        && ((spanChanged("startTime") && clockPassed(startHour, startMinute))
+                                            || (spanChanged("endTime") && clockPassed(endHour, endMinute)))
     // Alarm: on when the todo has a time (on its day).
     property bool hasTime: false
     property int hour: 9
@@ -93,7 +112,8 @@ Page {
         return Math.max(0, height - keyboard.y / scale) + headroom
     }
 
-    readonly property bool canSave: titleText.trim().length > 0 && !alarmInvalid
+    readonly property bool canSave: titleText.trim().length > 0 && !alarmInvalid && !dateInvalid
+                                    && !spanInvalid && !endBeforeStart
                                     && !(repeat && !repeatEditor.valid) && !readOnly
     readonly property bool dirty: JSON.stringify(currentData()) !== JSON.stringify(initialData)
     // A todo completed on an earlier day can only be viewed (see TodoListModel._locked).
@@ -105,6 +125,50 @@ Page {
 
     function isoDate(d) {
         return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate())
+    }
+
+    function clock(h, m) {
+        return pad(h) + ":" + pad(m)
+    }
+
+    // Before the current minute on the todo's day.
+    function clockPassed(h, m) {
+        return isoDate(selectedDate) + " " + clock(h, m) < isoDate(now) + " " + clock(now.getHours(), now.getMinutes())
+    }
+
+    // The start or end ("startTime" / "endTime") differs from the saved one, or the day does.
+    function spanChanged(key) {
+        const data = currentData()
+        return data[key] !== initialData[key] || data.dueDate !== initialData.dueDate
+    }
+
+    // Turning the time on starts at the next full hour, for an hour (within the day).
+    function setSpanEnabled(on) {
+        hasSpan = on
+        spanEditing = on ? "start" : ""
+        if (!on)
+            return
+        now = new Date()
+        const next = now.getHours() + 1
+        if (next <= 23) {
+            startHour = next
+            startMinute = 0
+        } else {
+            startHour = 23
+            startMinute = Math.min(59, now.getMinutes() + 1)
+        }
+        endHour = Math.min(23, startHour + 1)
+        endMinute = startHour + 1 > 23 ? 59 : startMinute
+    }
+
+    // A new start keeps the duration (the end stays within the day).
+    function setStart(h, m) {
+        const duration = Math.max(0, endHour * 60 + endMinute - (startHour * 60 + startMinute))
+        startHour = h
+        startMinute = m
+        const end = Math.min(23 * 60 + 59, h * 60 + m + duration)
+        endHour = Math.floor(end / 60)
+        endMinute = end % 60
     }
 
     function currentData() {
@@ -122,7 +186,9 @@ Page {
             location: locationShown ? locationText.trim() : "",
             images: images.slice(),
             diary: diary,
-            address: address
+            address: address,
+            startTime: hasDate && hasSpan && !address ? clock(startHour, startMinute) : "",
+            endTime: hasDate && hasSpan && !address ? clock(endHour, endMinute) : ""
         }
     }
 
@@ -181,6 +247,13 @@ Page {
             hasLocation = t.location !== ""
             diary = t.diary
             address = t.address
+            hasSpan = t.startTime !== ""
+            if (hasSpan) {
+                startHour = parseInt(t.startTime.substring(0, 2), 10)
+                startMinute = parseInt(t.startTime.substring(3, 5), 10)
+                endHour = parseInt(t.endTime.substring(0, 2), 10)
+                endMinute = parseInt(t.endTime.substring(3, 5), 10)
+            }
         } else {
             hasDate = true
             selectedDate = defaultDate !== "" ? new Date(defaultDate + "T00:00:00") : new Date()
@@ -313,7 +386,7 @@ Page {
     Timer {
         interval: 1000
         repeat: true
-        running: page.hasTime
+        running: page.hasTime || page.hasSpan || page.dateExpanded
         onTriggered: page.now = new Date()
     }
 
@@ -402,6 +475,36 @@ Page {
 
     background: Rectangle {
         color: "#F2F2F7"
+    }
+
+    // A label with its value on the right (blue while its picker is open); tapping toggles the picker.
+    component ValueRow: ItemDelegate {
+        id: valueRow
+        property string value: ""
+        property bool active: false
+
+        Layout.fillWidth: true
+        leftPadding: 16
+        rightPadding: 16
+        topPadding: 12
+        bottomPadding: 12
+        background: Rectangle {
+            color: valueRow.down ? "#E5E5EA" : "transparent"
+            radius: 12
+        }
+        contentItem: RowLayout {
+            Label {
+                text: valueRow.text
+                font.pixelSize: 16
+                Layout.fillWidth: true
+            }
+            Label {
+                objectName: valueRow.objectName + "Value"
+                text: valueRow.value
+                font.pixelSize: 16
+                color: valueRow.active ? "#007AFF" : "#8E8E93"
+            }
+        }
     }
 
     header: Item {
@@ -614,6 +717,116 @@ Page {
                             }
                         }
                     }
+                }
+
+                // The day and, optionally, the start and end time. Address entries are places, not
+                // events: they have neither.
+                SectionHeader {
+                    text: qsTr("Date & Time")
+                    visible: !page.address
+                }
+                Card {
+                    objectName: "dateTimeCard"
+                    enabled: !page.readOnly
+                    visible: !page.address
+
+                    ValueRow {
+                        objectName: "dateRow"
+                        text: qsTr("Date")
+                        value: page.hasDate ? page.selectedDate.toLocaleDateString(Qt.locale(Qt.uiLanguage), Locale.LongFormat)
+                                            : qsTr("No date")
+                        active: page.dateExpanded
+                        onClicked: {
+                            page.dateExpanded = !page.dateExpanded
+                            page.spanEditing = ""
+                        }
+                    }
+                    Loader {
+                        Layout.fillWidth: true
+                        active: page.dateExpanded
+                        visible: active
+                        sourceComponent: CalendarPicker {
+                            objectName: "dateCalendar"
+                            selectedDate: page.selectedDate
+                            // Today or later; test mode allows earlier days.
+                            minimumDay: page.testMode ? "" : page.isoDate(page.now)
+                            onPicked: function(date) {
+                                page.selectedDate = date
+                                page.hasDate = true
+                            }
+                        }
+                    }
+                    Separator {}
+                    ToggleRow {
+                        objectName: "timeRow"
+                        text: qsTr("Time")
+                        on: page.hasSpan
+                        subtitle: page.clock(page.startHour, page.startMinute) + " – " + page.clock(page.endHour, page.endMinute)
+                        onSwitched: function(on) { page.setSpanEnabled(on) }
+                        onClicked: page.setSpanEnabled(!page.hasSpan)
+                    }
+                    ValueRow {
+                        objectName: "startRow"
+                        visible: page.hasSpan
+                        text: qsTr("Starts")
+                        value: page.clock(page.startHour, page.startMinute)
+                        active: page.spanEditing === "start"
+                        onClicked: {
+                            page.spanEditing = page.spanEditing === "start" ? "" : "start"
+                            page.dateExpanded = false
+                        }
+                    }
+                    Loader {
+                        Layout.fillWidth: true
+                        active: page.hasSpan && page.spanEditing === "start"
+                        visible: active
+                        sourceComponent: TimePicker {
+                            objectName: "startPicker"
+                            hour: page.startHour
+                            minute: page.startMinute
+                            onEdited: function(hour, minute) { page.setStart(hour, minute) }
+                        }
+                    }
+                    ValueRow {
+                        objectName: "endRow"
+                        visible: page.hasSpan
+                        text: qsTr("Ends")
+                        value: page.clock(page.endHour, page.endMinute)
+                        active: page.spanEditing === "end"
+                        onClicked: {
+                            page.spanEditing = page.spanEditing === "end" ? "" : "end"
+                            page.dateExpanded = false
+                        }
+                    }
+                    Loader {
+                        Layout.fillWidth: true
+                        active: page.hasSpan && page.spanEditing === "end"
+                        visible: active
+                        sourceComponent: TimePicker {
+                            objectName: "endPicker"
+                            hour: page.endHour
+                            minute: page.endMinute
+                            onEdited: function(hour, minute) {
+                                page.endHour = hour
+                                page.endMinute = minute
+                            }
+                        }
+                    }
+                }
+                Label {
+                    objectName: "dateTimeHint"
+                    visible: !page.address && text !== ""
+                    text: page.dateInvalid ? qsTr("Choose today or a later day")
+                        : page.endBeforeStart ? qsTr("The end cannot be before the start")
+                        : page.spanInvalid ? qsTr("This time has already passed")
+                        : !page.hasSpan ? qsTr("Without a time, it starts and ends when it is created")
+                        : ""
+                    color: page.dateInvalid || page.endBeforeStart || page.spanInvalid ? "#FF3B30" : "#8E8E93"
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 16
+                    Layout.rightMargin: 16
                 }
 
                 // A diary or address entry has no alarm, repeat rule or priority.

@@ -247,3 +247,30 @@ def test_a_diary_entry_is_not_an_address_entry(repo):
     t = repo.add("day", diary=True)
     got = repo.get(t.id)
     assert (got.diary, got.address, got.plain) == (True, False, True)
+
+
+def test_start_and_end_time_round_trip_and_validation(repo):
+    t = repo.add("meeting", due_date="2026-12-10", start_time="09:00", end_time="10:30")
+    assert (t.start_time, t.end_time) == ("09:00", "10:30")
+    # A start alone ends at once; none is fine (the todo then counts from its creation time).
+    assert repo.update(t.id, "meeting", due_date="2026-12-10", start_time="11:00") is True
+    assert (repo.get(t.id).start_time, repo.get(t.id).end_time) == ("11:00", "11:00")
+    assert repo.update(t.id, "meeting", due_date="2026-12-10") is True
+    assert (repo.get(t.id).start_time, repo.get(t.id).end_time) == (None, None)
+    for start, end in [("10:00", "09:59"), ("9:00", None), (None, "10:00"), ("24:00", None)]:
+        with pytest.raises(ValueError):
+            repo.add("bad", start_time=start, end_time=end)
+
+
+def test_migration_adds_start_and_end_time(tmp_path):
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE todos (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,"
+                 " notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)")
+    conn.execute("INSERT INTO todos (title, created_at) VALUES ('old', '2026-01-02T08:15:00')")
+    conn.commit()
+    conn.close()
+    repo = TodoRepository(str(path))
+    (todo,) = repo.list()
+    assert (todo.start_time, todo.end_time) == (None, None)
+    repo.close()

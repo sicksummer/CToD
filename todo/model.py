@@ -21,7 +21,7 @@ from .storage import PRIORITY_NORMAL, REPEAT_LIMITS, Todo, TodoRepository
 
 # Keys used by QML for a todo's editable fields (see get()/save()).
 _FIELDS = ("title", "notes", "dueDate", "dueTime", "urgent", "repeat", "repeatUnit", "repeatEvery", "priority",
-           "location", "images", "diary", "address")
+           "location", "images", "diary", "address", "startTime", "endTime")
 # Repeat units that run on a fixed schedule within the day (see TodoListModel.roll_repeats).
 SHORT_UNITS = ("minute", "hour")
 _STAMP = "%Y-%m-%d %H:%M"
@@ -80,6 +80,11 @@ def notes_rich_text(text: str, images: Sequence[InlineImage] = ()) -> str:
                 f'width="{width}" height="{height}"></a>')
     body = _with_images(text, images, "color:#007AFF;", tag)
     return f'<div style="white-space:pre-wrap;">{body}</div>'
+
+
+def start_time(todo: Todo) -> str:
+    """"HH:MM" the todo starts on its day: the chosen time, or else when it was created."""
+    return todo.start_time or todo.created_at[11:16]
 
 
 def delay_days(todo: Todo, today: date) -> int:
@@ -155,6 +160,9 @@ class TodoListModel(QAbstractListModel):
     DiaryRole = Qt.UserRole + 24
     AddressRole = Qt.UserRole + 25
     SortIndexRole = Qt.UserRole + 26
+    # "HH:MM" the todo starts / ends on its day; without a chosen time, its creation time.
+    StartTimeRole = Qt.UserRole + 27
+    EndTimeRole = Qt.UserRole + 28
 
     dueDaysChanged = Signal()
     trashChanged = Signal()
@@ -285,6 +293,10 @@ class TodoListModel(QAbstractListModel):
             return item.address
         if role == self.SortIndexRole:
             return item.sort_index
+        if role == self.StartTimeRole:
+            return start_time(item)
+        if role == self.EndTimeRole:
+            return item.end_time or start_time(item)
         return None
 
     def roleNames(self):
@@ -315,6 +327,8 @@ class TodoListModel(QAbstractListModel):
             self.DiaryRole: QByteArray(b"diary"),
             self.AddressRole: QByteArray(b"address"),
             self.SortIndexRole: QByteArray(b"sortIndex"),
+            self.StartTimeRole: QByteArray(b"startTime"),
+            self.EndTimeRole: QByteArray(b"endTime"),
         }
 
     def _image_urls(self, todo: Todo) -> List[str]:
@@ -415,6 +429,9 @@ class TodoListModel(QAbstractListModel):
             "images": self._image_urls(t),
             "diary": t.diary,
             "address": t.address,
+            # The chosen times ("HH:MM"), or "" when none was chosen.
+            "startTime": t.start_time or "",
+            "endTime": t.end_time or "",
         }
 
     def _store_images(self, urls) -> Tuple[List[str], List[str], List[int]]:
@@ -447,10 +464,10 @@ class TodoListModel(QAbstractListModel):
         row = self._row_of(todo_id)
         if todo_id >= 0 and (row < 0 or self._locked(self._items[row])):
             return -1
-        old_images = self._items[row].images if row >= 0 else []
+        old = self._items[row] if row >= 0 else None
+        old_images = old.images if old else []
         names, imported, failed = self._store_images(values["images"])
         notes = align_notes(drop_markers(values["notes"] or "", failed), len(names))
-        old = self._items[row] if row >= 0 else None
         fields = {
             "due_date": values["dueDate"] or None,
             "due_time": values["dueTime"] or None,
@@ -464,6 +481,9 @@ class TodoListModel(QAbstractListModel):
             "images": names,
             "diary": bool(values["diary"]),
             "address": bool(values["address"]),
+            # The details page only offers today or later and times ahead (any in test mode).
+            "start_time": values["startTime"] or None,
+            "end_time": values["endTime"] or None,
         }
         if fields["repeat_unit"] == "year":
             fields["repeat_every"] = 1
@@ -537,7 +557,7 @@ class TodoListModel(QAbstractListModel):
         fields = dict(due_date=t.due_date, due_time=t.due_time, urgent=t.urgent, location=t.location,
                       images=t.images, repeat=t.repeat, priority=t.priority, repeat_unit=t.repeat_unit,
                       repeat_every=t.repeat_every, repeat_from=t.repeat_from, repeat_at=t.repeat_at,
-                      diary=t.diary, address=t.address)
+                      diary=t.diary, address=t.address, start_time=t.start_time, end_time=t.end_time)
         fields.update(changes)
         if schedule:
             fields = self._with_schedule(t, fields, start)
@@ -605,7 +625,7 @@ class TodoListModel(QAbstractListModel):
         fields = self._with_schedule(None, dict(
             due_date=day, due_time=due_time, urgent=t.urgent, location=t.location, images=names,
             repeat=t.repeat, priority=t.priority, repeat_unit=t.repeat_unit, repeat_every=t.repeat_every,
-            diary=t.diary, address=t.address))
+            diary=t.diary, address=t.address, start_time=t.start_time, end_time=t.end_time))
         copy = self.add(t.title, notes, **fields)
         if copy is None:
             self._delete_images(names)
@@ -746,7 +766,9 @@ class TodoListModel(QAbstractListModel):
                         due_time=item.due_time if day == item.due_date else None,
                         urgent=item.urgent, location=item.location, images=names,
                         priority=item.priority, missed_days=item.missed_days, carried=not done,
-                        diary=item.diary, address=item.address)
+                        diary=item.diary, address=item.address,
+                        # The day keeps its time slot (also without a chosen time).
+                        start_time=start_time(item), end_time=item.end_time or start_time(item))
         if copy is None:
             self._delete_images(names)
         elif done:
@@ -871,6 +893,7 @@ class TodoFilterModel(QAbstractProxyModel):
     filtersChanged = Signal()
     matchAllChanged = Signal()
     addressViewChanged = Signal()
+    byTimeChanged = Signal()
 
     # "today", "earlier", "future" (by the todo's day), "uncompleted" (not completed yet; for the
     # date view, the list view shows no completed todos anyway), "delayed" (put off at least a
@@ -884,7 +907,8 @@ class TodoFilterModel(QAbstractProxyModel):
         self._filters: List[str] = []
         self._match_all = False
         self._address_view = False
-        self._rows: List[int] = []  # the source rows shown, in ascending order
+        self._by_time = False
+        self._rows: List[int] = []  # the source rows shown, in _key order
         self.setSourceModel(source)
         self._rows = self._accepted_rows()
         source.rowsInserted.connect(self._source_rows_inserted)
@@ -929,17 +953,37 @@ class TodoFilterModel(QAbstractProxyModel):
         return self.createIndex(row, 0) if row >= 0 else QModelIndex()
 
     # --- keeping the rows in step with the source ---
+    # The rows are kept ordered by _key: the manual order, or by start time (manual order among
+    # equal times) with byTime.
+
+    def _key(self, source_row: int) -> Tuple:
+        if not self._by_time:
+            return (source_row,)
+        source = self.sourceModel()
+        return (source.data(source.index(source_row, 0), TodoListModel.StartTimeRole), source_row)
+
+    def _position(self, rows: List[int], source_row: int) -> int:
+        """Where source_row goes among rows (in _key order)."""
+        if not self._by_time:
+            return bisect.bisect_left(rows, source_row)
+        return bisect.bisect_left([self._key(row) for row in rows], self._key(source_row))
 
     def _proxy_row(self, source_row: int) -> int:
+        if self._by_time:
+            try:
+                return self._rows.index(source_row)
+            except ValueError:
+                return -1
         row = bisect.bisect_left(self._rows, source_row)
         return row if row < len(self._rows) and self._rows[row] == source_row else -1
 
     def _accepted_rows(self) -> List[int]:
-        return [row for row in range(self.sourceModel().rowCount())
+        rows = [row for row in range(self.sourceModel().rowCount())
                 if self.filterAcceptsRow(row, QModelIndex())]
+        return sorted(rows, key=self._key) if self._by_time else rows
 
     def _insert(self, source_row: int) -> None:
-        row = bisect.bisect_left(self._rows, source_row)
+        row = self._position(self._rows, source_row)
         self.beginInsertRows(QModelIndex(), row, row)
         self._rows.insert(row, source_row)
         self.endInsertRows()
@@ -979,6 +1023,16 @@ class TodoFilterModel(QAbstractProxyModel):
             return row
 
         block = [row for row, source_row in enumerate(self._rows) if start <= source_row <= end]
+        if self._by_time:
+            # Only the order among equal times can change: rare enough to show all rows anew.
+            remapped = [moved(row) for row in self._rows]
+            if remapped == sorted(remapped, key=self._key):
+                self._rows = remapped
+            else:
+                self.beginResetModel()
+                self._rows = sorted(remapped, key=self._key)
+                self.endResetModel()
+            return
         new_rows = sorted(moved(row) for row in self._rows)
         if block:
             # The moved rows are next to each other here too; the others keep their order, so the
@@ -1002,8 +1056,22 @@ class TodoFilterModel(QAbstractProxyModel):
             elif row < 0 and accepted:
                 self._insert(source_row)
             elif row >= 0:
+                if self._by_time:
+                    row = self._reposition(row)
                 index = self.index(row, 0)
                 self.dataChanged.emit(index, index, list(roles or []))
+
+    def _reposition(self, row: int) -> int:
+        """Moves a row whose start time changed to its new place; returns where it is now."""
+        source_row = self._rows[row]
+        rest = self._rows[:row] + self._rows[row + 1:]
+        new_row = self._position(rest, source_row)
+        if new_row != row:
+            self.beginMoveRows(QModelIndex(), row, row, QModelIndex(),
+                               new_row if new_row < row else new_row + 1)
+            self._rows = rest[:new_row] + [source_row] + rest[new_row:]
+            self.endMoveRows()
+        return new_row
 
     def _source_reset(self, *args) -> None:
         self.beginResetModel()
@@ -1089,6 +1157,22 @@ class TodoFilterModel(QAbstractProxyModel):
         self.addressViewChanged.emit()
 
     addressView = Property(bool, _get_address_view, _set_address_view, notify=addressViewChanged)
+
+    def _get_by_time(self) -> bool:
+        return self._by_time
+
+    def _set_by_time(self, value: bool) -> None:
+        value = bool(value)
+        if value == self._by_time:
+            return
+        self.beginResetModel()
+        self._by_time = value
+        self._rows = self._accepted_rows()
+        self.endResetModel()
+        self.byTimeChanged.emit()
+
+    # Rows by start time (the date view, like a day in a calendar) instead of the manual order.
+    byTime = Property(bool, _get_by_time, _set_by_time, notify=byTimeChanged)
 
     def _meets(self, key: str, index) -> bool:
         source = self.sourceModel()

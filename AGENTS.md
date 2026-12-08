@@ -50,6 +50,6 @@ CToD 的功能说明、架构、平台约束和已知限制**全部写在 [READM
 ## 5. 验证
 
 - 单元测试在 Windows 上跑：`python -m pytest`（本机是 `D:\python\python.exe`；WSL 里缺 `libxkbcommon.so.0`，跑不了）。QML 改动再跑 `pyside6-qmllint`，命令见 README「测试与检查」。
-- 测试基线（1.0.0 时）：`153 passed / 4 failed`，之后每次改动都会增加用例，目前是 `163 passed / 4 failed`。这 4 条是历史遗留、与当前改动无关，**不要**为了让它们通过去改代码或用例：`tests/test_model.py` 的 3 条（角色/字段期望，新增角色后它们的期望值本来就是旧的）、`tests/test_reminders.py::test_add_update_done_remove_keep_schedule_in_sync`（用例里写死了一个已经过去的日期）。
+- 测试基线（1.0.0 时）：`153 passed / 4 failed`，之后每次改动都会增加用例，目前是 `167 passed / 4 failed`。这 4 条是历史遗留、与当前改动无关，**不要**为了让它们通过去改代码或用例：`tests/test_model.py` 的 3 条（角色/字段期望，新增角色后它们的期望值本来就是旧的）、`tests/test_reminders.py::test_add_update_done_remove_keep_schedule_in_sync`（用例里写死了一个已经过去的日期）。
 - Android 的行为**在 Windows 上验证**（`pytest` + QML 渲染检查），打包后 `adb install -r` 装到真机就行，不需要再在真机上逐项点验；只有在排查真机专属问题时才用 `adb logcat`、`adb shell dumpsys`、`adb shell input tap/text`（touch 注入需要开启“USB 调试（安全设置）”）。
 - 改动 README 里的验证状态时，只写实际验证过的东西。

@@ -90,9 +90,10 @@ def main() -> int:
     repo = TodoRepository(db_path)
     model = TodoListModel(repo, ImageStore(Path(db_path).parent / "images"))
     todo_filter = TodoFilterModel(model)
-    # Date view: the selected day's todos, completed ones included until hidden from the menu.
+    # Date view: the selected day's todos by time, completed ones included unless filtered out.
     day_filter = TodoFilterModel(model)
     day_filter.showCompleted = True
+    day_filter.byTime = True
     # Address view: the address entries, which no other view shows.
     address_filter = TodoFilterModel(model)
     address_filter.addressView = True

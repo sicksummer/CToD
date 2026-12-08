@@ -414,6 +414,55 @@ def test_filter_in_the_date_view(model):
     assert ids(day) == [journal]
 
 
+def test_start_and_end_times(model):
+    timed = model.save(-1, {"title": "meeting", "dueDate": "2026-12-10", "startTime": "09:00",
+                            "endTime": "10:30"})
+    untimed = model.save(-1, {"title": "call", "dueDate": "2026-12-10"})
+    assert (model.get(timed)["startTime"], model.get(timed)["endTime"]) == ("09:00", "10:30")
+    assert (model.get(untimed)["startTime"], model.get(untimed)["endTime"]) == ("", "")
+    role = lambda todo_id, r: model.data(model.index(ids(model).index(todo_id)), r)
+    assert (role(timed, TodoListModel.StartTimeRole), role(timed, TodoListModel.EndTimeRole)) == ("09:00", "10:30")
+    # Without a chosen time it starts and ends when it was created.
+    created = model._repo.get(untimed).created_at[11:16]
+    assert role(untimed, TodoListModel.StartTimeRole) == role(untimed, TodoListModel.EndTimeRole) == created
+    # An end before the start is refused; other changes keep the times.
+    assert model.save(timed, {"title": "meeting", "dueDate": "2026-12-10", "startTime": "11:00",
+                              "endTime": "10:00"}) == -1
+    assert model.setPriority(timed, 2) is True
+    assert model.get(timed)["startTime"] == "09:00"
+    copy = model.copyTo(timed, "2099-01-01")
+    assert (model.get(copy)["startTime"], model.get(copy)["endTime"]) == ("09:00", "10:30")
+
+
+def test_date_view_orders_by_time(model):
+    day = lambda: {"dueDate": "2026-12-10"}
+    late = model.save(-1, {"title": "late", **day(), "startTime": "18:00"})
+    early = model.save(-1, {"title": "early", **day(), "startTime": "08:00", "endTime": "09:00"})
+    also_early = model.save(-1, {"title": "also early", **day(), "startTime": "08:00"})
+    listing = TodoFilterModel(model)
+    view = TodoFilterModel(model)
+    view.date = "2026-12-10"
+    view.byTime = True
+    # Equal times keep the manual order; the list view keeps the manual order altogether.
+    assert ids(view) == [early, also_early, late]
+    assert ids(listing)[1:] == [late, early, also_early]
+
+    moved, resets = [], []
+    view.rowsMoved.connect(lambda _p, start, end, _d, dest: moved.append((start, dest)))
+    view.modelReset.connect(lambda: resets.append(True))
+    # A new time moves the row (no reset, so the view animates it); a new todo goes in its place.
+    model.save(late, {"title": "late", **day(), "startTime": "07:00"})
+    assert ids(view) == [late, early, also_early]
+    assert moved == [(2, 0)] and resets == []
+    noon = model.save(-1, {"title": "noon", **day(), "startTime": "12:00"})
+    assert ids(view) == [late, early, also_early, noon]
+    # Dragging in the list view only changes the order among equal times.
+    assert listing.moveTodoToRow(also_early, 1) is True
+    assert ids(view) == [late, also_early, early, noon]
+    view.byTime = False
+    assert ids(view) == [also_early, late, early, noon]
+
+
 def test_completion_reopening_and_creation_times(model):
     todo_id = model.save(-1, {"title": "t"})
     index = model.index(1)

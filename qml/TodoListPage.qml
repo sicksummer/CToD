@@ -305,8 +305,10 @@ Page {
             width: ListView.view.width
             now: page.now
             testMode: page.todoModel.testMode
-            // Both views may be reordered by long press and drag (see the delegate).
-            reorderable: true
+            // The list and address views may be reordered by long press and drag (see the
+            // delegate); the date view is in time order, with the times in a column on the left.
+            reorderable: ListView.view !== dayList
+            showTime: ListView.view === dayList
             // The list view never shows completed todos; in the date view, a filter (uncompleted,
             // delayed) drops a todo once it is completed.
             hideWhenDone: ListView.view === listView || page.dayFilter.filters.length > 0
@@ -522,6 +524,12 @@ Page {
             lunar: page.lunarCalendar
             Layout.fillWidth: true
             onPicked: function(date) { selectedDate = date }
+            // Holding a day adds a todo on it: today or later, like "+" (any day in test mode).
+            onHeld: function(date) {
+                selectedDate = date
+                if (page.isoDate(date) >= page.isoDate(new Date()) || page.todoModel.testMode)
+                    page.newRequested(page.isoDate(date), false)
+            }
         }
 
         Rectangle {

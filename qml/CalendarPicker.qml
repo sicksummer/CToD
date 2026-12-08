@@ -6,10 +6,11 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // Month calendar: ‹ ›, swiping left / right (drag or touchpad) change the month, tapping a day
-// emits picked(date).
+// emits picked(date), holding it held(date).
 // With markers ("YYYY-MM-DD" -> all done), days get a dot: green when all done, red otherwise.
 // Days with diary entries (diaryDays, "YYYY-MM-DD" -> true) get a blue dot beside it.
 // With lunar (a LunarCalendar), days also show the lunar date, solar term or festival in Chinese.
+// With minimumDay ("YYYY-MM-DD"), earlier days are grayed out and cannot be picked or held.
 ColumnLayout {
     id: calendar
 
@@ -19,9 +20,11 @@ ColumnLayout {
     property var markers: null
     property var diaryDays: null
     property var lunar: null
+    property string minimumDay: ""
     readonly property int cellHeight: (lunar ? 46 : 38) + (markers ? 6 : 0)
 
     signal picked(date date)
+    signal held(date date)
 
     spacing: 4
 
@@ -180,6 +183,7 @@ ColumnLayout {
                 && calendar.selectedDate.getDate() === model.day
             readonly property string key: model.year + "-" + (model.month < 9 ? "0" : "") + (model.month + 1)
                 + "-" + (model.day < 10 ? "0" : "") + model.day
+            readonly property bool allowed: calendar.minimumDay === "" || key >= calendar.minimumDay
             // undefined: no todos that day; true: all done.
             readonly property var allDone: calendar.markers ? calendar.markers[key] : undefined
             readonly property bool hasDiary: calendar.diaryDays ? calendar.diaryDays[key] === true : false
@@ -205,7 +209,7 @@ ColumnLayout {
                 y: dayCircle.y + 3
                 text: dayCell.model.day
                 color: dayCell.selected ? "white"
-                     : !dayCell.inMonth ? "#C7C7CC"
+                     : !dayCell.inMonth || !dayCell.allowed ? "#C7C7CC"
                      : dayCell.model.today ? "#007AFF" : Material.foreground
                 font.bold: dayCell.model.today
             }
@@ -250,7 +254,11 @@ ColumnLayout {
                 }
             }
             TapHandler {
+                enabled: dayCell.allowed
+                // Same long press as a list row (the platforms' defaults differ).
+                longPressThreshold: 0.5
                 onTapped: calendar.picked(new Date(dayCell.model.year, dayCell.model.month, dayCell.model.day))
+                onLongPressed: calendar.held(new Date(dayCell.model.year, dayCell.model.month, dayCell.model.day))
             }
         }
     }
