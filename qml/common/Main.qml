@@ -13,6 +13,8 @@ ApplicationWindow {
     required property var dayFilter
     // The address list's todos (address entries only).
     required property var addressFilter
+    // The diary list's todos (diary entries only).
+    required property var diaryFilter
     required property var languageManager
     required property var notesEditor
     property var locationService: null
@@ -23,8 +25,6 @@ ApplicationWindow {
     property var amapService: null
     // Deleted todos (TrashModel).
     property var trashModel: null
-    // Motto (Preferences).
-    property var preferences: null
     // Chinese lunar dates for the date view (LunarCalendar).
     property var lunarCalendar: null
     // Windows: an icon in the notification area, and closing the window asks whether to
@@ -42,11 +42,11 @@ ApplicationWindow {
 
     Material.accent: "#007AFF"
 
-    // defaultDate ("YYYY-MM-DD" or "") is the due date of a new todo; address: a new address entry
-    // (added from the address list).
-    function openDetail(todoId, defaultDate, address) {
+    // defaultDate ("YYYY-MM-DD" or "") is the due date of a new todo; kind "address" / "diary": a
+    // new address or diary entry (added from the address or diary list).
+    function openDetail(todoId, defaultDate, kind) {
         stack.push(detailComponent, { todoId: todoId, defaultDate: defaultDate || "",
-                                      defaultAddress: address === true })
+                                      defaultAddress: kind === "address", defaultDiary: kind === "diary" })
     }
 
     function showFromTray() {
@@ -154,7 +154,7 @@ ApplicationWindow {
     // Android reports the system Back button as "Back" rather than StandardKey.Back.
     Shortcut {
         sequences: Qt.platform.os === "android" ? ["Back"] : ["Esc", StandardKey.Back]
-        enabled: imageViewer.opened || stack.depth > 1 || listPage.addressListShown
+        enabled: imageViewer.opened || stack.depth > 1 || listPage.subList !== ""
         onActivated: root.goBack()
     }
 
@@ -177,13 +177,13 @@ ApplicationWindow {
             todoModel: root.todoModel
             dayFilter: root.dayFilter
             addressFilter: root.addressFilter
+            diaryFilter: root.diaryFilter
             languageManager: root.languageManager
             amapService: root.amapService
-            preferences: root.preferences
             lunarCalendar: root.lunarCalendar
             appInfo: root.appInfo
             onOpenRequested: function(todoId) { root.openDetail(todoId) }
-            onNewRequested: function(date, address) { root.openDetail(-1, date, address) }
+            onNewRequested: function(date, kind) { root.openDetail(-1, date, kind) }
             onImageRequested: function(url) { imageViewer.show(url) }
             onTrashRequested: stack.push(trashComponent)
         }

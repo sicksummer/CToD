@@ -1,4 +1,5 @@
 import bisect
+import dataclasses
 import html
 import re
 from datetime import date, datetime, timedelta
@@ -163,6 +164,8 @@ class TodoListModel(QAbstractListModel):
     # "HH:MM" the todo starts / ends on its day; without a chosen time, its creation time.
     StartTimeRole = Qt.UserRole + 27
     EndTimeRole = Qt.UserRole + 28
+    # "YYYY-MM-DD HH:MM" the todo was last changed on the details page (its creation time if never).
+    ModifiedAtRole = Qt.UserRole + 29
 
     dueDaysChanged = Signal()
     trashChanged = Signal()
@@ -297,6 +300,8 @@ class TodoListModel(QAbstractListModel):
             return start_time(item)
         if role == self.EndTimeRole:
             return item.end_time or start_time(item)
+        if role == self.ModifiedAtRole:
+            return item.modified_at or item.created_at[:16].replace("T", " ")
         return None
 
     def roleNames(self):
@@ -329,6 +334,7 @@ class TodoListModel(QAbstractListModel):
             self.SortIndexRole: QByteArray(b"sortIndex"),
             self.StartTimeRole: QByteArray(b"startTime"),
             self.EndTimeRole: QByteArray(b"endTime"),
+            self.ModifiedAtRole: QByteArray(b"modifiedAt"),
         }
 
     def _image_urls(self, todo: Todo) -> List[str]:
@@ -498,11 +504,26 @@ class TodoListModel(QAbstractListModel):
         else:
             ok = self.update(todo_id, values["title"] or "", notes, **fields)
             saved_id = todo_id if ok else -1
+            if ok:
+                self._mark_modified(old)
         if saved_id < 0:
             self._delete_images(imported)
         else:
             self._delete_images(set(old_images) - set(names))
         return saved_id
+
+    def _mark_modified(self, old: Todo) -> None:
+        """Records the modification time (Todo.modified_at) when a save changed the todo."""
+        row = self._row_of(old.id)
+        if row < 0:
+            return
+        new = self._items[row]
+        if dataclasses.replace(new, modified_at=None) == dataclasses.replace(old, modified_at=None):
+            return  # saved without changes
+        if self._repo.set_modified(old.id):
+            self._items[row] = self._repo.get(old.id)
+            idx = self.index(row)
+            self.dataChanged.emit(idx, idx, [self.ModifiedAtRole])
 
     @Slot(int, str, str, bool, result=bool)
     def setReminder(self, todo_id, due_date, due_time, urgent):
@@ -881,6 +902,9 @@ class TodoFilterModel(QAbstractProxyModel):
     addressView: the address list (••• -> More), which lists every address entry whatever its day
     (and nothing else); everywhere else address entries stay hidden, since they are not tasks.
 
+    diaryView: the diary list (••• -> More), likewise every diary entry whatever its day (and
+    nothing else). hideDiary: no diary entries (the date view, since they have the diary list).
+
     filters (the ••• -> Filter menu of the date view): conditions from FILTERS; a todo is shown when
     it meets any of them, or all of them with matchAll. No conditions: everything.
 
@@ -893,6 +917,8 @@ class TodoFilterModel(QAbstractProxyModel):
     filtersChanged = Signal()
     matchAllChanged = Signal()
     addressViewChanged = Signal()
+    diaryViewChanged = Signal()
+    hideDiaryChanged = Signal()
     byTimeChanged = Signal()
 
     # "today", "earlier", "future" (by the todo's day; for a filter of all days, the date view
@@ -907,6 +933,8 @@ class TodoFilterModel(QAbstractProxyModel):
         self._filters: List[str] = []
         self._match_all = False
         self._address_view = False
+        self._diary_view = False
+        self._hide_diary = False
         self._by_time = False
         self._rows: List[int] = []  # the source rows shown, in _key order
         self.setSourceModel(source)
@@ -1158,6 +1186,30 @@ class TodoFilterModel(QAbstractProxyModel):
 
     addressView = Property(bool, _get_address_view, _set_address_view, notify=addressViewChanged)
 
+    def _get_diary_view(self) -> bool:
+        return self._diary_view
+
+    def _set_diary_view(self, value: bool) -> None:
+        value = bool(value)
+        if value == self._diary_view:
+            return
+        self._refilter(lambda: setattr(self, "_diary_view", value))
+        self.diaryViewChanged.emit()
+
+    diaryView = Property(bool, _get_diary_view, _set_diary_view, notify=diaryViewChanged)
+
+    def _get_hide_diary(self) -> bool:
+        return self._hide_diary
+
+    def _set_hide_diary(self, value: bool) -> None:
+        value = bool(value)
+        if value == self._hide_diary:
+            return
+        self._refilter(lambda: setattr(self, "_hide_diary", value))
+        self.hideDiaryChanged.emit()
+
+    hideDiary = Property(bool, _get_hide_diary, _set_hide_diary, notify=hideDiaryChanged)
+
     def _get_by_time(self) -> bool:
         return self._by_time
 
@@ -1222,6 +1274,11 @@ class TodoFilterModel(QAbstractProxyModel):
             return bool(source.data(index, TodoListModel.AddressRole))
         if source.data(index, TodoListModel.AddressRole):
             return False  # address entries have a list of their own
+        if self._diary_view:
+            # Likewise the diary list: every diary entry, whatever its day.
+            return bool(diary)
+        if diary and self._hide_diary:
+            return False
         met = {key: self._meets(key, index) for key in self._filters}
         if met and not (all(met.values()) if self._match_all else any(met.values())):
             return False

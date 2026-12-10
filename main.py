@@ -16,12 +16,12 @@ from ctod.common.location import LocationService
 from ctod.common.lunar import LunarCalendar
 from ctod.common.model import TodoFilterModel, TodoListModel, TrashModel
 from ctod.common.notes import NotesEditor
-from ctod.common.prefs import Preferences
 from ctod.common.reminders import ReminderScheduler
 from ctod.common.storage import TodoRepository
 from ctod.platform import create_notifier, reverse_geocoder
 from ctod.platform.android.picker import ImagePicker
 from ctod.platform.windows.app_id import use_own_taskbar_button
+from ctod.platform.windows.window_size import WindowSizeKeeper, saved_size
 
 APP_DIR = Path(__file__).resolve().parent
 APP_NAME = "CToD"
@@ -91,15 +91,19 @@ def main() -> int:
     db_path = default_db_path()
     repo = TodoRepository(db_path)
     model = TodoListModel(repo, ImageStore(Path(db_path).parent / "images"))
-    # Date view: the selected day's todos by time, completed ones included unless filtered out.
+    # Date view: the selected day's todos in the manual order, completed ones included unless
+    # filtered out.
     day_filter = TodoFilterModel(model)
     day_filter.showCompleted = True
-    day_filter.byTime = True
+    # Diary entries are in the diary list instead.
+    day_filter.hideDiary = True
     # Address list (••• -> More): the address entries, which the date view does not show.
     address_filter = TodoFilterModel(model)
     address_filter.addressView = True
+    # Diary list (••• -> More): every diary entry, whatever its day.
+    diary_filter = TodoFilterModel(model)
+    diary_filter.diaryView = True
     trash = TrashModel(model, repo)
-    preferences = Preferences(QSettings())
 
     languages = LanguageManager(QSettings())
     reminders = ReminderScheduler(
@@ -131,21 +135,26 @@ def main() -> int:
     # the app keeps running (and the window can come back) after its window is hidden.
     tray = sys.platform == "win32"
     app.setQuitOnLastWindowClosed(not tray)
+    # Windows: the window opens with the size it had when the app was last quit.
+    window_size = saved_size(QSettings()) if sys.platform == "win32" else {}
     engine.setInitialProperties(
         {"todoModel": model, "dayFilter": day_filter,
-         "addressFilter": address_filter, "trashModel": trash,
-         "preferences": preferences,
+         "addressFilter": address_filter, "diaryFilter": diary_filter, "trashModel": trash,
          "languageManager": languages,
          "locationService": location, "imagePaster": image_paster, "notesEditor": notes_editor,
          "imagePicker": image_picker,
          "amapService": amap, "lunarCalendar": lunar, "trayEnabled": tray,
-         "appInfo": {"version": __version__, "author": __author__}}
+         "appInfo": {"version": __version__, "author": __author__}, **window_size}
     )
     engine.load(APP_DIR / "qml" / "common" / "Main.qml")
     if not engine.rootObjects():
         return -1
+    size_keeper = None
+    if sys.platform == "win32":
+        size_keeper = WindowSizeKeeper(engine.rootObjects()[0], QSettings())
 
     exit_code = app.exec()
+    del size_keeper
     # Destroy the QML scene while the models its bindings use still exist.
     languages.set_engine(None)
     del engine

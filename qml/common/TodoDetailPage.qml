@@ -25,8 +25,9 @@ Page {
     property int todoId: -1
     // Due date ("YYYY-MM-DD") of a new todo, e.g. the day selected in the date view.
     property string defaultDate: ""
-    // New todos added from the address list are address entries.
+    // New todos added from the address list are address entries, from the diary list diary entries.
     property bool defaultAddress: false
+    property bool defaultDiary: false
 
     signal closeRequested()
     signal imageRequested(string url)
@@ -79,8 +80,6 @@ Page {
     property bool repeat: false
     property string repeatUnit: "day"
     property int repeatEvery: 1
-    // 0 not urgent, 1 normal (default), 2 urgent
-    property int priority: 1
     property bool hasLocation: false
     property string locationText: ""
     // The location field is always there for an address entry (it stands for a place, so it always
@@ -90,8 +89,7 @@ Page {
     property bool diary: false
     // An address entry: a place; like a diary it cannot be completed.
     property bool address: false
-    // A diary or address entry: a record rather than a task, so it has no alarm, repeat rule or
-    // priority.
+    // A diary or address entry: a record rather than a task, so it has no alarm or repeat rule.
     readonly property bool plain: diary || address
 
     property bool timeExpanded: false
@@ -182,7 +180,6 @@ Page {
             repeatUnit: repeatUnit,
             repeatEvery: repeatEvery,
             repeatStart: repeat && !plain ? repeatEditor.start : "",
-            priority: plain ? 1 : priority,
             location: locationShown ? locationText.trim() : "",
             images: images.slice(),
             diary: diary,
@@ -241,7 +238,6 @@ Page {
             repeatEvery = t.repeatEvery
             repeatEditor.setStart(t.repeatAt, t.dueDate)
             readOnly = t.locked
-            priority = t.priority
             lastAlarm = t.lastAlarm
             locationText = t.location
             hasLocation = t.location !== ""
@@ -259,6 +255,7 @@ Page {
             selectedDate = defaultDate !== "" ? new Date(defaultDate + "T00:00:00") : new Date()
             repeatEditor.setStart("", isoDate(selectedDate))
             address = defaultAddress
+            diary = defaultDiary && !defaultAddress
             // A new address entry asks for its place: the location field starts open.
             hasLocation = defaultAddress
         }
@@ -373,7 +370,6 @@ Page {
         hasTime = false
         timeExpanded = false
         repeat = false
-        priority = 1
     }
 
     function repeatSummary() {
@@ -621,7 +617,7 @@ Page {
                     ToggleRow {
                         objectName: "diaryRow"
                         text: qsTr("Diary Event Type")
-                        subtitle: qsTr("A diary entry cannot be completed and has no alarm, repeat or priority")
+                        subtitle: qsTr("A diary entry cannot be completed and has no alarm or repeat")
                         on: page.diary
                         onSwitched: function(on) { page.setPlain(on, "diary") }
                         onClicked: page.setPlain(!page.diary, "diary")
@@ -636,7 +632,7 @@ Page {
                         objectName: "addressRow"
                         visible: !page.diary
                         text: qsTr("Address Event Type")
-                        subtitle: qsTr("An address entry cannot be completed and has no alarm, repeat or priority")
+                        subtitle: qsTr("An address entry cannot be completed and has no alarm or repeat")
                         on: page.address
                         onSwitched: function(on) { page.setPlain(on, "address") }
                         onClicked: page.setPlain(!page.address, "address")
@@ -829,7 +825,7 @@ Page {
                     Layout.rightMargin: 16
                 }
 
-                // A diary or address entry has no alarm, repeat rule or priority.
+                // A diary or address entry has no alarm or repeat rule.
                 SectionHeader {
                     text: qsTr("Alarm")
                     visible: !page.plain
@@ -899,51 +895,6 @@ Page {
                         Layout.leftMargin: 12
                         Layout.rightMargin: 12
                         Layout.bottomMargin: 10
-                    }
-                }
-
-                SectionHeader {
-                    text: qsTr("Priority")
-                    visible: !page.plain
-                }
-                Card {
-                    enabled: !page.readOnly
-                    visible: !page.plain
-                    RowLayout {
-                        spacing: 8
-                        Layout.fillWidth: true
-                        Layout.margins: 10
-
-                        Repeater {
-                            model: [
-                                { value: 2, name: qsTr("Urgent"), color: "#FF3B30" },
-                                { value: 1, name: qsTr("Normal"), color: "#007AFF" },
-                                { value: 0, name: qsTr("Not urgent"), color: "#8E8E93" }
-                            ]
-
-                            Button {
-                                id: priorityChoice
-                                required property var modelData
-                                objectName: "priority_" + modelData.value
-                                readonly property bool chosen: page.priority === modelData.value
-                                text: modelData.name
-                                flat: !chosen
-                                highlighted: chosen
-                                Material.accent: modelData.color
-                                Layout.fillWidth: true
-                                onClicked: page.priority = priorityChoice.modelData.value
-
-                                contentItem: Label {
-                                    text: priorityChoice.text
-                                    font: priorityChoice.font
-                                    color: priorityChoice.chosen ? "white" : priorityChoice.modelData.color
-                                    // Read-only: the chosen one stays a solid (gray) button.
-                                    opacity: priorityChoice.enabled || priorityChoice.chosen ? 1 : 0.35
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                            }
-                        }
                     }
                 }
 

@@ -42,6 +42,9 @@ class Todo:
     # counts from its creation time (see TodoListModel's StartTimeRole).
     start_time: Optional[str] = None
     end_time: Optional[str] = None
+    # "YYYY-MM-DD HH:MM" the todo was last changed on the details page; None: never since it was
+    # created.
+    modified_at: Optional[str] = None
 
     @property
     def plain(self) -> bool:
@@ -53,7 +56,7 @@ class Todo:
 _COLUMNS = ("id, title, notes, created_at, done, due_date, due_time, urgent, location, images, repeat,"
             " done_date, deleted_at, priority, missed_days, carried, last_alarm, done_at, reopened_at,"
             " repeat_unit, repeat_every, repeat_from, repeat_at, diary, address, sort_index, start_time,"
-            " end_time")
+            " end_time, modified_at")
 
 # Columns added after the first release, with their definitions for ALTER TABLE.
 _ADDED_COLUMNS = {
@@ -81,6 +84,7 @@ _ADDED_COLUMNS = {
     "sort_index": "INTEGER NOT NULL DEFAULT 0",
     "start_time": "TEXT",
     "end_time": "TEXT",
+    "modified_at": "TEXT",
 }
 
 PRIORITY_LOW, PRIORITY_NORMAL, PRIORITY_URGENT = 0, 1, 2
@@ -217,6 +221,7 @@ class TodoRepository:
             row["sort_index"],
             start_time=row["start_time"],
             end_time=row["end_time"],
+            modified_at=row["modified_at"],
         )
 
     def list(self) -> List[Todo]:
@@ -368,6 +373,15 @@ class TodoRepository:
                 "UPDATE todos SET done = 0, done_date = NULL, done_at = NULL, reopened_at = ? WHERE id = ?",
                 (now if reopened else None, todo_id),
             )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def set_modified(self, todo_id: int, stamp: Optional[str] = None) -> bool:
+        """Record that the todo was changed (see Todo.modified_at); stamp defaults to now."""
+        cur = self._conn.execute(
+            "UPDATE todos SET modified_at = ? WHERE id = ?",
+            (stamp or datetime.now().strftime("%Y-%m-%d %H:%M"), todo_id),
+        )
         self._conn.commit()
         return cur.rowcount > 0
 

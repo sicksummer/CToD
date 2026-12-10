@@ -8,7 +8,6 @@ import QtQuick.Layouts
 // Month calendar: ‹ ›, swiping left / right (drag or touchpad) change the month, tapping a day
 // emits picked(date), holding it held(date).
 // With markers ("YYYY-MM-DD" -> all done), days get a dot: green when all done, red otherwise.
-// Days with diary entries (diaryDays, "YYYY-MM-DD" -> true) get a blue dot beside it.
 // With lunar (a LunarCalendar), days also show the lunar date, solar term or festival in Chinese.
 // With minimumDay ("YYYY-MM-DD"), earlier days are grayed out and cannot be picked or held.
 ColumnLayout {
@@ -18,7 +17,6 @@ ColumnLayout {
     property int viewYear: selectedDate.getFullYear()
     property int viewMonth: selectedDate.getMonth()
     property var markers: null
-    property var diaryDays: null
     property var lunar: null
     property string minimumDay: ""
     readonly property int cellHeight: (lunar ? 46 : 38) + (markers ? 6 : 0)
@@ -186,7 +184,6 @@ ColumnLayout {
             readonly property bool allowed: calendar.minimumDay === "" || key >= calendar.minimumDay
             // undefined: no todos that day; true: all done.
             readonly property var allDone: calendar.markers ? calendar.markers[key] : undefined
-            readonly property bool hasDiary: calendar.diaryDays ? calendar.diaryDays[key] === true : false
             // {text, kind}: kind "festival", "term", "month" or "day"
             readonly property var lunarDay: calendar.lunar ? calendar.lunar.dayLabel(model.year, model.month + 1, model.day)
                                                            : null
@@ -225,33 +222,17 @@ ColumnLayout {
                      : dayCell.lunarDay && dayCell.lunarDay.kind === "festival" ? "#FF3B30"
                      : dayCell.lunarDay && dayCell.lunarDay.kind === "term" ? "#FF9500" : "#8E8E93"
             }
-            Row {
-                objectName: "dayMarkers"
-                visible: dayCell.allDone !== undefined || dayCell.hasDiary
+            Rectangle {
+                objectName: "dayMarker"
+                visible: dayCell.allDone !== undefined
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.top: dayCircle.bottom
                 anchors.topMargin: 2
-                spacing: 3
-
-                Rectangle {
-                    objectName: "dayMarker"
-                    visible: dayCell.allDone !== undefined
-                    width: 6
-                    height: 6
-                    radius: 3
-                    color: dayCell.allDone ? "#34C759" : "#FF3B30"
-                    opacity: dayCell.inMonth ? 1 : 0.4
-                }
-                // Diary entries never complete, so they get their own dot.
-                Rectangle {
-                    objectName: "diaryMarker"
-                    visible: dayCell.hasDiary
-                    width: 6
-                    height: 6
-                    radius: 3
-                    color: "#007AFF"
-                    opacity: dayCell.inMonth ? 1 : 0.4
-                }
+                width: 6
+                height: 6
+                radius: 3
+                color: dayCell.allDone ? "#34C759" : "#FF3B30"
+                opacity: dayCell.inMonth ? 1 : 0.4
             }
             TapHandler {
                 enabled: dayCell.allowed

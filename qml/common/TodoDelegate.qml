@@ -20,20 +20,16 @@ SwipeDelegate {
     required property int repeatEvery
     // Next point of a minute / hour repeat ("YYYY-MM-DD HH:MM"), or "".
     required property string repeatAt
-    required property int priority      // 0 low, 1 normal, 2 urgent
     required property bool carried      // a repeating todo's uncompleted day that moved on
     // A diary entry: like a todo, but it cannot be completed.
     required property bool diary
     // An address entry: a place; like a diary it cannot be completed.
     required property bool address
     // A diary or address entry: a record rather than a task, so it has no completion circle,
-    // alarm, repeat rule or priority.
+    // alarm or repeat rule.
     readonly property bool plain: diary || address
-    // Days an uncompleted todo has been put off (see delay_days in model.py).
-    required property int delayDays
     required property string location
-    required property string notesHtml  // one-line preview as StyledText with clickable links
-    required property string notesRich  // full notes as RichText, whitespace kept as typed
+    required property string notesRich  // notes as RichText, whitespace kept as typed
     required property var images        // image file URLs
     // "YYYY-MM-DD HH:MM" (or only the day for older data) a completed todo was completed, else "".
     required property string doneAt
@@ -43,18 +39,23 @@ SwipeDelegate {
     // "HH:MM" it starts / ends on its day (its creation time when none was chosen).
     required property string startTime
     required property string endTime
+    // "YYYY-MM-DD HH:MM" it was last changed on the details page (its creation time if never).
+    required property string modifiedAt
     required property int index          // row in the view
     // The date view shows the time in a column on the left, like a calendar's day.
     property bool showTime: false
+    // The diary list shows the entry's day in that column instead.
+    property bool showDay: false
 
     // When completed items are hidden, keep the filled circle visible briefly before hiding the row.
     property bool hideWhenDone: true
     property bool pendingDone: false
     readonly property bool shownDone: done || pendingDone
-    // Collapsed rows show one line of notes; clicking the row shows all notes and images, and when the
-    // todo was completed, reopened or created.
-    property bool expanded: false
-    // Updated by the list page so "Today"/overdue labels stay current.
+    // Rows start expanded: all notes and images, then the todo's status icons and when it was
+    // completed, reopened or created. Clicking the row collapses it to its title line (a notes icon
+    // tells there are notes), clicking again expands it.
+    property bool expanded: true
+    // Updated by the list page so the alarm's color and the locked state stay current.
     property date now: new Date()
 
     // The alarm is on when the todo has a time: green, or light gray once it has passed (or is off).
@@ -62,22 +63,12 @@ SwipeDelegate {
     readonly property bool hasAlarm: dueDate !== "" && dueTime !== ""
     readonly property bool alarmEnded: hasAlarm && done
     readonly property color alarmColor: hasAlarm && !done && !carried && dueDateTime() >= now ? "#34C759" : "#C7C7CC"
-    // Whether the todo's day is before, on or after today: "past", "today", "future" ("" without a date).
-    readonly property string timeTag: dueDate === "" ? ""
-                                      : dueDate < Qt.formatDate(now, "yyyy-MM-dd") ? "past"
-                                      : dueDate === Qt.formatDate(now, "yyyy-MM-dd") ? "today" : "future"
     // Completed on an earlier day: can no longer be reopened or changed, only viewed, copied or
     // deleted (except in test mode, see TodoListModel.testMode).
     property bool testMode: false
-    readonly property bool locked: done && timeTag === "past" && !testMode
+    readonly property bool locked: done && dueDate !== "" && dueDate < Qt.formatDate(now, "yyyy-MM-dd")
+                                   && !testMode
 
-    readonly property color priorityColor: priority === 2 ? "#FF3B30" : priority === 1 ? "#007AFF" : "#8E8E93"
-    readonly property string priorityName: priority === 2 ? qsTr("Urgent") : priority === 1 ? qsTr("Normal")
-                                                                                          : qsTr("Not urgent")
-    // Orange getting darker the longer it is put off.
-    readonly property color delayColor: Qt.hsla(0.07, 0.85, Math.max(0.25, 0.78 - 0.06 * delayDays), 1)
-    // Minute / hour repeats count missed occurrences instead of days.
-    readonly property bool shortRepeat: repeat && (repeatUnit === "minute" || repeatUnit === "hour")
     readonly property color repeatColor: !repeat ? "#C7C7CC" : repeatColors[repeatUnit] || "#007AFF"
     readonly property var repeatColors: ({ minute: "#AF52DE", hour: "#FF9500", day: "#007AFF", year: "#34C759" })
 
@@ -120,12 +111,26 @@ SwipeDelegate {
         return stamp.length > 10 ? text + " " + stamp.substring(11, 16) : text
     }
 
+    // Completed / reopened / created time, then when it was last modified.
     function historyLabel() {
+        let first = ""
         if (done && doneAt !== "")
-            return qsTr("Completed: %1").arg(stampLabel(doneAt))
-        if (!done && reopenedAt !== "")
-            return qsTr("Reopened: %1").arg(stampLabel(reopenedAt))
-        return createdAt !== "" ? qsTr("Created: %1").arg(stampLabel(createdAt)) : ""
+            first = qsTr("Completed: %1").arg(stampLabel(doneAt))
+        else if (!done && reopenedAt !== "")
+            first = qsTr("Reopened: %1").arg(stampLabel(reopenedAt))
+        else if (createdAt !== "")
+            first = qsTr("Created: %1").arg(stampLabel(createdAt))
+        const modified = modifiedAt !== "" ? qsTr("Modified: %1").arg(stampLabel(modifiedAt)) : ""
+        return first !== "" && modified !== "" ? first + "  " + modified : first + modified
+    }
+
+    // "M/d" of the todo's day ("yyyy/M/d" in another year), for the diary list.
+    function dayLabel() {
+        if (dueDate === "")
+            return ""
+        const day = new Date(dueDate + "T00:00:00")
+        return day.toLocaleDateString(Qt.locale(Qt.uiLanguage),
+                                      day.getFullYear() === now.getFullYear() ? "M/d" : "yyyy/M/d")
     }
 
     signal editRequested()
@@ -134,12 +139,6 @@ SwipeDelegate {
     signal doneToggled(bool done)
     signal deleteRequested()
     signal imageRequested(string url)
-    // on: turn the alarm on (pick a time) or off
-    signal alarmToggled(bool on)
-    signal navigateRequested()
-    // Edit the repeat (type and interval) next to the row's repeat icon.
-    signal repeatRequested(Item button)
-    signal priorityRequested(Item button)
 
     component Tag: Rectangle {
         property alias text: tagLabel.text
@@ -156,26 +155,28 @@ SwipeDelegate {
         }
     }
 
-    // Small tappable icon shown next to the title.
-    component IconButton: AbstractButton {
-        id: iconButton
+    // A status icon (location, repeat, alarm) of an expanded row; hovering shows what it
+    // means. Not a button: these are changed on the details page.
+    component StatusIcon: Item {
+        id: statusIcon
         property string iconName
         property color iconColor
         property string toolTip
 
-        implicitWidth: 30
-        implicitHeight: 30
-        QQC.ToolTip.visible: hovered && toolTip !== ""
+        implicitWidth: 24
+        implicitHeight: 24
+        QQC.ToolTip.visible: hover.hovered && toolTip !== ""
         QQC.ToolTip.text: toolTip
+        QQC.ToolTip.delay: 300
 
-        contentItem: Item {
-            Icon {
-                anchors.centerIn: parent
-                name: iconButton.iconName
-                color: iconButton.iconColor
-                size: 20
-                opacity: iconButton.down ? 0.5 : 1
-            }
+        HoverHandler {
+            id: hover
+        }
+        Icon {
+            anchors.centerIn: parent
+            name: statusIcon.iconName
+            color: statusIcon.iconColor
+            size: 18
         }
     }
 
@@ -198,12 +199,12 @@ SwipeDelegate {
     onClicked: {
         if (swipe.position !== 0)
             swipe.close()
-        else if (!onButton(doneButton) && !onButton(iconButtons))
+        else if (!onButton(doneButton))
             expanded = !expanded
     }
 
-    // Disabled buttons (a completed todo's alarm, a carried-over day's circle) let clicks through to
-    // the row; those must not expand it.
+    // A disabled completion circle (a carried-over day, a locked todo) lets clicks through to the
+    // row; those must not expand or collapse it.
     function onButton(item) {
         return item.visible && item.contains(item.mapFromItem(delegate, pressX, pressY))
     }
@@ -348,24 +349,25 @@ SwipeDelegate {
     contentItem: RowLayout {
         spacing: 12
 
-        // Start above end (the end only when it differs), level with the title.
+        // Start above end (the end only when it differs), level with the title; the diary list
+        // shows the entry's day instead.
         Column {
             objectName: "timeColumn"
-            visible: delegate.showTime
+            visible: delegate.showTime || delegate.showDay
             Layout.alignment: Qt.AlignTop
             Layout.topMargin: 6
-            Layout.preferredWidth: 40
+            Layout.preferredWidth: delegate.showDay ? Math.max(40, implicitWidth) : 40
 
             Label {
                 objectName: "startTimeLabel"
-                text: delegate.startTime
+                text: delegate.showDay ? delegate.dayLabel() : delegate.startTime
                 font.pixelSize: 13
                 font.features: { "tnum": 1 }
                 color: delegate.shownDone || delegate.carried ? "#8E8E93" : Material.foreground
             }
             Label {
                 objectName: "endTimeLabel"
-                visible: delegate.endTime !== delegate.startTime
+                visible: !delegate.showDay && delegate.endTime !== delegate.startTime
                 text: delegate.endTime
                 font.pixelSize: 12
                 font.features: { "tnum": 1 }
@@ -497,7 +499,7 @@ SwipeDelegate {
                         return
                     if (delegate.swipe.position !== 0) {
                         delegate.swipe.close()
-                    } else if (!delegate.onButton(doneButton) && !delegate.onButton(iconButtons)) {
+                    } else if (!delegate.onButton(doneButton)) {
                         delegate.expanded = !delegate.expanded
                     }
                 }
@@ -521,16 +523,6 @@ SwipeDelegate {
                         Layout.fillWidth: true
                     }
 
-                    Tag {
-                        objectName: "delayTag"
-                        // A diary or address entry never completes, so it is not "delayed" either.
-                        visible: delegate.delayDays > 0 && !delegate.plain
-                        text: delegate.shortRepeat ? qsTr("Delayed %1 times").arg(delegate.delayDays)
-                                                   : qsTr("Delayed %1 d").arg(delegate.delayDays)
-                        color: delegate.delayColor
-                        textColor: delegate.delayColor.hslLightness < 0.6 ? "white" : "#7A3300"
-                    }
-
                     // "Carried over" on a repeating todo's uncompleted past day.
                     Tag {
                         objectName: "carriedTag"
@@ -539,85 +531,28 @@ SwipeDelegate {
                         color: "#E5E5EA"
                         textColor: "#8E8E93"
                     }
-                    // Only with a location; before the time tag, so the icons on the right stay lined
-                    // up across rows.
-                    IconButton {
-                        objectName: "navigateButton"
-                        visible: delegate.location !== ""
-                        iconName: "navigation"
-                        iconColor: "#007AFF"
-                        toolTip: delegate.location
+                    // Collapsed: the todo has notes (tap the row to show them).
+                    Icon {
+                        objectName: "notesIndicator"
+                        visible: !delegate.expanded && delegate.notes !== ""
+                        name: "notes"
+                        size: 18
+                        color: "#8E8E93"
                         Layout.alignment: Qt.AlignVCenter
-                        onClicked: delegate.navigateRequested()
-                    }
-                    Tag {
-                        objectName: "timeTag"
-                        // Only the diary's or address entry's own day matters; it has no Today / Earlier
-                        // / Upcoming tag.
-                        visible: delegate.timeTag !== "" && !delegate.plain
-                        text: delegate.timeTag === "past" ? qsTr("Earlier")
-                            : delegate.timeTag === "today" ? qsTr("Today") : qsTr("Upcoming")
-                        color: delegate.timeTag === "past" ? "#E5E5EA"
-                             : delegate.timeTag === "today" ? "#E3F9E9" : "#E5F1FF"
-                        textColor: delegate.timeTag === "past" ? "#636366"
-                                 : delegate.timeTag === "today" ? "#248A3D" : "#007AFF"
-                    }
-                    Row {
-                        id: iconButtons
-                        spacing: 2
-                        Layout.alignment: Qt.AlignVCenter
-
-                        IconButton {
-                            id: priorityButton
-                            objectName: "priorityButton"
-                            // A diary or address entry has no priority, repeat rule or alarm, so it gets
-                            // none of these icons.
-                            visible: !delegate.plain
-                            iconName: "flag"
-                            iconColor: delegate.priorityColor
-                            enabled: !delegate.locked
-                            toolTip: delegate.priorityName
-                            onClicked: delegate.priorityRequested(priorityButton)
-                        }
-
-                        // Colored by repeat type (minutes purple, hours orange, days blue, yearly
-                        // green), light gray when not repeating; opens the repeat editor.
-                        IconButton {
-                            id: repeatButton
-                            objectName: "repeatButton"
-                            visible: !delegate.plain
-                            iconName: "repeat"
-                            iconColor: delegate.repeatColor
-                            enabled: !delegate.locked
-                            toolTip: delegate.repeatText()
-                            onClicked: delegate.repeatRequested(repeatButton)
-                        }
-                        IconButton {
-                            objectName: "alarmButton"
-                            visible: !delegate.plain
-                            iconName: delegate.alarmEnded ? "alarmOff" : "alarm"
-                            iconColor: delegate.alarmColor
-                            // No alarm on completed todos or carried-over days.
-                            enabled: !delegate.done && !delegate.carried
-                            toolTip: delegate.hasAlarm ? delegate.dueLabel() : qsTr("Alarm")
-                            onClicked: delegate.alarmToggled(!delegate.hasAlarm)
-                        }
                     }
                 }
 
                 Label {
                     id: notesLabel
                     objectName: "notesLabel"
-                    visible: delegate.notes !== ""
-                    // StyledText elides the one-line preview; RichText (pre-wrap) keeps tabs and indentation.
-                    text: delegate.expanded ? delegate.notesRich : delegate.notesHtml
-                    textFormat: delegate.expanded ? Text.RichText : Text.StyledText
+                    visible: delegate.expanded && delegate.notes !== ""
+                    // RichText (pre-wrap) keeps tabs and indentation.
+                    text: delegate.notesRich
+                    textFormat: Text.RichText
                     linkColor: "#007AFF"
                     color: "#8E8E93"
                     font.pixelSize: 13
-                    wrapMode: delegate.expanded ? Text.Wrap : Text.NoWrap
-                    maximumLineCount: delegate.expanded ? 10000 : 1
-                    elide: delegate.expanded ? Text.ElideNone : Text.ElideRight
+                    wrapMode: Text.Wrap
                     Layout.fillWidth: true
                     Layout.bottomMargin: 4
                     onLinkActivated: function(link) {
@@ -633,15 +568,58 @@ SwipeDelegate {
                     }
                 }
 
-                // Completed / reopened / created time, recorded automatically; read-only.
-                Label {
-                    objectName: "historyLabel"
-                    visible: delegate.expanded && text !== ""
-                    text: delegate.historyLabel()
-                    color: "#8E8E93"
-                    font.pixelSize: 12
+                // Expanded, at the bottom: the status icons (location, repeat, alarm; for information
+                // only), then when the todo was completed, reopened or created.
+                RowLayout {
+                    objectName: "detailsRow"
+                    visible: delegate.expanded
+                    spacing: 8
                     Layout.fillWidth: true
                     Layout.bottomMargin: 4
+
+                    Row {
+                        objectName: "statusIcons"
+                        // A diary or address entry has no repeat rule or alarm.
+                        visible: delegate.location !== "" || !delegate.plain
+                        spacing: 2
+                        Layout.alignment: Qt.AlignVCenter
+
+                        StatusIcon {
+                            objectName: "locationIcon"
+                            visible: delegate.location !== ""
+                            iconName: "navigation"
+                            iconColor: "#007AFF"
+                            toolTip: delegate.location
+                        }
+                        // Colored by repeat type (minutes purple, hours orange, days blue, yearly
+                        // green), light gray when not repeating.
+                        StatusIcon {
+                            objectName: "repeatIcon"
+                            visible: !delegate.plain
+                            iconName: "repeat"
+                            iconColor: delegate.repeatColor
+                            toolTip: delegate.repeatText()
+                        }
+                        StatusIcon {
+                            objectName: "alarmIcon"
+                            visible: !delegate.plain
+                            iconName: delegate.alarmEnded ? "alarmOff" : "alarm"
+                            iconColor: delegate.alarmColor
+                            toolTip: delegate.hasAlarm ? delegate.dueLabel() : qsTr("Alarm")
+                        }
+                    }
+
+                    // Recorded automatically; read-only. Wraps on narrow screens.
+                    Label {
+                        objectName: "historyLabel"
+                        visible: text !== ""
+                        text: delegate.historyLabel()
+                        color: "#8E8E93"
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                        Layout.alignment: Qt.AlignVCenter
+                    }
                 }
             }
         }

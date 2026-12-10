@@ -34,7 +34,7 @@ android_packages = buildozer==1.6.0,cython==0.29.33
 # paths to required qml files. comma separated
 # normally all the qml files required by the project are added automatically
 # design studio projects include the qml files using qt resources
-qml_files = qml\common\Main.qml,qml\common\TodoDelegate.qml,qml\common\TodoDetailPage.qml,qml\common\TodoListPage.qml,qml\common\CalendarPicker.qml,qml\common\TimePicker.qml,qml\common\ReminderPopup.qml,qml\common\MapPicker.qml,qml\common\Icon.qml,qml\common\RepeatEditor.qml,qml\platform\windows\TrayIcon.qml,qml\common\SideWheelArea.qml,qml\common\maps.js
+qml_files = qml\common\Main.qml,qml\common\TodoDelegate.qml,qml\common\TodoDetailPage.qml,qml\common\TodoListPage.qml,qml\common\CalendarPicker.qml,qml\common\TimePicker.qml,qml\common\MapPicker.qml,qml\common\Icon.qml,qml\common\RepeatEditor.qml,qml\platform\windows\TrayIcon.qml,qml\common\SideWheelArea.qml,qml\common\maps.js
 
 # excluded qml plugin binaries
 excluded_qml_plugins = QtCharts,QtQuick3D,QtSensors,QtTest,QtWebEngine

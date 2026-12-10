@@ -5,9 +5,9 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // Main page: the date view, a calendar (dots mark days with todos: green when all are done, red
-// otherwise) and the selected day's todos in time order, completed ones included unless filtered
-// out. ••• -> More -> Address list shows the address entries (places) instead, which the date
-// view does not show; ✕ (or Back) returns to the date view.
+// otherwise) and the selected day's todos in the manual order, completed ones included unless filtered
+// out. ••• -> More -> Address list / Diary list shows the address entries (places) or the diary
+// entries instead, which the date view does not show; ✕ (or Back) returns to the date view.
 Page {
     id: page
 
@@ -15,22 +15,25 @@ Page {
     required property var dayFilter
     // The address entries, for the address list.
     required property var addressFilter
+    // The diary entries, for the diary list.
+    required property var diaryFilter
     required property var languageManager
     property var amapService: null
-    // Motto (Preferences); optional.
-    property var preferences: null
-    readonly property bool mottoShown: preferences !== null && preferences.mottoVisible && preferences.motto !== ""
     // Chinese lunar dates in the date view (LunarCalendar); optional.
     property var lunarCalendar: null
-    // The address list is shown instead of the date view.
-    property bool addressListShown: false
+    // "address" / "diary": the address or diary list is shown instead of the date view.
+    property string subList: ""
+    readonly property bool addressListShown: subList === "address"
+    readonly property bool diaryListShown: subList === "diary"
+    // The date view's calendar; hidden with the button next to the day's title.
+    property bool calendarShown: true
     // {version, author} for the About dialog.
     property var appInfo: ({})
 
     signal openRequested(int todoId)
-    // date: the due date for the new todo ("YYYY-MM-DD", or "" for none); address: a new address
-    // entry (added from the address list)
-    signal newRequested(string date, bool address)
+    // date: the due date for the new todo ("YYYY-MM-DD", or "" for none); kind "address" / "diary":
+    // a new address or diary entry (added from the address or diary list), "" a task
+    signal newRequested(string date, string kind)
     signal imageRequested(string url)
     signal trashRequested()
 
@@ -52,23 +55,21 @@ Page {
     // Conditions of the Filter menu (see TodoFilterModel.filters), and their short names. The date
     // view shows a single day (picked in the calendar), so there are no conditions on the day.
     readonly property var filterNames: ({
-        uncompleted: qsTr("Uncompleted"),
-        delayed: qsTr("Delayed"),
-        diary: qsTr("Diary")
+        uncompleted: qsTr("Uncompleted")
     })
-    readonly property var filterKeys: ["uncompleted", "delayed", "diary"]
+    readonly property var filterKeys: ["uncompleted"]
     // The one condition of an "Only" filter, else "".
     readonly property string onlyFilter: dayFilter.filters.length === 1 ? dayFilter.filters[0] : ""
 
     // Back from the address list to the date view; false when already there.
     function goBack() {
-        if (!addressListShown)
+        if (subList === "")
             return false
-        addressListShown = false
+        subList = ""
         return true
     }
 
-    // "Today or Delayed", "Earlier and Diary"... for the bar above a filtered list.
+    // "Uncompleted or Diary", "Uncompleted and Diary" for the bar above a filtered list.
     function filterSummary(filter) {
         const keys = filter.filters
         const names = []
@@ -83,19 +84,13 @@ Page {
         languageManager.language = code
     }
 
-    // Driving directions in AMap (the AMap app on phones).
-    function navigate(place) {
-        if (amapService)
-            amapService.navigate(place)
-    }
-
     header: Item {
         implicitHeight: 56
 
         // Shown while test mode is on (About -> tap the version 5 times; off after a restart).
         Label {
             objectName: "testModeTag"
-            visible: page.todoModel.testMode && !page.addressListShown
+            visible: page.todoModel.testMode && page.subList === ""
             anchors.left: parent.left
             anchors.leftMargin: 16
             anchors.verticalCenter: parent.verticalCenter
@@ -116,7 +111,7 @@ Page {
         // The address list's title bar: ✕ back to the date view.
         RoundButton {
             objectName: "addressListCloseButton"
-            visible: page.addressListShown
+            visible: page.subList !== ""
             anchors.left: parent.left
             anchors.leftMargin: 12
             anchors.verticalCenter: parent.verticalCenter
@@ -126,9 +121,9 @@ Page {
         }
         Label {
             objectName: "addressListTitle"
-            visible: page.addressListShown
+            visible: page.subList !== ""
             anchors.centerIn: parent
-            text: qsTr("Address list")
+            text: page.diaryListShown ? qsTr("Diary list") : qsTr("Address list")
             font.pixelSize: 17
             font.bold: true
         }
@@ -136,7 +131,7 @@ Page {
         RoundButton {
             id: moreButton
             objectName: "moreButton"
-            visible: !page.addressListShown
+            visible: page.subList === ""
             anchors.right: parent.right
             anchors.rightMargin: 12
             anchors.verticalCenter: parent.verticalCenter
@@ -166,9 +161,7 @@ Page {
 
                         Repeater {
                             model: [
-                                { value: "uncompleted", name: qsTr("Only uncompleted") },
-                                { value: "delayed", name: qsTr("Only delayed") },
-                                { value: "diary", name: qsTr("Only diary") }
+                                { value: "uncompleted", name: qsTr("Only uncompleted") }
                             ]
 
                             MenuItem {
@@ -207,25 +200,12 @@ Page {
                     MenuItem {
                         objectName: "addressListItem"
                         text: qsTr("Address list")
-                        onTriggered: page.addressListShown = true
+                        onTriggered: page.subList = "address"
                     }
-                    Menu {
-                        objectName: "mottoMenu"
-                        title: qsTr("Motto")
-                        enabled: page.preferences !== null
-                        onAboutToShow: currentIndex = -1
-
-                        MenuItem {
-                            objectName: "setMottoItem"
-                            text: qsTr("Set…")
-                            onTriggered: mottoDialog.openDialog()
-                        }
-                        MenuItem {
-                            objectName: "toggleMottoItem"
-                            text: page.mottoShown ? qsTr("Hide") : qsTr("Show")
-                            enabled: page.preferences !== null && page.preferences.motto !== ""
-                            onTriggered: page.preferences.mottoVisible = !page.preferences.mottoVisible
-                        }
+                    MenuItem {
+                        objectName: "diaryListItem"
+                        text: qsTr("Diary list")
+                        onTriggered: page.subList = "diary"
                     }
                     MenuItem {
                         objectName: "trashItem"
@@ -294,57 +274,18 @@ Page {
             width: ListView.view.width
             now: page.now
             testMode: page.todoModel.testMode
-            // The address list may be reordered by long press and drag (see the delegate); the
-            // date view is in time order, with the times in a column on the left.
-            reorderable: ListView.view === addressList
+            // All lists may be reordered by long press and drag (see the delegate); the date view
+            // shows each todo's start/end time in a column on the left, the diary list its day.
+            reorderable: true
             showTime: ListView.view === dayList
-            // A filter of the date view (uncompleted, delayed) drops a todo once it is completed.
+            showDay: ListView.view === diaryList
+            // The "uncompleted" filter of the date view drops a todo once it is completed.
             hideWhenDone: ListView.view === dayList && page.dayFilter.filters.length > 0
             onEditRequested: page.openRequested(row.todoId)
             onImageRequested: function(url) { page.imageRequested(url) }
             onDoneToggled: function(done) { page.todoModel.setDone(row.todoId, done) }
             onDeleteRequested: deleteDialog.ask(row)
-            onAlarmToggled: function(on) {
-                if (on)
-                    reminderPopup.openFor(row.todoId)
-                else
-                    page.todoModel.setReminder(row.todoId, row.dueDate, "", false)
-            }
-            onNavigateRequested: page.navigate(row.location)
-            onRepeatRequested: function(button) { repeatDialog.openFor(row) }
             onCopyRequested: copyDialog.openFor(row)
-            onPriorityRequested: function(button) { priorityMenu.openFor(row.todoId, row.priority, button) }
-        }
-    }
-
-    // The motto, shown like a large title above the calendar of the date view; it stays at the top
-    // while the day's todos scroll. The label sits in a container so hiding it does not feed its
-    // height back into its own text layout.
-    Item {
-        id: mottoBar
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        height: page.mottoShown && visible ? mottoLabel.implicitHeight : 0
-        visible: !page.addressListShown
-
-        // Centered in a warm gold, a guiding line rather than an alert; it may contain explicit line
-        // breaks (every line is centered) and long lines wrap.
-        Label {
-            id: mottoLabel
-            objectName: "mottoLabel"
-            width: parent.width
-            visible: page.mottoShown
-            text: page.preferences ? page.preferences.motto : ""
-            font.pixelSize: 26
-            font.bold: true
-            color: "#B7791F"
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            leftPadding: 16
-            rightPadding: 16
-            topPadding: 4
-            bottomPadding: 8
         }
     }
 
@@ -397,7 +338,7 @@ Page {
         }
     }
 
-    // The active filter conditions of a view ("Filter: Today or Delayed"): tap it to change them
+    // The active filter conditions of a view ("Filter: Uncompleted or Diary"): tap it to change them
     // (openRequested), ✕ to show all todos again.
     component FilterBar: Item {
         id: bar
@@ -439,16 +380,16 @@ Page {
         objectName: "dateView"
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: mottoBar.bottom
+        anchors.top: parent.top
         anchors.bottom: parent.bottom
-        visible: !page.addressListShown
+        visible: page.subList === ""
         spacing: 0
 
         CalendarPicker {
             id: dayCalendar
             objectName: "dayCalendar"
+            visible: page.calendarShown
             markers: page.todoModel.dueDays
-            diaryDays: page.todoModel.diaryDays
             lunar: page.lunarCalendar
             Layout.fillWidth: true
             onPicked: function(date) { selectedDate = date }
@@ -456,11 +397,12 @@ Page {
             onHeld: function(date) {
                 selectedDate = date
                 if (page.isoDate(date) >= page.isoDate(new Date()) || page.todoModel.testMode)
-                    page.newRequested(page.isoDate(date), false)
+                    page.newRequested(page.isoDate(date), "")
             }
         }
 
         Rectangle {
+            visible: page.calendarShown
             color: "#D1D1D6"
             implicitHeight: 1
             Layout.fillWidth: true
@@ -470,7 +412,7 @@ Page {
             spacing: 8
             Layout.fillWidth: true
             Layout.leftMargin: 16
-            Layout.rightMargin: 16
+            Layout.rightMargin: 8
             Layout.topMargin: 10
             Layout.bottomMargin: 4
 
@@ -491,6 +433,31 @@ Page {
                                                                        dayCalendar.selectedDate.getDate()) : ""
                 color: "#8E8E93"
                 font.pixelSize: 13
+            }
+            // Hides the calendar (more room for the day's todos) and shows it again.
+            ToolButton {
+                id: calendarToggle
+                objectName: "calendarToggle"
+                implicitWidth: 36
+                implicitHeight: 36
+                padding: 0
+                display: AbstractButton.IconOnly
+                text: page.calendarShown ? qsTr("Hide calendar") : qsTr("Show calendar")
+                ToolTip.visible: hovered
+                ToolTip.delay: 500
+                ToolTip.text: text
+                Layout.topMargin: -8
+                Layout.bottomMargin: -8
+                onClicked: page.calendarShown = !page.calendarShown
+
+                contentItem: Item {
+                    Icon {
+                        anchors.centerIn: parent
+                        name: page.calendarShown ? "expandLess" : "calendar"
+                        color: "#007AFF"
+                        size: page.calendarShown ? 24 : 20
+                    }
+                }
             }
         }
 
@@ -561,106 +528,36 @@ Page {
             opacity: 0.5
         }
     }
+    // Diary entries, whatever their day (the date view does not show them); each row shows its day
+    // in the column on the left. Long press, then drag a row up or down to reorder.
+    ListView {
+        id: diaryList
+        objectName: "diaryList"
+        property int draggingId: -1
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 8
+        visible: page.diaryListShown
+        clip: true
+        model: page.diaryFilter
+        delegate: rowDelegate
+        move: Transition { NumberAnimation { properties: "x,y"; duration: 150; easing.type: Easing.OutCubic } }
+        displaced: Transition { NumberAnimation { properties: "x,y"; duration: 150; easing.type: Easing.OutCubic } }
+
+        Label {
+            anchors.centerIn: parent
+            visible: diaryList.count === 0
+            text: qsTr("No diary entries")
+            opacity: 0.5
+        }
+    }
 
     Binding {
         target: page.dayFilter
         property: "date"
         value: page.isoDate(dayCalendar.selectedDate)
-    }
-
-    ReminderPopup {
-        id: reminderPopup
-        todoModel: page.todoModel
-    }
-
-    // Opened from a row's flag icon.
-    Menu {
-        id: priorityMenu
-        objectName: "priorityMenu"
-        property int todoId: -1
-        property int current: 1
-        onAboutToShow: currentIndex = -1
-
-        function openFor(id, priority, button) {
-            todoId = id
-            current = priority
-            popup(button, 0, button.height)
-        }
-
-        Repeater {
-            model: [
-                { value: 2, name: qsTr("Urgent"), color: "#FF3B30" },
-                { value: 1, name: qsTr("Normal"), color: "#007AFF" },
-                { value: 0, name: qsTr("Not urgent"), color: "#8E8E93" }
-            ]
-
-            MenuItem {
-                id: priorityItem
-                required property var modelData
-                objectName: "priorityItem_" + modelData.value
-                text: modelData.name
-                checkable: true
-                checked: priorityMenu.current === modelData.value
-                Material.foreground: modelData.color
-                onTriggered: page.todoModel.setPriority(priorityMenu.todoId, priorityItem.modelData.value)
-            }
-        }
-    }
-
-    // Opened from a row's repeat icon: repeat on/off, its type and interval.
-    Dialog {
-        id: repeatDialog
-        objectName: "repeatDialog"
-        property int todoId: -1
-
-        function openFor(row) {
-            todoId = row.todoId
-            repeatSwitch.checked = row.repeat
-            repeatEditor.unit = row.repeatUnit
-            repeatEditor.every = row.repeatEvery
-            repeatEditor.setStart(row.repeatAt, row.dueDate)
-            open()
-        }
-
-        anchors.centerIn: parent
-        width: Math.max(260, Math.min(page.width - 32, 380))
-        modal: true
-        title: qsTr("Repeat")
-        onAccepted: page.todoModel.setRepeatRule(todoId, repeatSwitch.checked ? repeatEditor.unit : "",
-                                                 repeatEditor.every, repeatEditor.start)
-
-        ColumnLayout {
-            anchors.fill: parent
-            spacing: 8
-
-            Switch {
-                id: repeatSwitch
-                objectName: "repeatSwitch"
-                text: qsTr("Repeat")
-            }
-            RepeatEditor {
-                id: repeatEditor
-                enabled: repeatSwitch.checked
-                opacity: enabled ? 1 : 0.4
-                Layout.fillWidth: true
-            }
-        }
-
-        footer: DialogButtonBox {
-            Button {
-                text: qsTr("Cancel")
-                flat: true
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            }
-            Button {
-                objectName: "saveRepeatButton"
-                text: qsTr("Done")
-                flat: true
-                // A minute / hour repeat needs a start time in the future.
-                enabled: !repeatSwitch.checked || repeatEditor.valid
-                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
-            }
-        }
     }
 
     // Opened from a locked (completed, earlier day) row: copy it to today or a later day.
@@ -921,87 +818,6 @@ Page {
         }
     }
 
-    Dialog {
-        id: mottoDialog
-        objectName: "mottoDialog"
-        anchors.centerIn: parent
-        width: Math.max(240, Math.min(page.width - 32, 400))
-        modal: true
-        title: qsTr("Motto")
-        // Dialog does not size itself from a plain content item, so keep the editor height explicit.
-        contentHeight: mottoEditor.height
-        onAccepted: {
-            page.preferences.motto = mottoField.text
-            page.preferences.mottoVisible = true
-        }
-
-        function openDialog() {
-            mottoField.text = page.preferences.motto
-            open()
-            mottoField.forceActiveFocus()
-        }
-
-        // Multi-line so Enter starts a new line; grows with the text and scrolls after a few lines.
-        Item {
-            id: mottoEditor
-            width: parent.width
-            height: Math.min(mottoField.implicitHeight, 140)
-
-            // The editor scrolls inside this frame, so the frame is drawn here instead of using the
-            // style's own text field background (which would be clipped with the text).
-            Rectangle {
-                anchors.fill: parent
-                color: "transparent"
-                border.width: 1
-                border.color: mottoField.activeFocus ? "#2196F3" : "#C7C7CC"
-                radius: 4
-            }
-
-            ScrollView {
-                id: mottoArea
-                anchors.fill: parent
-                anchors.margins: 1
-                clip: true
-
-                TextArea {
-                    id: mottoField
-                    objectName: "mottoField"
-                    width: mottoArea.availableWidth
-                    background: null
-                    wrapMode: TextEdit.Wrap
-                    leftPadding: 11
-                    rightPadding: 11
-                    topPadding: 7
-                    bottomPadding: 7
-                }
-            }
-
-            // Material's placeholder floats above the text; use a plain hint instead.
-            Label {
-                x: mottoField.leftPadding + 1
-                y: mottoField.topPadding + 1
-                text: qsTr("Shown above the calendar")
-                font: mottoField.font
-                color: "#C7C7CC"
-                visible: mottoField.length === 0
-            }
-        }
-
-        footer: DialogButtonBox {
-            Button {
-                text: qsTr("Cancel")
-                flat: true
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            }
-            Button {
-                objectName: "saveMottoButton"
-                text: qsTr("Save")
-                flat: true
-                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
-            }
-        }
-    }
-
     // Deleting moves the todo to the trash, after confirmation.
     Dialog {
         id: deleteDialog
@@ -1058,8 +874,9 @@ Page {
 
     RoundButton {
         objectName: "addButton"
-        // No new tasks on a past day in the date view; the address list adds address entries.
-        visible: page.addressListShown
+        // No new tasks on a past day in the date view; the address / diary list adds address / diary
+        // entries (dated today).
+        visible: page.subList !== ""
                  || page.isoDate(dayCalendar.selectedDate) >= page.isoDate(page.now)
                  || page.todoModel.testMode
         anchors.right: parent.right
@@ -1070,8 +887,8 @@ Page {
         text: "+"
         font.pixelSize: 30
         highlighted: true
-        onClicked: page.newRequested(page.addressListShown ? "" : page.isoDate(dayCalendar.selectedDate),
-                                     page.addressListShown)
+        onClicked: page.newRequested(page.subList !== "" ? "" : page.isoDate(dayCalendar.selectedDate),
+                                     page.subList)
     }
     // AMap "Web服务" key (and the digital signature secret, if enabled for the key).
     Dialog {
