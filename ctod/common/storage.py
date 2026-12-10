@@ -34,7 +34,8 @@ class Todo:
     repeat_unit: str = "day"  # with repeat: "minute", "hour", "day" or "year"
     repeat_every: int = 1  # repeat every this many units (always 1 for "year")
     # Minute / hour repeats run on a fixed schedule from repeat_from ("YYYY-MM-DD HH:MM");
-    # repeat_at is its next point, when the todo starts afresh.
+    # repeat_at is its next point, when the todo starts afresh. Every N days / every year:
+    # repeat_from is the day their period counts from ("YYYY-MM-DD 00:00"), no repeat_at.
     repeat_from: Optional[str] = None
     repeat_at: Optional[str] = None
     diary: bool = False  # a diary entry: like a todo, but it cannot be completed

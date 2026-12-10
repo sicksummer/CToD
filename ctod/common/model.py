@@ -136,6 +136,12 @@ def next_occurrence(day: date, unit: str, every: int, today: date) -> Tuple[date
     return day + timedelta(days=count * every), count
 
 
+def period_anchor(todo: Todo) -> str:
+    """"YYYY-MM-DD" an every-N-days / yearly todo's period counts from: kept in repeat_from
+    ("YYYY-MM-DD 00:00"), or its day for todos from older versions."""
+    return todo.repeat_from[:10] if todo.repeat_from else todo.due_date
+
+
 def _stamp(moment: datetime) -> str:
     return moment.strftime(_STAMP)
 
@@ -607,8 +613,19 @@ class TodoListModel(QAbstractListModel):
         """
         fields = dict(fields)
         unit, every = fields.get("repeat_unit", "day"), int(fields.get("repeat_every", 1))
-        if not fields.get("repeat") or unit not in SHORT_UNITS:
+        if not fields.get("repeat"):
             fields["repeat_from"] = fields["repeat_at"] = None
+            return fields
+        if unit not in SHORT_UNITS:
+            # Every N days / every year: the period counts from a day (see period_anchor), kept
+            # while the rule and the todo's day stay (a carried-over day keeps its period); a new
+            # rule or day starts the period afresh.
+            fields["repeat_at"] = None
+            keep = (old is not None and old.repeat and old.repeat_from is not None
+                    and (old.repeat_unit, old.repeat_every) == (unit, every)
+                    and fields.get("due_date") == old.due_date)
+            fields["repeat_from"] = (old.repeat_from if keep
+                                     else f"{fields['due_date']} 00:00" if fields.get("due_date") else None)
             return fields
         now = datetime.now().replace(second=0, microsecond=0)
         due = None
@@ -712,11 +729,13 @@ class TodoListModel(QAbstractListModel):
         changed.
 
         Every N days / every year:
-        - With a date before today: moved to its next occurrence on or after today, uncompleted,
-          keeping its settings (alarm time, priority, ...). Its old day keeps a non-repeating copy
-          (with copies of its images): a completed one, or, if it was not completed, a "carried"
-          one; the todo's missed occurrences then grow by those that passed, otherwise they start
-          again from 0.
+        - Completed, with a date before today: moved to its next occurrence on or after today
+          (counted from its period's day, see period_anchor, so days it was carried over do not
+          shift the period), uncompleted, keeping its settings (alarm time, priority, ...). Its old
+          day keeps a completed, non-repeating copy (with copies of its images).
+        - Not completed, with a date before today: left to carry_over, which copies it (rule
+          included) to the next day, day after day; when that day is one of its period's, the
+          copy is that day's occurrence.
         - Without a date: uncompleted again once its period has passed since it was completed,
           leaving a completed copy on that day.
         Every N minutes / hours: at each point of its schedule (see _with_schedule) uncompleted
@@ -732,15 +751,17 @@ class TodoListModel(QAbstractListModel):
             if item.repeat_unit in SHORT_UNITS:
                 changed += self._roll_short(item, now or datetime.now())
             elif item.due_date:
-                if item.due_date >= today_text:
+                # An uncompleted one is carried over to the next day instead (see carry_over).
+                if item.due_date >= today_text or not item.done:
                     continue
-                self._add_day_copy(item, item.due_date, done=item.done)
-                next_day, passed = next_occurrence(date.fromisoformat(item.due_date), item.repeat_unit,
-                                                   item.repeat_every, today_date)
-                missed = 0 if item.done else item.missed_days + passed
-                if self._change(item.id, due_date=next_day.isoformat()):
+                self._add_day_copy(item, item.due_date, done=True)
+                anchor = period_anchor(item)
+                next_day = date.fromisoformat(anchor)
+                if next_day < today_date:
+                    next_day, _ = next_occurrence(next_day, item.repeat_unit, item.repeat_every, today_date)
+                if self._change(item.id, due_date=next_day.isoformat(), repeat_from=f"{anchor} 00:00"):
                     self._set_done(item.id, False)
-                    self._set_missed_days(item.id, missed)
+                    self._set_missed_days(item.id, 0)
                     changed += 1
             elif item.done:
                 if item.done_date:  # older versions did not record the day
@@ -795,27 +816,38 @@ class TodoListModel(QAbstractListModel):
         """Copy uncompleted todos of an earlier day to today. Run at startup and every minute.
         Returns the number of todos carried over.
 
-        The copy keeps everything (notes with copies of the images, alarm time, location, ...)
-        except its times: it counts as created today at DAY_START, not modified, and starts then
-        (no chosen start / end). The earlier day keeps the todo as a carried-over record: it can no
-        longer be completed or changed, only copied or deleted. Repeating todos move on by
-        themselves (see roll_repeats); diary and address entries cannot be completed.
+        The copy keeps everything (notes with copies of the images, alarm time, location, repeat
+        rule, ...) except its times: it counts as created today at DAY_START, not modified, and
+        starts then (no chosen start / end). The earlier day keeps the todo as a carried-over,
+        non-repeating record: it can no longer be completed or changed, only copied or deleted.
+        A repeating todo (every N days / every year) is carried over the same way, day after day:
+        the latest copy, with whatever was changed on it, carries the rule (and the period's day,
+        see period_anchor) on, so on its period's days it is that day's occurrence. Minute / hour
+        repeats keep to their schedule (see roll_repeats); diary and address entries cannot be
+        completed.
         """
         today_text = (today or date.today()).isoformat()
         carried = 0
         for item in list(self._items):
-            if (item.done or item.carried or item.repeat or item.plain or not item.due_date
-                    or item.due_date >= today_text):
+            if (item.done or item.carried or item.plain or not item.due_date
+                    or item.due_date >= today_text
+                    or (item.repeat and item.repeat_unit in SHORT_UNITS)):
                 continue
             names, failed = self._copy_images(item)
             notes = drop_markers(align_notes(item.notes, len(item.images)), failed)
+            repeat = {}
+            if item.repeat:
+                repeat = dict(repeat=True, repeat_unit=item.repeat_unit, repeat_every=item.repeat_every,
+                              repeat_from=f"{period_anchor(item)} 00:00")
             copy = self.add(item.title, notes, due_date=today_text, due_time=item.due_time,
                             urgent=item.urgent, location=item.location, images=names,
-                            priority=item.priority, missed_days=item.missed_days)
+                            priority=item.priority, missed_days=item.missed_days, **repeat)
             if copy is None:
                 self._delete_images(names)
                 continue
             self._refresh(copy.id, self._repo.set_created(copy.id, f"{today_text}T{DAY_START}:00"))
+            if item.repeat:
+                self._change(item.id, repeat=False, repeat_from=None, repeat_at=None)
             self._refresh(item.id, self._repo.set_carried(item.id, True))
             carried += 1
         return carried
