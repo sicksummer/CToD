@@ -70,6 +70,7 @@ CToD/
 │       ├── windows/              # test_windows_app_id.py
 │       └── android/              # test_android_notifier.py、test_android_picker.py
 ├── deploy.sh                     # 打包脚本：Windows（默认）/ Android / iOS
+├── .deploy.local                 # 可选的本机配置（adb、WSL 发行版/虚拟环境、wheel 路径），gitignore，不提交
 ├── pysidedeploy.spec             # pyside6-deploy / pyside6-android-deploy / pyside6-ios-deploy 配置
 ├── README.md                     # 使用说明
 ├── ARCH.md                       # 架构、目录结构、数据存储、开发环境与测试、多语言流程（本文件）

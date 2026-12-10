@@ -9,12 +9,15 @@
 #   --onefile                single CToD.exe (may be flagged by antivirus without a console)
 #   --console                show a console window (black box) next to the app; hidden by default
 #
-# Android (pyside6-android-deploy; Linux or macOS host, e.g. WSL2):
+# Android (pyside6-android-deploy; needs Linux or macOS): on Windows, run it from Git Bash/MSYS2 and
+# the build is handed to WSL2 automatically (same command, the APK still lands in this folder).
 #   --release                build a release .aab instead of a debug .apk
 #   --arch ARCH              aarch64 (real devices, default) or x86_64 (emulator)
-#   --wheel-pyside=PATH      PySide6 Android wheel (or set WHEEL_PYSIDE)
-#   --wheel-shiboken=PATH    shiboken6 Android wheel (or set WHEEL_SHIBOKEN)
+#   --wheel-pyside=PATH      PySide6 Android wheel (or set WHEEL_PYSIDE; default: newest in ~/wheels)
+#   --wheel-shiboken=PATH    shiboken6 Android wheel (or set WHEEL_SHIBOKEN; same default)
 #   --keep-deployment-files  keep buildozer.spec and the generated build files
+#   --install                install the built debug .apk on the connected device (adb install -r)
+#   --adb PATH               adb to use for --install (or set ADB); looked up automatically by default
 #
 # iOS (pyside6-ios-deploy; macOS host; generates an Xcode project):
 #   --team-id ID             Apple Developer Team ID for device builds (or set TEAM_ID)
@@ -27,7 +30,8 @@
 #   --skip-tests             do not run pytest before building
 #   --dry-run                print what would be deployed without building (android, ios)
 #   -h, --help               show this help
-# Env: PYTHON, WHEEL_PYSIDE, WHEEL_SHIBOKEN, ARCH, TEAM_ID, BUNDLE_ID
+# Env: PYTHON, WHEEL_PYSIDE, WHEEL_SHIBOKEN, ARCH, TEAM_ID, BUNDLE_ID, ADB, WSL_DISTRO, WSL_VENV
+# ./.deploy.local (not committed) is sourced first for machine-local settings.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -65,8 +69,13 @@ ARCH="${ARCH:-aarch64}"
 ARCH_SET=0
 KEEP_DEPLOYMENT=0
 KEEP_SET=0
+INSTALL_APK=0
+INSTALL_SET=0
+ADB="${ADB:-}"
+ADB_SET=0
 DRY_RUN=0
 SKIP_TESTS=0
+SKIP_TESTS_SET=0
 WHEEL_PYSIDE="${WHEEL_PYSIDE:-}"
 WHEEL_SHIBOKEN="${WHEEL_SHIBOKEN:-}"
 TEAM_ID="${TEAM_ID:-}"
@@ -75,6 +84,14 @@ TEAM_SET=0
 BUNDLE_SET=0
 RUBICON=1
 RUBICON_SET=0
+DELEGATED_TO_WSL=0
+RAW_ARGS=("$@")
+
+# Machine-local settings (adb, WSL distro, wheel paths) belong in .deploy.local, which is not
+# committed: the same file is readable from Windows and from WSL.
+if [[ -f .deploy.local ]]; then
+    . ./.deploy.local
+fi
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -91,6 +108,9 @@ while [[ $# -gt 0 ]]; do
         --arch) need_value "$1" "${2:-}"; ARCH="$2"; ARCH_SET=1; shift ;;
         --arch=*) ARCH="${1#*=}"; ARCH_SET=1 ;;
         --keep-deployment-files) KEEP_DEPLOYMENT=1; KEEP_SET=1 ;;
+        --install) INSTALL_APK=1; INSTALL_SET=1 ;;
+        --adb) need_value "$1" "${2:-}"; ADB="$2"; ADB_SET=1; shift ;;
+        --adb=*) ADB="${1#*=}"; ADB_SET=1 ;;
         --wheel-pyside) need_value "$1" "${2:-}"; WHEEL_PYSIDE="$2"; shift ;;
         --wheel-pyside=*) WHEEL_PYSIDE="${1#*=}" ;;
         --wheel-shiboken) need_value "$1" "${2:-}"; WHEEL_SHIBOKEN="$2"; shift ;;
@@ -101,7 +121,8 @@ while [[ $# -gt 0 ]]; do
         --bundle-id=*) BUNDLE_ID="${1#*=}"; BUNDLE_SET=1 ;;
         --no-rubicon) RUBICON=0; RUBICON_SET=1 ;;
         --dry-run) DRY_RUN=1 ;;
-        --skip-tests) SKIP_TESTS=1 ;;
+        --skip-tests) SKIP_TESTS=1; SKIP_TESTS_SET=1 ;;
+        --delegated) DELEGATED_TO_WSL=1 ;;   # internal: this run was handed over by WSL delegation
         -h|--help) usage; exit 0 ;;
         *) die "Unknown target or option: $1 (see --help)" ;;
     esac
@@ -119,6 +140,7 @@ if [[ "$TARGET" == windows ]]; then
     [[ "$ANDROID_MODE_SET" -eq 0 ]] || die "--release/--debug: only for the android target"
     [[ "$ARCH_SET" -eq 0 ]] || die "--arch: only for the android target"
     [[ "$KEEP_SET" -eq 0 ]] || die "--keep-deployment-files: only for the android target"
+    [[ "$INSTALL_SET" -eq 0 && "$ADB_SET" -eq 0 ]] || die "--install/--adb: only for the android target"
     [[ "$TEAM_SET" -eq 0 ]] || die "--team-id: only for the ios target"
     [[ "$BUNDLE_SET" -eq 0 ]] || die "--bundle-id: only for the ios target"
     [[ "$RUBICON_SET" -eq 0 ]] || die "--no-rubicon: only for the ios target"
@@ -136,8 +158,56 @@ else
     [[ "$ANDROID_MODE_SET" -eq 0 ]] || die "--release/--debug: only for the android target"
     [[ "$ARCH_SET" -eq 0 ]] || die "--arch: only for the android target"
     [[ "$KEEP_SET" -eq 0 ]] || die "--keep-deployment-files: only for the android target"
+    [[ "$INSTALL_SET" -eq 0 && "$ADB_SET" -eq 0 ]] || die "--install/--adb: only for the android target"
 fi
 
+# pyside6-android-deploy only runs on Linux or macOS. Running ./deploy.sh android from Windows
+# (Git Bash / MSYS2) hands the build to WSL2 instead of failing: the project is mounted there, so
+# the artifacts land in this same folder, and --install reaches the phone through the Windows adb.
+# Only relative information is passed on (no paths), because MSYS rewrites absolute arguments.
+delegate_android_to_wsl() {
+    case "$(uname -s 2>/dev/null || true)" in
+        MINGW*|MSYS*|CYGWIN*) ;;
+        *) return 0 ;;
+    esac
+    if ! command -v wsl.exe >/dev/null 2>&1; then
+        die "pyside6-android-deploy only runs on Linux or macOS, and wsl.exe was not found.
+Install WSL2 (Ubuntu 22.04) and run ./deploy.sh android again."
+    fi
+    local distro="${WSL_DISTRO:-}"
+    if [[ -z "$distro" ]]; then
+        distro="$(wsl.exe -l -q 2>/dev/null | tr -d '\000\r' | awk 'NF {print; exit}' || true)"
+    fi
+    if [[ -z "$distro" ]]; then
+        die "No WSL distribution found. Install one (wsl --install -d Ubuntu-22.04) or set WSL_DISTRO."
+    fi
+    local -a inner=(android)
+    local skip=0 arg
+    for arg in "$@"; do
+        if [[ "$skip" -eq 1 ]]; then
+            skip=0
+            continue
+        fi
+        case "$arg" in
+            -t|--target) skip=1 ;;
+            --target=*) ;;
+            android|windows|desktop|win|ios) ;;
+            *) inner+=("$arg") ;;
+        esac
+    done
+    inner+=(--delegated)
+    echo "==> pyside6-android-deploy needs Linux: handing the build to WSL ($distro)"
+    echo "    wsl -d $distro -- bash ./deploy.sh ${inner[*]}"
+    # The script is run as a file (not through `bash -c`): MSYS mangles positional arguments that
+    # follow an inline script, while plain arguments reach WSL unchanged.
+    exec wsl.exe -d "$distro" -- bash ./deploy.sh "${inner[@]}"
+}
+
+if [[ "$TARGET" == android ]]; then
+    delegate_android_to_wsl "${RAW_ARGS[@]}"
+fi
+
+PYTHON_GIVEN=0
 if [[ -z "${PYTHON:-}" ]]; then
     if [[ "$TARGET" == windows ]]; then
         for candidate in ../.venv/Scripts/python.exe .venv/Scripts/python.exe; do
@@ -148,8 +218,26 @@ if [[ -z "${PYTHON:-}" ]]; then
     else
         PYTHON=python
     fi
+else
+    PYTHON_GIVEN=1
 fi
 PYTHON="${PYTHON:-python}"
+
+# A build handed over from Windows uses the WSL virtualenv the android wheels were installed into.
+# Its bin directory also goes on PATH: pyside6-android-deploy calls pyside6-qmlimportscanner by name.
+if [[ "$PYTHON_GIVEN" -eq 0 && "$DELEGATED_TO_WSL" -eq 1 ]]; then
+    for candidate in "${WSL_VENV:-$HOME/venvs/ctod-android}/bin/python" "$HOME/.venvs/ctod-android/bin/python"; do
+        if [[ -x "$candidate" ]]; then
+            PYTHON="$candidate"
+            PATH="$(dirname "$candidate"):$PATH"
+            # buildozer installs python-for-android's dependencies with pip --user unless it sees
+            # VIRTUAL_ENV (which sourcing bin/activate would set), and --user fails inside a venv.
+            VIRTUAL_ENV="$(cd "$(dirname "$candidate")/.." && pwd)"
+            export VIRTUAL_ENV
+            break
+        fi
+    done
+fi
 
 # PySide6 tools next to the chosen Python, falling back to PATH.
 find_tool() {
@@ -431,12 +519,96 @@ build_android_apk() {
     "$PYTHON" -m buildozer android "$ANDROID_MODE"
 }
 
+# The build usually runs inside WSL/Linux, where the phone is not visible over USB: the device
+# belongs to Windows. adb.exe from the Windows SDK works from WSL through the interop layer, so it
+# is used when no native adb is on PATH (WSL usually sets appendWindowsPath = false, so the Windows
+# PATH is asked through cmd.exe instead).
+find_adb() {
+    local candidate
+    if [[ -n "${ADB:-}" ]]; then
+        if command -v "$ADB" >/dev/null 2>&1 || [[ -x "$ADB" ]]; then
+            printf '%s\n' "$ADB"
+            return 0
+        fi
+        echo "ADB=$ADB is not an executable adb." >&2
+        return 1
+    fi
+    for candidate in adb adb.exe; do
+        if command -v "$candidate" >/dev/null 2>&1; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    for candidate in \
+        "${ANDROID_HOME:-/nonexistent}/platform-tools/adb" \
+        "${ANDROID_SDK_ROOT:-/nonexistent}/platform-tools/adb" \
+        "${ANDROID_HOME:-/nonexistent}/platform-tools/adb.exe" \
+        "${ANDROID_SDK_ROOT:-/nonexistent}/platform-tools/adb.exe" \
+        "$HOME/Android/Sdk/platform-tools/adb" \
+        /mnt/[a-z]/platform-tools/adb.exe \
+        /mnt/[a-z]/AndroidTools/platform-tools/adb.exe \
+        /mnt/[a-z]/Android/Sdk/platform-tools/adb.exe \
+        /mnt/[a-z]/android-sdk/platform-tools/adb.exe; do
+        if [[ -x "$candidate" ]]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    if command -v cmd.exe >/dev/null 2>&1 && command -v wslpath >/dev/null 2>&1; then
+        for candidate in \
+            "$(cmd.exe /c where adb.exe 2>/dev/null | tr -d '\r' | awk 'NF {print; exit}')" \
+            "$(cmd.exe /c echo %LOCALAPPDATA%\\Android\\Sdk\\platform-tools\\adb.exe 2>/dev/null | tr -d '\r')"; do
+            if [[ -n "$candidate" && "$candidate" == *:* ]]; then
+                candidate="$(wslpath -u "$candidate" 2>/dev/null)"
+                if [[ -n "$candidate" && -x "$candidate" ]]; then
+                    printf '%s\n' "$candidate"
+                    return 0
+                fi
+            fi
+        done
+    fi
+    return 1
+}
+
+# adb.exe is a Windows program: it needs a Windows path for an APK that lives under /mnt/....
+adb_path_arg() {
+    local adb="$1" path="$2"
+    if [[ "$adb" == *.exe ]] && command -v wslpath >/dev/null 2>&1; then
+        wslpath -w "$path"
+    else
+        printf '%s\n' "$path"
+    fi
+}
+
+install_android_apk() {
+    local apk="$1" adb devices ready
+    if ! adb="$(find_adb)"; then
+        echo "--install: adb not found. Install the Android platform tools, add them to PATH, or set ADB=/path/to/adb." >&2
+        exit 1
+    fi
+    echo "==> adb: $adb"
+    devices="$("$adb" devices | tr -d '\r' | sed -n '2,$p' | awk 'NF >= 2 {print $1 " " $2}')"
+    ready="$(printf '%s\n' "$devices" | awk '$2 == "device" {print $1; exit}')"
+    if [[ -z "$ready" ]]; then
+        echo "--install: no device is ready for installation. 'adb devices' reports:" >&2
+        printf '%s\n' "${devices:-<no device>}" | sed 's/^/    /' >&2
+        echo "Connect the phone with USB debugging enabled and accept the authorization prompt." >&2
+        exit 1
+    fi
+    echo "==> Installing $(basename "$apk") on $ready"
+    if ! "$adb" -s "$ready" install -r "$(adb_path_arg "$adb" "$apk")"; then
+        echo "--install: adb install failed (see the message above)." >&2
+        exit 1
+    fi
+    echo "==> Installed on $ready"
+}
+
 deploy_android() {
     case "$(uname -s)" in
         Linux|Darwin) ;;
         *)
             echo "pyside6-android-deploy only runs on Linux or macOS." >&2
-            echo "On Windows, install WSL2 (Ubuntu 22.04) and run this script there." >&2
+            echo "On Windows, run ./deploy.sh android from Git Bash / MSYS2 (it hands the build to WSL2)." >&2
             exit 1
             ;;
     esac
@@ -446,6 +618,26 @@ deploy_android() {
         x86_64) ;;
         *) die "Unsupported arch '$ARCH' (use aarch64 or x86_64)" ;;
     esac
+
+    if [[ "$INSTALL_APK" -eq 1 && "$ANDROID_MODE" == release ]]; then
+        die "--install needs a debug .apk; a release build produces a .aab that adb cannot install"
+    fi
+
+    # pytest needs a display stack that WSL does not have (PySide6 fails on libxkbcommon), so a
+    # delegated build leaves the tests to Windows instead of failing before the build.
+    if [[ "$DELEGATED_TO_WSL" -eq 1 && "$SKIP_TESTS_SET" -eq 0 ]]; then
+        echo "==> Skipping tests in the WSL build; run 'python -m pytest' on Windows for those"
+        SKIP_TESTS=1
+    fi
+
+    # Wheels downloaded with `qtpip download` sit in ~/wheels; use the newest matching ones so a
+    # build (also one handed over from Windows) does not need them passed in.
+    if [[ -z "$WHEEL_PYSIDE" ]]; then
+        WHEEL_PYSIDE="$(ls -t "$HOME"/wheels/*pyside6*android*"$ARCH"*.whl 2>/dev/null | awk 'NR == 1' || true)"
+    fi
+    if [[ -z "$WHEEL_SHIBOKEN" ]]; then
+        WHEEL_SHIBOKEN="$(ls -t "$HOME"/wheels/*shiboken6*android*"$ARCH"*.whl 2>/dev/null | awk 'NR == 1' || true)"
+    fi
 
     if ! "$PYTHON" -c 'import sys; raise SystemExit(sys.version_info < (3, 10))'; then
         echo "Python 3.10 or newer is required (found $("$PYTHON" --version 2>&1))." >&2
@@ -477,6 +669,9 @@ deploy_android() {
     echo "PySide6 wheel:          $WHEEL_PYSIDE"
     echo "shiboken6 wheel:        $WHEEL_SHIBOKEN"
     echo "Version:                $VERSION"
+    if [[ "$INSTALL_APK" -eq 1 ]]; then
+        echo "Install:                yes (adb install -r after the build)"
+    fi
 
     compile_translations
     run_tests
@@ -542,6 +737,9 @@ deploy_android() {
     if [[ "$KEEP_DEPLOYMENT" -eq 0 ]]; then
         # Both are regenerated on the next run; keep them only when debugging the build.
         rm -rf buildozer.spec deployment
+    fi
+    if [[ "$INSTALL_APK" -eq 1 ]]; then
+        install_android_apk "${artifacts[0]}"
     fi
     echo "==> Done:"
     printf '    %s\n' "${artifacts[@]}"

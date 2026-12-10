@@ -160,12 +160,18 @@ qtpip download PySide6 --android --arch aarch64
 # 若只下载了 PySide6，再执行：qtpip download shiboken6 --android --arch aarch64
 ```
 
-在项目目录构建（首次执行前给脚本可执行权限：`chmod +x deploy.sh`）：
+在项目目录构建。最简单的做法是在 Windows 的 Git Bash / MSYS2 里直接执行——脚本发现目标平台是 android 时会把构建转给 WSL2，APK 仍然落在项目目录里：
 
 ```bash
-cd /path/to/CToD
-WHEEL_PYSIDE=~/wheels/PySide6-*-android_aarch64.whl \
-WHEEL_SHIBOKEN=~/wheels/shiboken6-*-android_aarch64.whl \
+cd /path/to/CToD                        # 例如 Git Bash 里的 /<盘符>/dev/projects/CToD
+./deploy.sh android --install           # 打包 + 装到当前连着的真机
+```
+
+也可以在 WSL 里直接跑（首次执行前给脚本可执行权限：`chmod +x deploy.sh`）：
+
+```bash
+cd /mnt/<盘符>/dev/projects/CToD
+source ~/venvs/ctod-android/bin/activate
 ./deploy.sh android
 
 # 其他选项
@@ -174,6 +180,24 @@ WHEEL_SHIBOKEN=~/wheels/shiboken6-*-android_aarch64.whl \
 ./deploy.sh android --skip-tests        # 跳过 pytest
 ./deploy.sh android --keep-deployment-files  # 保留 buildozer.spec 和构建目录，便于排查
 ./deploy.sh android --dry-run           # 只打印部署命令，不构建
+./deploy.sh android --install           # 打包后直接 adb install -r 装到当前连着的那台真机
+./deploy.sh android --adb PATH          # 指定 adb（也可以用环境变量 ADB）
+```
+
+从 Windows 转给 WSL 时，脚本会：
+
+- 用 `wsl.exe -l -q` 里的第一个发行版（可用 `WSL_DISTRO` 指定）；
+- 用 WSL 里的 `~/venvs/ctod-android/bin/python`（可用 `WSL_VENV` 指定），并把它所在目录加到 `PATH`、设置 `VIRTUAL_ENV`——`pyside6-android-deploy` 会按名字调用 `pyside6-qmlimportscanner`，buildozer 则需要 `VIRTUAL_ENV` 才不会用 `pip install --user`（在 venv 里会失败）；
+- 自动取 `~/wheels` 下最新的 `*pyside6*android*<arch>*.whl` 和 `*shiboken6*android*<arch>*.whl`，不用再传 `WHEEL_PYSIDE` / `WHEEL_SHIBOKEN`；
+- 跳过 pytest（WSL 里 PySide6 缺 `libxkbcommon.so.0`，跑不起来），测试在 Windows 上用 `python -m pytest` 跑。
+
+本机相关设置可以写在项目根目录的 `.deploy.local`（已在 `.gitignore` 里，不会提交），脚本启动时先 source 它，命令行选项仍然优先：
+
+```bash
+# .deploy.local（路径按本机情况填）
+ADB=/mnt/<盘符>/AndroidTools/platform-tools/adb.exe
+# WSL_DISTRO=Ubuntu-22.04
+# WSL_VENV=~/venvs/ctod-android
 ```
 
 脚本会先编译翻译、跑测试、清理缓存，然后调用 `pyside6-android-deploy`；打包期间临时修改 `[buildozer] mode/arch` 和 `[app] icon`，结束后恢复 `pysidedeploy.spec`。生成物在项目根目录：
@@ -184,8 +208,11 @@ WHEEL_SHIBOKEN=~/wheels/shiboken6-*-android_aarch64.whl \
 安装：
 
 ```bash
-adb install -r CToD-*-arm64-v8a-debug.apk
+./deploy.sh android --install                                    # 打包 + 安装一步完成（推荐）
+adb install -r CToD-*-arm64-v8a-debug.apk                        # 已经打过包时单独安装
 ```
+
+`--install` 只对 debug APK 有效（release 产物是 `.aab`，`adb` 装不了，脚本会直接报错）。安装时依次找 `--adb PATH` / 环境变量 `ADB` → `PATH` 里的 `adb`、`adb.exe` → `$ANDROID_HOME` / `$ANDROID_SDK_ROOT` / `~/Android/Sdk` 下的 `platform-tools` → `/mnt/<盘符>/AndroidTools|Android/Sdk|platform-tools` 这类 Windows 上常见的存放位置；都找不到就打印提示并退出。WSL 里的 `appendWindowsPath` 通常是 `false`，所以 WSL 下要么用上面这些路径（也可以写进 `.deploy.local`），要么把 `platform-tools` 加进 WSL 的 `PATH`。脚本会把 APK 路径转换成 Windows 路径再交给 `adb.exe`（走 WSL 的互操作）。没有可用设备（未连接、未授权、`offline`）时脚本会列出 `adb devices` 的结果并退出，不会假装安装成功。
 
 ### 运行与实现说明
 
@@ -204,7 +231,7 @@ adb install -r CToD-*-arm64-v8a-debug.apk
   - 与系统闹钟的区别：它走的是系统闹钟 API，所以状态栏有闹钟图标、出现在“下一个闹钟”里、Doze 下也准点；但**不会**出现在「时钟」App 的闹钟列表里（那是时钟 App 私有数据，没有公开写入 API）。铃声用的是系统的闹钟提示音，音量取“闹钟”音量；静音/DND 下要穿透需另行授予免打扰例外。
   - 国内 ROM（MIUI/HyperOS 等）会冻结后台应用并缓存普通闹钟（logcat 里是 `GreezeManager: cached alarm!`），所以用 `setAlarmClock`；若仍收不到，请在系统设置中给 CToD 打开“自启动”、把省电策略设为“无限制”，并允许通知。
 - 地图选点的“在地图中打开”（以及 `AmapService.navigate` 的路线导航，列表行的位置图标改为只读后界面上暂时不用）在 Android 上用 `MapLinkActivity` 把高德 App 直接拉起来（`androidamap://route/plan`、`androidamap://viewMap`、`androidamap://keywordNavi`，并 `setPackage("com.autonavi.minimap")`）；没装高德时回退到高德的网页。之所以要 Java 中转：Qt 只能把 URL 交给系统（于是进了浏览器 Edge/Chrome），而 `QUrl` 会把 host 小写化，高德的端点 `viewMap`/`keywordNavi` 又是大小写敏感的，`openUrl` 也没法指定包名。Python 只发 `ctod-map://navigate|show|search?...`。
-- WSL2 内无法直接访问 Windows 的 USB 设备：可在 Windows 侧执行 `adb install`（把 APK 从 WSL 拷贝出来），或用 usbipd-win / Wi-Fi adb。
+- WSL2 内不能通过 USB 看到手机（设备属于 Windows），所以 `--install` 调的是 Windows 侧能用的 `adb`：脚本会自动找 `/mnt/<盘符>/AndroidTools`、`/mnt/<盘符>/Android/Sdk`、`/mnt/<盘符>/platform-tools`、`%LOCALAPPDATA%\Android\Sdk` 等常见位置，找不到时用 `--adb` / `ADB`（写进 `.deploy.local`）指定。其它方式：把 `platform-tools` 加进 WSL 的 `PATH`、在 Windows 侧直接 `adb install`、usbipd-win 或 Wi-Fi adb。
 
 详见官方文档 <https://doc.qt.io/qtforpython-6/deployment/deployment-pyside6-android-deploy.html>。
 
@@ -212,6 +239,7 @@ adb install -r CToD-*-arm64-v8a-debug.apk
 
 - 验证方式：日常改动优先在 Windows 上验证（`python -m pytest` + `python main.py` + 启动真实窗口做渲染检查）；只有明确要求在 Android / iOS 真机上验证时，才用 `./deploy.sh android` / `ios` 打包并装到真机检查。手工排序（长按拖动）、接着的左右滑动动作、单击展开都已用模拟的长按 + 拖动在 Windows 上验证过（真实窗口：一次拖动连续经过多行、隐藏了已完成任务的列表、停在下边缘持续滚动到底、拖到最后一行下方、短行拖过高行不来回跳、左滑松手后按钮保持打开、打开后再右拖到一半时按钮与行上图标不重叠（截图核对））；Android/iOS 真机上的手感（长按时长、边缘滚动速度）**未验证**。筛选菜单（“仅”单选、“多选…”窗口的任一/全部条件、取消/清除、列表上方的筛选条及 “✕”；日期视图中的筛选（仅未完成 / 仅拖延 / 仅日记，未完成筛选下完成任务后约 0.7 秒隐藏），两个视图的筛选互不影响）已在 Windows 真实窗口里用模拟点击验证过（中英文界面）；手机上的筛选窗口布局**未验证**。日期与时间（详细信息页的日期日历里今天之前变灰不可选、时间开关与开始/结束滚轮、已过的时间和结束早于开始时提示且不能保存、测试模式下可选之前的日期和时间、保存后日期视图按时间排序并在左边显示开始/结束时间、长按日历上今天之后的某天新建当天任务而长按之前的日期无反应）已在 Windows 真实窗口里验证过（中英文界面）；手机上长按日历日期和时间滚轮的手感**未验证**。移除列表视图和地址视图后（启动即为日期视图、“••• → 更多 → 地址列表”打开地址列表并能编辑、其中 “+” 新建地址条目、✕ 和 Esc 回到日期视图、筛选只剩未完成/拖延/日记）已在 Windows 真实窗口里用模拟点击验证过（中英文界面）；Android 返回键从地址列表回到日期视图**未验证**。
 - 源码按 common / platform 重新组织后（`ctod/common`、`ctod/platform/<windows|ios|android>`、`qml/common`、`qml/platform/windows`，Android 的 Java 代码移到 `ctod/platform/android/java`，`deploy.sh` 的 `android.add_src` 随之修改）：Windows 上 `pytest`、`qmllint` 和 `python main.py`（含托盘）已验证；Android 打包（buildozer 从新路径加入 Java 代码）和 iOS 打包**未验证**。
+- `./deploy.sh android --install` 已经在 Windows 的 Git Bash 里直接执行验证过：脚本转给 WSL2 构建 aarch64 debug APK（用 `~/venvs/ctod-android` 和 `~/wheels` 里的 wheel、跳过 pytest），再用 Windows 的 `adb.exe` 通过 `adb install -r` 装到真机，全程 exit 0（输出 `Success` / `Installed on <序列号>`）。`--arch x86_64`、`--release`、没有可用设备/未授权设备时的分支，以及 macOS 上的行为**未验证**。
 - 窗口大小记忆（Windows）已在真实窗口里验证过：改变大小后最大化、隐藏到托盘再退出，保存的是改变后的普通大小；再次启动按该大小打开；保存的值过大时缩小到屏幕可用区域、过小时放大到 320×480、格式不对时用默认大小。多显示器（保存时窗口在副屏）**未验证**。
 - 日期视图隐藏/显示日历的按钮已在 Windows 真实窗口里验证过（中英文界面：点一下日历隐藏、任务列表占满剩下的高度，再点一下恢复；截图核对）；手机上按钮的点按手感**未验证**。
 - 列表行默认展开 / 单击折叠、状态图标移到“创建于 …”左边且只读（点图标折叠这一行、不再弹出优先级菜单/重复窗口/闹钟时间窗口）、折叠后有备注时显示备注图标，已在 Windows 真实窗口里验证过（中英文界面，截图核对）；手机上的点按手感**未验证**。

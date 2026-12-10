@@ -10,3 +10,5 @@ buildozer.spec
 *.apk
 *.aab
 /rubicon/
+# machine-local settings for deploy.sh (adb path, WSL distro, wheel paths)
+.deploy.local
