@@ -1,55 +1,65 @@
 # 仓库约定（给 AI 助手和贡献者）
 
-CToD 的功能说明、架构、平台约束和已知限制**全部写在 [README.md](README.md) 里**。本文件只规定“怎么改”；两者的描述冲突时以 README.md 为准，并顺手把 README 里的过期内容改掉。
+文档分三份：[README.md](README.md) 只写**使用说明**，[ARCH.md](ARCH.md) 写架构（模块、目录结构、数据存储、开发环境与测试、多语言流程），[PLAT.md](PLAT.md) 写平台相关的实现、约束、打包步骤和验证状态。本文件只规定**怎么改**；与这三份文档冲突时以文档为准，并把过期的内容改掉。
 
-## 1. README.md 必须与代码同步更新（强制）
+## 1. 工作模式（先确定模式再动手）
 
-同一批改动里，凡是涉及下面任意一项，**必须**同时修改 README.md，并和代码放在同一个 commit 里：
+用户在请求里声明模式；**没有声明时按快速模式**。
 
-- 用户可见行为：界面、交互、提示文案、快捷键、权限要求；
-- 模块职责或文件增删（`## 目录结构`）；
-- 提醒/通知、地图与定位、多语言、图片等专题的实现方式（各自的章节）；
-- 构建、打包、部署的步骤、选项和产物（`## 打包 Windows …`、`## 以后构建 iOS 版`、`## 以后构建 Android 版`）；
-- 平台约束、`pysidedeploy.spec` 的字段约定、第三方/系统限制；
-- 功能的验证状态（已在哪些平台验证、哪些还没有）。
+| | 快速模式（快速开发模式） | 全流程模式（full 模式） |
+| --- | --- | --- |
+| 改什么 | **只改用户提到的功能**及让它能运行必需的文件 | 用户提到的功能 + 对应的单元测试 + UI 全功能测试脚本 |
+| 单元测试 `tests/**/test_*.py` | **不改、不新增** | 同步修改/新增覆盖该功能的用例 |
+| UI 全功能测试脚本 | 不改 | 同步更新（见第 4 节） |
+| 无关文件/脚本（`deploy.sh`、`start.sh`、其他模块、其他功能的 QML…） | 不碰，看到问题只在回复里提一句 | 同左，只改与该功能相关的 |
+| 验证 | 只验证该功能（见第 4 节） | 全量 `pytest` + UI 全功能测试脚本 + 启动检查 |
+| 文档（README / ARCH / PLAT） | 只更新该功能相关的段落 | 同左，另外更新 PLAT.md 的验证状态和第 4 节的测试基线 |
 
-另外：
+两种模式都要遵守第 2、3 节。快速模式下如果现有测试因为行为改变而失败，不改测试，在回复里列出失败的用例和原因，留给全流程模式处理。
 
-- 无法在真实设备或系统上验证的行为，在 README 中标**未验证**；之后验证通过时把这句话改掉，不要留着过期的“未验证”。
-- 排查出来的原因和限制修好后，删掉 README 里对应的“已知问题/限制”说明。
-- **只改代码不改 README 视为改动未完成。**
+## 2. 每次改动都要做的
 
-## 2. 必须成对修改的文件
+- **文档与代码同步**（同一批改动、同一个 commit；只改代码不改文档视为未完成）：
+  - 用户可见行为（界面、交互、文案、快捷键、权限）→ README.md；
+  - 模块职责、文件增删（「目录结构」）、数据存储、通用实现（地图服务、多语言）、开发与测试命令 → ARCH.md；
+  - 平台相关的实现（提醒、托盘、定位、图片选择、输入法等）、平台约束、构建与打包步骤、验证状态 → PLAT.md。
+- 无法在真实设备上验证的行为在 PLAT.md 标**未验证**；验证通过后删掉这句话。修好的问题删掉对应的“已知问题/限制”说明。验证状态只写实际验证过的。
+- **成对修改的文件**：
 
-| 改动 | 必须同时更新 |
-| --- | --- |
-| 版本号 | `todo/__init__.py` 的 `__version__`（README「关于与测试模式」里的版本号也要改）；`deploy.sh` 打包时会把它写进生成的 `buildozer.spec` |
-| QML 里的 `qsTr()` 文案 | `i18n/todo_zh_CN.ts` → `i18n/todo_zh_CN.qm` → `todo/translations_rc.py`（命令见 README「多语言」；`tests/test_i18n.py` 会检查漏翻和不同步） |
-| `i18n/translations.qrc` | `todo/translations_rc.py` |
-| 图标原图 `res/wawaj.png` | `res/make_icons.py` 重新生成的 `res/wawaj.ico`、`res/ios/Assets.xcassets`、`res/android/icon.png` |
+  | 改动 | 同时更新 |
+  | --- | --- |
+  | QML 里的 `qsTr()` 文案 | `i18n/ctod_zh_CN.ts` → `i18n/ctod_zh_CN.qm` → `ctod/common/translations_rc.py`（命令见 ARCH.md「多语言」） |
+  | `i18n/translations.qrc` | `ctod/common/translations_rc.py` |
+  | 版本号 | 只改 `ctod/__init__.py` 的 `__version__`，以及 README「关于与测试模式」里的版本号 |
+  | 图标原图 `res/wawaj.png` | 用 `res/make_icons.py` 重新生成 `res/wawaj.ico`、`res/ios/Assets.xcassets`、`res/android/icon.png` |
 
-## 3. 架构不变量（改之前先确认不会破坏）
+- **不写主机绝对路径**：项目在多台主机上开发，文档、脚本、配置里不写某台机器的 Python、虚拟环境或工具路径，用 PATH 中的 `python` / `pyside6-*` 或相对路径。`pysidedeploy.spec` 的 `python_path`、`wheel_pyside`、`wheel_shiboken`、`icon` 由打包脚本临时填写并恢复，不要提交。
 
-- 跨平台：只用标准库、QtQuick 和**纯 Python** 的第三方包（iOS 打包无法处理 C 扩展）；数据目录一律通过 `QStandardPaths` 获取，不写死路径；翻译内嵌在 `todo/translations_rc.py`。
-- 平台相关代码按 `sys.platform` 隔离，非目标平台不能导入对应模块（如 Windows 的 `windows-toasts`、iOS 的 `rubicon`）。
-- Android 上需要系统 API 的能力用 Java 实现（`android/src/org/ctod/ctod/`），Python 侧只负责写数据文件或发 `ctod-map://` 之类的 Intent。清单里的 `<activity>` / `<receiver>` / `<service>` 由 `deploy.sh` 的 `patch_buildozer_spec` / `add_reminder_receiver` 在 buildozer 生成工程之后注入——python-for-android 每次构建都会 `git reset --hard`，改它的模板无效。
-- `pysidedeploy.spec`：`[qt] modules` 保持在留空状态（按 import 自动计算，写死会漏模块）；`[android] plugins` 需要显式列出 geoservices/tls/networkinformation/imageformats（依赖 XML 里是 `<bundled>`，工具不会展开）；`python_path`、`wheel_pyside`、`wheel_shiboken`、`icon` 不要提交本机绝对路径（打包脚本会临时改并在结束时恢复）。
-- Android/iOS 的部署工程、APK/AAB、`.buildozer/`、`__pycache__`、`log` 都在 `.gitignore` 中，不要提交。
+## 3. 架构与跨平台（Windows / Android / iOS 都必须能跑）
 
-## 4. 三个平台都要能跑（强制）
+- 只用标准库、QtQuick 和**纯 Python** 第三方包（iOS 打包不能处理 C 扩展）；数据目录用 `QStandardPaths`；翻译内嵌在 `ctod/common/translations_rc.py`。
+- 源码按 common / platform 组织（见 ARCH.md「目录结构」）：共用代码放 `ctod/common/`、`qml/common/`；平台相关代码放 `ctod/platform/<windows|ios|android>/`、`qml/platform/<平台>/`（Android 的 Java 在 `ctod/platform/android/java/`）。共用代码只通过 `ctod.platform`（`__init__.py`）使用平台代码。测试按同样的方式放在 `tests/common/`、`tests/platform/<平台>/`。
+- 平台差异隔离：
+  - Python 用 `sys.platform`；判断 Android 统一用 `ctod/platform/__init__.py` 的 `is_android()`（CPython 3.13+ 报 `"android"`，老版本报 `"linux"`）。平台专属包（`windows-toasts`、`rubicon`）只在对应平台、在函数内导入，任何模块在三个平台都能被导入。
+  - QML 用 `Qt.platform.os`；桌面/iOS 上没有的控制器（如 `imagePicker`、`locationService`）属性默认 `null`，使用前判空。
+- Android 的系统能力用 Java 实现（`ctod/platform/android/java/org/ctod/ctod/`），Python 只写数据文件或发 `ctod-map://` 之类的 Intent。清单组件由 `deploy.sh` 的 `patch_buildozer_spec` / `add_reminder_receiver` 在生成工程后注入（python-for-android 每次构建都会 `git reset --hard`，改模板无效）；不要为 Android 改 `deploy_windows` / `deploy_ios`。
+- `pysidedeploy.spec`：`[qt] modules` 留空（按 import 自动计算）；`[android] plugins` 显式列出 geoservices/tls/networkinformation/imageformats。
+- 部署工程、APK/AAB、`.buildozer/`、`__pycache__`、`log` 都在 `.gitignore` 中，不要提交。
 
-同一个仓库要同时能在 **Windows 桌面、Android、iOS** 上启动和运行。任何改动（包括修 bug）都不能让另一个平台导入失败、启动失败或走进错误的分支。
+## 4. 验证
 
-- 平台差异必须隔离，公共代码里不写只有某个平台成立的假设：
-  - Python 用 `sys.platform` 判断。注意 Android 上 CPython 3.13+ 报 `"android"`、老版本报 `"linux"`，统一用 `todo/reminders.py` 的 `is_android()`；Windows 专用包（`windows-toasts`）、iOS 专用包（`rubicon`）只能在对应平台导入。
-  - QML 用 `Qt.platform.os === "android"` 之类的判断。桌面/iOS 上没有的控制器（如 `imagePicker`、`locationService`）属性默认必须是 `null`，用之前判空或看 `available` 之类的属性，不能假定它存在。
-- Android 专属的东西只放 Android 路径：Java 类放 `android/src/org/ctod/ctod/`，清单组件由 `deploy.sh` 注入；不要为了 Android 去改 `deploy_windows` / `deploy_ios` 的打包流程。
-- 新模块在三个平台都必须能被导入：顶层不 import 平台专属包（需要时在函数内按平台导入），只用纯 Python 的第三方包（iOS 打包不能处理 C 扩展）。
-- 改动完成前核对一遍三个平台各走哪条分支，并按第 5 节验证：在 Windows 上跑通 `python -m pytest`、`python main.py` 和 QML 渲染检查；Android 用 `./deploy.sh android` 打包 `adb install -r` 装到真机即可（**不需要**在真机上逐项点验）；iOS 无法在本机构建，靠上面的隔离约定保证能导入、不执行 Android/Windows 分支，实在无法判断时在 README 里标**未验证**并说明原因。
+- **优先在 Windows 上验证**（WSL 缺 `libxkbcommon.so.0`，跑不了）。Android/iOS 的行为也先在 Windows 侧验证（`pytest`、QML 检查、真实窗口），靠第 3 节的隔离保证不走错分支。
+- **只有用户明确要求在 Android / iOS 真机上验证时**，才打包（`./deploy.sh android` / `ios`）、装机（`adb install -r`）或用 `adb logcat` / `adb shell` 等在真机上检查；用户没要求时不打包、不连真机。
+- 没有在真机上验证过的平台相关行为，在 PLAT.md 标**未验证**。
 
-## 5. 验证
+**快速模式**：只验证用户提到的功能。
 
-- 单元测试在 Windows 上跑：`python -m pytest`（本机是 `D:\python\python.exe`；WSL 里缺 `libxkbcommon.so.0`，跑不了）。QML 改动再跑 `pyside6-qmllint`，命令见 README「测试与检查」。
-- 测试基线（1.0.0 时）：`153 passed / 4 failed`，之后每次改动都会增加用例，目前是 `167 passed / 4 failed`。这 4 条是历史遗留、与当前改动无关，**不要**为了让它们通过去改代码或用例：`tests/test_model.py` 的 3 条（角色/字段期望，新增角色后它们的期望值本来就是旧的）、`tests/test_reminders.py::test_add_update_done_remove_keep_schedule_in_sync`（用例里写死了一个已经过去的日期）。
-- Android 的行为**在 Windows 上验证**（`pytest` + QML 渲染检查），打包后 `adb install -r` 装到真机就行，不需要再在真机上逐项点验；只有在排查真机专属问题时才用 `adb logcat`、`adb shell dumpsys`、`adb shell input tap/text`（touch 注入需要开启“USB 调试（安全设置）”）。
-- 改动 README 里的验证状态时，只写实际验证过的东西。
+- 改过的 QML 跑 `pyside6-qmllint <文件>`；改过的 Python 只跑相关的测试文件（如 `python -m pytest tests/common/test_model.py`）。
+- 改了界面文案时跑 `python -m pytest tests/common/test_i18n.py`。
+- `python main.py` 能启动且没有 stderr 输出；需要时启动真实窗口检查该功能（临时脚本用完删除）。
+
+**全流程模式**：
+
+- `python -m pytest` 全量，`pyside6-qmllint` 检查全部 QML，`python main.py` 启动检查。
+- UI 全功能测试脚本 `tests/ui/ui_full_test.py`（独立脚本，不叫 `test_*.py`，不被 pytest 收集）：用真实窗口（`QQmlApplicationEngine` + 临时数据库）模拟点击，逐项检查主要功能，打印 PASS/FAIL，有失败时退出码非 0，截图写到被 `.gitignore` 忽略的目录；运行方式 `python tests/ui/ui_full_test.py [zh_CN|en]`，中英文都要跑。**该脚本目前还没有，第一次以全流程模式改动时创建**，之后每次改功能同步增删对应的检查项。
+- 测试基线写在这里，用例数变化时更新：目前 `167 passed / 4 failed`。这 4 条是历史遗留，**不要**为了让它们通过去改代码或用例：`tests/common/test_model.py` 的 3 条（角色/字段的旧期望值）和 `tests/common/test_reminders.py::test_add_update_done_remove_keep_schedule_in_sync`（写死了已过去的日期）。

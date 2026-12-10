@@ -51,8 +51,8 @@ need_value() {
 SPEC=pysidedeploy.spec
 APP_NAME="$(sed -n 's/^title = //p' "$SPEC" | tr -d '\r')"
 APP_NAME="${APP_NAME:-CToD}"
-VERSION="$(sed -n 's/^__version__ = "\(.*\)".*/\1/p' todo/__init__.py | tr -d '\r')"
-AUTHOR="$(sed -n 's/^__author__ = "\(.*\)".*/\1/p' todo/__init__.py | tr -d '\r')"
+VERSION="$(sed -n 's/^__version__ = "\(.*\)".*/\1/p' ctod/__init__.py | tr -d '\r')"
+AUTHOR="$(sed -n 's/^__author__ = "\(.*\)".*/\1/p' ctod/__init__.py | tr -d '\r')"
 
 TARGET=windows
 WIN_MODE=standalone
@@ -177,7 +177,7 @@ compile_translations() {
     echo "==> Compiling translations"
     "$LRELEASE" i18n/*.ts
     # Embedded as a Python module so they also reach iOS builds (which only copy .py/QML files).
-    "$RCC" i18n/translations.qrc -o todo/translations_rc.py
+    "$RCC" i18n/translations.qrc -o ctod/common/translations_rc.py
 }
 
 run_tests() {
@@ -229,7 +229,7 @@ deploy_windows() {
     extra_args="$(sed -n 's/^extra_args = //p' "$SPEC" | tr -d '\r' \
         | sed -E 's/(^| )--windows-console-mode=[^ ]*//g; s/(^| )--output-filename=[^ ]*//g; s/^ +//')"
     extra_args="$extra_args --windows-console-mode=$CONSOLE_MODE"
-    # Version and author (todo/__init__.py) in the executable's file properties.
+    # Version and author (ctod/__init__.py) in the executable's file properties.
     extra_args="$extra_args --product-name=$APP_NAME --file-version=$VERSION --product-version=$VERSION --company-name=$AUTHOR"
     if [[ "$WIN_MODE" == standalone ]]; then
         # Onefile must keep Nuitka's default name (main.exe), which pyside6-deploy then copies
@@ -274,7 +274,7 @@ app = spec["app"]
 app["version"] = version
 # Java sources: the activity subclass (alarm scheduling, notification permission) and the
 # reminder code it uses (alarm scheduling, ringing service, notification).
-app["android.add_src"] = "android/src"
+app["android.add_src"] = "ctod/platform/android/java"
 app["android.entrypoint"] = "org.ctod.ctod.CtodActivity"
 
 permissions = [p.strip() for p in app.get("android.permissions", "").split(",") if p.strip()]

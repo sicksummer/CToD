@@ -1,0 +1,459 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+// Windows only: TrayIcon, loaded on demand (see trayLoader).
+import "../platform/windows"
+
+ApplicationWindow {
+    id: root
+
+    required property var todoModel
+    required property var dayFilter
+    // The address list's todos (address entries only).
+    required property var addressFilter
+    required property var languageManager
+    required property var notesEditor
+    property var locationService: null
+    property var imagePaster: null
+    // Android: runs the system image picker (ImagePicker).
+    property var imagePicker: null
+    // AMap services (search, address lookup, navigation links, coordinate conversion).
+    property var amapService: null
+    // Deleted todos (TrashModel).
+    property var trashModel: null
+    // Motto (Preferences).
+    property var preferences: null
+    // Chinese lunar dates for the date view (LunarCalendar).
+    property var lunarCalendar: null
+    // Windows: an icon in the notification area, and closing the window asks whether to
+    // minimize to it or quit.
+    property bool trayEnabled: false
+    readonly property bool trayReady: trayLoader.item !== null && (trayLoader.item as TrayIcon).available
+    property bool quitting: false
+    // {version, author} for the About dialog.
+    property var appInfo: ({})
+
+    width: 420
+    height: 720
+    visible: true
+    title: "CToD"
+
+    Material.accent: "#007AFF"
+
+    // defaultDate ("YYYY-MM-DD" or "") is the due date of a new todo; address: a new address entry
+    // (added from the address list).
+    function openDetail(todoId, defaultDate, address) {
+        stack.push(detailComponent, { todoId: todoId, defaultDate: defaultDate || "",
+                                      defaultAddress: address === true })
+    }
+
+    function showFromTray() {
+        if (root.visibility === Window.Minimized || !root.visible)
+            root.showNormal()
+        root.raise()
+        root.requestActivate()
+    }
+
+    function saveOpenDetail() {
+        const detail = stack.currentItem as TodoDetailPage
+        if (detail)
+            detail.saveIfValid()
+    }
+
+    function goBack() {
+        const detail = stack.currentItem as TodoDetailPage
+        if (imageViewer.opened)
+            imageViewer.close()
+        else if (detail)
+            detail.cancel()
+        else if (stack.depth > 1)
+            stack.pop()
+        else
+            listPage.goBack()
+    }
+
+    function quitApp() {
+        closeDialog.close()
+        root.quitting = true
+        root.saveOpenDetail()
+        Qt.quit()
+    }
+
+    // Closing the window while editing keeps the edits, as long as they can be saved.
+    onClosing: function(close) {
+        if (root.trayReady && !root.quitting) {
+            close.accepted = false
+            closeDialog.open()
+            return
+        }
+        root.saveOpenDetail()
+        // With the tray, the app does not quit by itself when its last window closes.
+        if (root.trayEnabled)
+            Qt.quit()
+    }
+
+    Loader {
+        id: trayLoader
+        active: root.trayEnabled
+        source: "../platform/windows/TrayIcon.qml"
+    }
+
+    Connections {
+        target: trayLoader.item
+        ignoreUnknownSignals: true
+        function onOpenRequested() { root.showFromTray() }
+        function onQuitRequested() { root.quitApp() }
+    }
+
+    Dialog {
+        id: closeDialog
+        objectName: "closeDialog"
+        anchors.centerIn: parent
+        width: Math.max(240, Math.min(root.width - 32, 360))
+        modal: true
+        title: qsTr("Close CToD")
+
+        ColumnLayout {
+            anchors.fill: parent
+
+            Label {
+                text: qsTr("Minimize CToD to the notification area, or quit?")
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                objectName: "closeCancelButton"
+                text: qsTr("Cancel")
+                flat: true
+                onClicked: closeDialog.close()
+            }
+            Button {
+                objectName: "closeMinimizeButton"
+                text: qsTr("Minimize")
+                flat: true
+                onClicked: {
+                    closeDialog.close()
+                    root.hide()
+                }
+            }
+            Button {
+                objectName: "closeQuitButton"
+                text: qsTr("Quit")
+                flat: true
+                Material.foreground: "#FF3B30"
+                onClicked: root.quitApp()
+            }
+        }
+    }
+
+    // Android reports the system Back button as "Back" rather than StandardKey.Back.
+    Shortcut {
+        sequences: Qt.platform.os === "android" ? ["Back"] : ["Esc", StandardKey.Back]
+        enabled: imageViewer.opened || stack.depth > 1 || listPage.addressListShown
+        onActivated: root.goBack()
+    }
+
+    StackView {
+        id: stack
+        anchors.fill: parent
+
+        // The details page slides up like an iOS sheet.
+        pushEnter: Transition {
+            YAnimator { from: stack.height; to: 0; duration: 250; easing.type: Easing.OutCubic }
+        }
+        pushExit: Transition {}
+        popEnter: Transition {}
+        popExit: Transition {
+            YAnimator { from: 0; to: stack.height; duration: 200; easing.type: Easing.InCubic }
+        }
+
+        initialItem: TodoListPage {
+            id: listPage
+            todoModel: root.todoModel
+            dayFilter: root.dayFilter
+            addressFilter: root.addressFilter
+            languageManager: root.languageManager
+            amapService: root.amapService
+            preferences: root.preferences
+            lunarCalendar: root.lunarCalendar
+            appInfo: root.appInfo
+            onOpenRequested: function(todoId) { root.openDetail(todoId) }
+            onNewRequested: function(date, address) { root.openDetail(-1, date, address) }
+            onImageRequested: function(url) { imageViewer.show(url) }
+            onTrashRequested: stack.push(trashComponent)
+        }
+    }
+
+    Component {
+        id: detailComponent
+
+        TodoDetailPage {
+            todoModel: root.todoModel
+            locationService: root.locationService
+            amapService: root.amapService
+            imagePaster: root.imagePaster
+            imagePicker: root.imagePicker
+            notesEditor: root.notesEditor
+            onCloseRequested: stack.pop()
+            onImageRequested: function(url) { imageViewer.show(url) }
+        }
+    }
+
+    // Deleted todos: tap one to restore it on its own day or today; "Clear all" deletes them for good.
+    Component {
+        id: trashComponent
+
+        Page {
+            id: trashPage
+            objectName: "trashPage"
+
+            function dateText(dueDate) {
+                return new Date(dueDate + "T00:00:00").toLocaleDateString(Qt.locale(Qt.uiLanguage), Locale.ShortFormat)
+            }
+
+            background: Rectangle {
+                color: "#F2F2F7"
+            }
+
+            header: Item {
+                implicitHeight: 64
+
+                RoundButton {
+                    objectName: "trashCloseButton"
+                    anchors.left: parent.left
+                    anchors.leftMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 48
+                    height: 48
+                    text: "✕"
+                    font.pixelSize: 18
+                    Material.background: "white"
+                    onClicked: stack.pop()
+                }
+                Label {
+                    anchors.centerIn: parent
+                    text: qsTr("Trash")
+                    font.pixelSize: 17
+                    font.bold: true
+                }
+                Button {
+                    objectName: "emptyTrashButton"
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    flat: true
+                    text: qsTr("Clear all")
+                    enabled: root.trashModel !== null && root.trashModel.count > 0
+                    Material.foreground: "#FF3B30"
+                    onClicked: emptyDialog.open()
+                }
+            }
+
+            ListView {
+                id: trashList
+                objectName: "trashList"
+                anchors.fill: parent
+                clip: true
+                model: root.trashModel
+
+                delegate: ItemDelegate {
+                    id: trashRow
+                    required property int todoId
+                    required property string title
+                    required property string dueDate
+                    required property string dueTime
+                    required property bool done
+                    width: ListView.view.width
+
+                    contentItem: ColumnLayout {
+                        spacing: 2
+
+                        Label {
+                            text: trashRow.title
+                            elide: Text.ElideRight
+                            font.strikeout: trashRow.done
+                            Layout.fillWidth: true
+                        }
+                        Label {
+                            text: (trashRow.dueDate !== ""
+                                   ? trashPage.dateText(trashRow.dueDate) + (trashRow.dueTime ? " " + trashRow.dueTime : "")
+                                   : qsTr("No date"))
+                                  + (trashRow.done ? " · " + qsTr("Completed") : "")
+                            color: "#8E8E93"
+                            font.pixelSize: 12
+                            Layout.fillWidth: true
+                        }
+                    }
+                    onClicked: restoreMenu.openFor(trashRow, todoId, dueDate)
+                }
+
+                Label {
+                    anchors.centerIn: parent
+                    visible: trashList.count === 0
+                    text: qsTr("Trash is empty")
+                    opacity: 0.5
+                }
+            }
+
+            Menu {
+                id: restoreMenu
+                objectName: "restoreMenu"
+                property int todoId: -1
+                property string dueDate: ""
+                onAboutToShow: currentIndex = -1
+
+                function openFor(item, id, date) {
+                    todoId = id
+                    dueDate = date
+                    popup(item, item.width - width - 8, item.height / 2)
+                }
+
+                MenuItem {
+                    objectName: "restoreSameDayItem"
+                    text: restoreMenu.dueDate !== "" ? qsTr("Restore to %1").arg(trashPage.dateText(restoreMenu.dueDate))
+                                                     : qsTr("Restore")
+                    onTriggered: root.todoModel.restore(restoreMenu.todoId, false)
+                }
+                MenuItem {
+                    objectName: "restoreTodayItem"
+                    text: qsTr("Restore to today")
+                    onTriggered: root.todoModel.restore(restoreMenu.todoId, true)
+                }
+            }
+
+            Dialog {
+                id: emptyDialog
+                objectName: "emptyTrashDialog"
+                anchors.centerIn: parent
+                width: Math.max(240, Math.min(trashPage.width - 32, 360))
+                modal: true
+                title: qsTr("Clear all")
+                onAccepted: root.todoModel.emptyTrash()
+
+                // In a layout (not a direct child) so the wrapped text does not loop through the
+                // dialog's implicitHeight.
+                ColumnLayout {
+                    anchors.fill: parent
+
+                    Label {
+                        text: qsTr("Permanently delete all %1 tasks in the trash? This cannot be undone.")
+                              .arg(root.trashModel ? root.trashModel.count : 0)
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                }
+
+                footer: DialogButtonBox {
+                    Button {
+                        text: qsTr("Cancel")
+                        flat: true
+                        DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                    }
+                    Button {
+                        objectName: "confirmEmptyTrashButton"
+                        text: qsTr("Delete")
+                        flat: true
+                        Material.foreground: "#FF3B30"
+                        DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+                    }
+                }
+            }
+        }
+    }
+
+    // Full-size view of an image attachment: wheel / pinch / double-click to zoom, drag to pan.
+    Popup {
+        id: imageViewer
+        objectName: "imageViewer"
+        property url source
+        property real zoom: 1
+        readonly property real maxZoom: 8
+
+        function show(url) {
+            source = url
+            zoom = 1
+            open()
+        }
+
+        // Zoom to z while keeping the viewport point (vx, vy) under the cursor or fingers.
+        function zoomAt(z, vx, vy) {
+            z = Math.max(1, Math.min(maxZoom, z))
+            const factor = z / zoom
+            const px = flick.contentX + vx
+            const py = flick.contentY + vy
+            zoom = z
+            flick.contentX = Math.max(0, Math.min(px * factor - vx, flick.contentWidth - flick.width))
+            flick.contentY = Math.max(0, Math.min(py * factor - vy, flick.contentHeight - flick.height))
+        }
+
+        parent: Overlay.overlay
+        x: 0
+        y: 0
+        width: parent ? parent.width : 0
+        height: parent ? parent.height : 0
+        padding: 0
+        modal: true
+        background: Rectangle {
+            color: "black"
+        }
+
+        Flickable {
+            id: flick
+            objectName: "imageFlick"
+            anchors.fill: parent
+            contentWidth: width * imageViewer.zoom
+            contentHeight: height * imageViewer.zoom
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+
+            PinchArea {
+                property real startZoom: 1
+                width: flick.contentWidth
+                height: flick.contentHeight
+                onPinchStarted: startZoom = imageViewer.zoom
+                onPinchUpdated: function(pinch) {
+                    imageViewer.zoomAt(startZoom * pinch.scale, pinch.center.x - flick.contentX,
+                                       pinch.center.y - flick.contentY)
+                }
+
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    source: imageViewer.source
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                    mipmap: true
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onDoubleClicked: function(mouse) {
+                        imageViewer.zoomAt(imageViewer.zoom > 1 ? 1 : 2.5, mouse.x - flick.contentX,
+                                           mouse.y - flick.contentY)
+                    }
+                    onWheel: function(wheel) {
+                        imageViewer.zoomAt(imageViewer.zoom * Math.pow(1.2, wheel.angleDelta.y / 120),
+                                           wheel.x - flick.contentX, wheel.y - flick.contentY)
+                    }
+                }
+            }
+        }
+
+        RoundButton {
+            objectName: "closeImageButton"
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 12
+            width: 44
+            height: 44
+            text: "✕"
+            font.pixelSize: 16
+            Material.background: "#80FFFFFF"
+            onClicked: imageViewer.close()
+        }
+    }
+}

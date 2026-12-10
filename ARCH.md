@@ -1,0 +1,157 @@
+# CToD 架构
+
+使用说明见 [README.md](README.md)；平台相关的实现、约束、打包和验证状态见 [PLAT.md](PLAT.md)。
+
+## 总体结构
+
+- 源码按 **common / platform** 组织：`ctod/common/`、`qml/common/` 是三个平台共用的代码；`ctod/platform/` 和 `qml/platform/` 下按 `windows/`、`ios/`、`android/` 分开放平台相关的代码（Android 的 Java 代码也在 `ctod/platform/android/java/`）。测试同样分为 `tests/common/` 和 `tests/platform/`。
+- 分层：`ctod/common/storage.py`（`TodoRepository`，sqlite3，不依赖 Qt）→ `ctod/common/model.py`（Qt 模型：`TodoListModel`、`TodoFilterModel`、`TrashModel`）→ `qml/common/`（界面）。
+- `main.py` 创建数据库、模型和各个服务（提醒、定位、高德、图片、语言、偏好、农历），作为初始属性交给 `qml/common/Main.qml`；QML 只通过属性、信号和槽使用它们。
+- 主页（`TodoListPage.qml`）的两个列表都是 `TodoFilterModel`：日期视图用 `dayFilter`（选中的那天、含已完成、`byTime` 按开始时间排序），地址列表用 `addressFilter`（`addressView`，只有地址条目）。
+- 平台相关的服务（提醒、定位、图片选择、托盘）由 `ctod/platform/__init__.py` 按平台选择实现，`main.py` 交给共用代码（如 `create_notifier()` 给 `ReminderScheduler`，`reverse_geocoder()` 给 `LocationService`）；`ctod/common/` 只通过 `ctod.platform` 使用平台代码。见 [PLAT.md](PLAT.md)；桌面上没有的服务在 QML 里为 `null`。
+- 版本号和作者只在 `ctod/__init__.py` 中修改，“关于”和打包时写入的文件属性都从这里读取。
+
+## 目录结构
+
+```
+CToD/
+├── main.py                       # 入口：数据目录与改名迁移、创建模型和平台服务、加载 qml/common/Main.qml
+├── ctod/
+│   ├── __init__.py               # 版本号 __version__ 和作者 __author__（“关于”和 exe 文件属性使用）
+│   ├── common/                   # 三个平台共用的代码（不导入平台专属包）
+│   │   ├── __init__.py           # 说明：三个平台共用的代码
+│   │   ├── storage.py            # TodoRepository：sqlite3 增删改查、完成状态、日期/时间/开始结束时间（start_time/end_time）/优先级/重复/位置/图片/日记/地址/手工排序（sort_index）、垃圾箱（不依赖 Qt）；旧版的“紧急”在升级时转为紧急优先级
+│   │   ├── model.py              # TodoListModel：任务列表模型（含备注链接化、只改提醒的 setReminder）；move_row 手工拖动排序（beginMoveRows + 存库）；roll_repeats 按周期（分钟/小时/天/年）刷新重复任务；remove/restore/emptyTrash 垃圾箱；TrashModel：垃圾箱列表；TodoFilterModel：按日期筛选（filters 为 today/earlier/future/uncompleted/delayed/diary 的任意组合，matchAll 决定满足任一/全部，filterOnly 只留一个条件）、隐藏已完成任务、addressView 只留地址条目（其余视图隐藏它们）、byTime 按开始时间排序（日期视图；时间相同按手工顺序，时间改了用 rowsMoved 移到新位置）、moveTodoToRow 把拖动落到源模型；它是自己维护行映射的平铺代理（QAbstractProxyModel，不用 QSortFilterProxyModel：后者把移动行转成 layoutChanged，QML 列表会重建所有行、正在拖的行随之丢失），源模型的移动原样转发为 rowsMoved；StartTimeRole/EndTimeRole 为开始/结束时间（没选时间时为创建时间）；dueDays 供日历圆点使用，dayCounts 供完成度进度条使用
+│   │   ├── reminders.py          # 提醒的共用部分：reminder_time、Notifier 基类、通知文字，ReminderScheduler 按模型变化同步系统提醒
+│   │   ├── notes.py              # NotesEditor：备注编辑器中图文混排的读写（图片位置用 U+FFFC 标记）
+│   │   ├── images.py             # ImageStore：把图片（含 Android content:// URI）复制到数据目录并管理其文件
+│   │   ├── clipboard.py          # ImagePaster：从剪贴板取图片（备注中 Ctrl+V）
+│   │   ├── location.py           # LocationService：定位权限、当前位置、反向地理编码（地图选点的定位按钮；地址查询由 ctod.platform.reverse_geocoder() 提供）
+│   │   ├── amap.py               # AmapService：高德 Web服务（搜索、逆地理编码、导航链接）、WGS-84 ↔ GCJ-02 坐标转换
+│   │   ├── i18n.py               # LanguageManager：选择语言、加载翻译、切换后实时刷新界面
+│   │   ├── prefs.py              # Preferences：座右铭（保存在 QSettings）
+│   │   ├── lunar.py              # 农历：农历日期、节气、节日（LunarCalendar 供日期视图使用）
+│   │   ├── lunar_data.py         # 1901–2100 农历月份与节气数据（由香港天文台对照表生成）
+│   │   └── translations_rc.py    # 由 i18n/translations.qrc 生成，内嵌 .qm 翻译（不要手动修改）
+│   └── platform/                 # 平台相关的代码，按平台分包
+│       ├── __init__.py           # is_android()、create_notifier()（按平台选提醒实现）、reverse_geocoder()；common 只通过这里使用平台代码
+│       ├── windows/              # Windows
+│       │   ├── app_id.py         # AppUserModelID：通知来源名称和图标（注册表）、独立的任务栏按钮、改名前通知的清理
+│       │   └── notifier.py       # WindowsNotifier：windows-toasts 预约的系统通知
+│       ├── ios/                  # iOS（未在真机验证）
+│       │   ├── objc_bridge.py    # import_rubicon：加载复制进应用的 rubicon-objc
+│       │   ├── notifier.py       # IosNotifier：UNUserNotificationCenter 本地通知
+│       │   └── geocode.py        # reverse_geocode：CLGeocoder 把坐标转换为地址
+│       └── android/              # Android
+│           ├── notifier.py       # AndroidNotifier：把提醒表写到 reminders.json，交给 Java 侧建闹钟
+│           ├── picker.py         # ImagePicker：Android 选择图片（监视 picked/ 目录）
+│           └── java/org/ctod/ctod/  # Java：提醒（CtodActivity、ReminderScheduler、ReminderReceiver、ReminderRingService、ReminderAlarmActivity）、地图跳转（MapLinkActivity）、图片选择（ImagePickActivity）；deploy.sh 用 android.add_src 加入 APK
+├── qml/
+│   ├── common/                   # 三个平台共用的界面
+│   │   ├── Main.qml              # 主窗口：StackView 在主页、详细信息页和垃圾箱页之间切换；图片全屏查看；关闭时询问最小化/退出
+│   │   ├── TodoListPage.qml      # 主页：“•••” 菜单、座右铭、日期视图（日历 + 当日任务 + 当天完成度 + 筛选条）、地址列表（••• → 更多 → 地址列表，✕/返回键回到日期视图）、右下角 “+”
+│   │   ├── TodoDelegate.qml      # 列表行：日期视图中左边的开始/结束时间列、完成圆点（日记是笔记本、地址是大头针）、闹钟/导航图标、备注（单行/展开，图文混排）、左滑编辑/删除
+│   │   ├── TodoDetailPage.qml    # 详细信息页：✕ / ✓、标题、日记/地址开关、图文混排的备注、日期与时间（开始/结束）、闹钟、重复、位置；输入法弹出时自动滚动
+│   │   ├── RepeatEditor.qml      # 重复类型和数值（详细信息页和列表行的“重复”窗口共用）
+│   │   ├── ReminderPopup.qml     # 点击（关闭的）闹钟图标弹出的时间选择窗口
+│   │   ├── MapPicker.qml         # 地图选点（Qt Location + 高德地图；搜索框 + 搜索按钮，顶部/底部避开系统状态栏）
+│   │   ├── CalendarPicker.qml    # 日历（日期视图、详细信息页的日期；可显示任务圆点和农历；左右滑动切换月份；长按某天发出 held；minimumDay 之前的日期变灰不可选）
+│   │   ├── SideWheelArea.qml     # 触控板双指左右滑动（水平滚轮）识别，列表行和日历共用
+│   │   ├── TimePicker.qml        # 时间滚轮（同上）
+│   │   ├── Icon.qml              # 单色矢量图标（Material Design 图标路径，Apache 2.0）
+│   │   └── maps.js               # 解析位置中的“纬度, 经度”文字
+│   └── platform/
+│       └── windows/
+│           └── TrayIcon.qml      # Windows 通知区域（托盘）图标和右键菜单（Main.qml 只在 Windows 上加载）
+├── i18n/                         # 翻译：ctod_zh_CN.ts（源文件）、ctod_zh_CN.qm（编译结果）、translations.qrc
+├── res/                          # 应用图标：wawaj.png（原图）、wawaj.ico（Windows）、ios/（iOS）、android/（Android）、make_icons.py
+├── tests/                        # pytest 单元测试，与源码对应
+│   ├── common/                   # ctod/common 和 main.py 的测试
+│   └── platform/                 # test_platform.py（平台判断、提醒实现的选择）
+│       ├── windows/              # test_windows_app_id.py
+│       └── android/              # test_android_notifier.py、test_android_picker.py
+├── deploy.sh                     # 打包脚本：Windows（默认）/ Android / iOS
+├── pysidedeploy.spec             # pyside6-deploy / pyside6-android-deploy / pyside6-ios-deploy 配置
+├── README.md                     # 使用说明
+├── ARCH.md                       # 架构、目录结构、数据存储、开发环境与测试、多语言流程（本文件）
+├── PLAT.md                       # 平台相关的实现、约束、打包步骤和验证状态
+├── AGENTS.md                     # 仓库约定：工作模式（快速模式 / 全流程模式）、文档随代码更新、成对修改的文件、跨平台不变量、验证方法
+└── requirements.txt
+```
+
+## 数据存储
+
+- 数据目录：`QStandardPaths.AppDataLocation`，Windows 上为 `%APPDATA%\CToD\CToD\`，其中有数据库 `todos.db`、图片目录 `images\` 和粘贴图片的临时目录 `pasted\`。旧版本创建的数据库在启动时会自动补上新增的列。
+- **从 TodoApp 改名为 CToD**：首次以 CToD 启动时，如果新目录中还没有数据库，会把 `%APPDATA%\TodoApp\TodoApp\todos.db` 复制过来，并迁移语言设置。旧目录保留作为备份，确认无误后可以手动删除。
+- 手工顺序保存在 `sort_index` 列；开始/结束时间（`start_time` / `end_time`）为空时按创建时间显示和排序。
+- 农历数据 `ctod/common/lunar_data.py` 由香港天文台的公历与农历日期对照表生成，覆盖 1901-02-19 至 2100-12-31。
+- 图片：备注文字中每张图片的位置是一个 U+FFFC（对象替换字符），图片文件名按相同顺序保存在 `images` 列。旧版本中单独保存的图片在打开时显示在文字之后。
+- 选中的图片会复制到应用数据目录下的 `images/`，文件名随机生成；原文件可以移动或删除，不影响任务。
+- 从任务中移除图片、在垃圾箱中“全部清除”时，对应的图片文件会一并删除（删除到垃圾箱时保留）。
+- 粘贴的截图类图片先保存为数据目录下 `pasted/` 中的 PNG，保存任务时复制到 `images/`；`pasted/` 在每次启动时清空。
+
+## 地图服务（高德地图）
+
+- Key（“•••” → “高德地图 Key…”，Web服务类型）保存在 QSettings（Windows 注册表 `HKCU\Software\CToD\CToD\amap`），环境变量 `CTOD_AMAP_KEY` / `CTOD_AMAP_SECRET` 优先。开启数字签名时请求附带 `sig` 参数。Key 不要写进源码或提交到仓库。
+- 使用的高德服务：
+  - 地图图块：`webrd0x.is.autonavi.com`（不需要 Key，通过 Qt Location 的通用图块插件显示，该插件名为 `osm`，但不访问 OpenStreetMap；图块缓存在应用缓存目录的 `QtLocation/amap`）。这个图块地址不是高德面向第三方公开授权的接口，自用没问题；公开发布或上架前应评估合规性。
+  - 搜索：`/v3/place/text`（地点/POI），没有结果时再用 `/v3/geocode/geo`（结构化地址）；结果显示为“名称, 城市区县”。
+  - 大头针处地址：`/v3/geocode/regeo`（省名在地级市地址前会去掉）。
+  - 导航/打开：`uri.amap.com` 链接，手机上已安装高德地图 App 时会直接打开 App。
+- 坐标系：高德使用 GCJ-02，GPS 使用 WGS-84（国内两者相差几百米）。应用里保存的“纬度, 经度”文字始终是 **WGS-84**，因此旧版本（OpenStreetMap）保存的坐标无需迁移；只在显示到高德地图、发给高德接口时转换（`ctod/common/amap.py`，境外坐标不转换）。
+
+## 多语言
+
+- QML 里的界面文字用英文写在 `qsTr()` 中，中文来自 `i18n/ctod_zh_CN.qm`。`.qm` 通过 `translations_rc.py` 内嵌在 Python 代码里，因为 iOS 打包只复制 `.py` 和 QML 文件。
+- 默认“跟随系统”：按系统首选语言列表（Windows 显示语言 / iOS 首选语言）依次查找第一个支持的语言。任何中文都显示简体中文；列表里都不支持时显示英文。日期格式和日历的星期名称也随所选语言变化。
+- 在 “•••” → “语言” 中选择后立即生效，并通过 `QSettings` 保存（Windows 上保存在注册表 `HKCU\Software\CToD\CToD`）。
+
+修改或新增界面文字后，在 `CToD` 目录下：
+
+```powershell
+# 1. 提取新文字到 .ts
+..\.venv\Scripts\pyside6-lupdate.exe (Get-ChildItem qml -Recurse -Filter *.qml).FullName -ts i18n\ctod_zh_CN.ts -no-obsolete
+# 2. 翻译（图形界面，或直接编辑 .ts 中的 <translation>）
+..\.venv\Scripts\pyside6-linguist.exe i18n\ctod_zh_CN.ts
+# 3. 编译为 .qm 并生成内嵌模块（deploy.sh 打包前也会自动执行这两步）
+..\.venv\Scripts\pyside6-lrelease.exe i18n\ctod_zh_CN.ts
+..\.venv\Scripts\pyside6-rcc.exe i18n\translations.qrc -o ctod\common\translations_rc.py
+```
+
+`tests/common/test_i18n.py` 会检查 .ts 中是否还有未翻译的条目，以及 `translations_rc.py` 是否与 .qm 一致。新增语言时，在 `ctod/common/i18n.py` 的 `LANGUAGES` 里加一项，创建对应的 `i18n/ctod_<code>.ts`，并把 `.qm` 加进 `translations.qrc`。
+
+## 开发环境
+
+- Windows 64 位，Python 3.9 及以上
+- 依赖：`pip install -r requirements.txt`（PySide6、windows-toasts、pytest）
+
+文档里的 `..\.venv\Scripts\...` 指**仓库外**自己创建的虚拟环境（仓库根目录是 `CToD`，所以它在 `CToD` 的上一级）。虚拟环境不提交到仓库；没有的话先用 `python -m venv ..\.venv` 建一个，或把命令里的 `..\.venv\Scripts\python.exe` 换成任意已安装依赖的 Python（再把 `..\.venv\Scripts\pyside6-*.exe` 换成该 Python 的 Scripts 目录里的同名工具）。下面的命令都在 `CToD` 目录下执行：
+
+```powershell
+..\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+## 运行
+
+```powershell
+..\.venv\Scripts\python.exe main.py
+```
+
+或在 Git Bash 中用 `start.sh` 在后台启动（输出写到 `CToD/log`，可在任意目录执行）：
+
+```bash
+./CToD/start.sh            # 检查依赖，缺少的先安装，然后启动
+./CToD/start.sh --check    # 只检查 / 安装依赖，不启动
+PYTHON=/path/to/python.exe ./CToD/start.sh   # 指定 Python（默认为 PATH 中的 python）
+PIP_INDEX=https://mirrors.aliyun.com/pypi/simple ./CToD/start.sh   # 换 pip 源
+```
+
+- 依赖按 `requirements.txt` 检查（按平台标记筛选，如 `windows-toasts` 只在 Windows 上需要；`pytest` 只用于测试，不检查）：未安装或版本低于要求的才用该 Python 的 pip 安装，然后启动；安装失败时不启动。需要 Python 3.9 或更高版本。
+- 安装默认用清华镜像（`https://pypi.tuna.tsinghua.edu.cn/simple`，PySide6 包很大，官方源在国内很慢）；用 `PIP_INDEX` 换别的源，`PIP_INDEX= ./CToD/start.sh` 用官方 PyPI，已设置的 `PIP_INDEX_URL` 优先。
+
+## 测试与检查
+
+```powershell
+..\.venv\Scripts\python.exe -m pytest
+..\.venv\Scripts\pyside6-qmllint.exe (Get-ChildItem qml -Recurse -Filter *.qml).FullName
+```

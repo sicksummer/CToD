@@ -1,0 +1,214 @@
+# 平台说明与约束
+
+使用说明见 [README.md](README.md)，架构见 [ARCH.md](ARCH.md)。平台相关的源码在 `ctod/platform/<windows|ios|android>/` 和 `qml/platform/windows/`，测试在 `tests/platform/`（目录见 ARCH.md「目录结构」）。CToD 在 Windows 上开发和打包；代码按 Android / iOS 可移植的方式编写（约定见 [AGENTS.md](AGENTS.md) 第 3 节）。
+
+## 跨平台约定
+
+- 只使用标准库、QtQuick 和纯 Python 的第三方包（iOS 打包不能处理 C 扩展）；数据路径通过 `QStandardPaths` 获取；使用 Material 样式；翻译内嵌在 `ctod/common/translations_rc.py`。
+- Python 侧用 `sys.platform`（Android 用 `ctod/platform/__init__.py` 的 `is_android()`）、QML 侧用 `Qt.platform.os` 区分平台；平台专属包只在对应平台导入。共用代码（`ctod/common/`）只通过 `ctod.platform` 使用平台代码：`create_notifier()` 选提醒实现，`reverse_geocoder()` 选地址查询。
+- 手机上的页面铺满整个窗口：地图选点页用 Qt 的 `SafeArea.margins` 让顶部一行避开系统状态栏、底部一行避开导航栏。
+- 手机上的输入法：详细信息页可以上下滑动。键盘弹出时页面会多出键盘占用的高度（`Qt.inputMethod.keyboardRectangle`，Android 报的是物理像素，要除以 `Screen.devicePixelRatio` 换算；另外多留 80 逻辑像素，因为 Qt 报的矩形不含输入法自己那行工具栏），所以下半部分（备注的加图片按钮、位置、地图按钮等）都能滑到键盘上方；正在输入的输入框（标题 / 备注 / 位置）会自动滚到键盘上方，行展开或备注变高后会再滚一次。键盘收起后一切恢复原样。
+
+## Windows
+
+- 提醒：通过 `windows-toasts` 向系统预约通知，应用完全退出后也会按时弹出。旧版本中标为紧急的任务仍使用闹钟样式（通知停留在屏幕上、循环响铃，直到点“关闭”），在详细信息页保存或在列表中重设闹钟后变为普通提醒。每次启动时会在注册表 `HKCU\Software\Classes\AppUserModelId\CToD.CToD` 写入通知来源名称“CToD”和图标（数据目录中的 `icon.png`，从 `res/wawaj.png` 复制，单文件版退出后也能找到；无需管理员权限）；改名前的 `TodoApp.TodoApp` 及其中预约的提醒会被移除，并按新名称重新预约。
+  - 用源码运行时，所用 Python 必须安装 `windows-toasts`（`pip install -r requirements.txt`），否则提醒功能静默关闭，其他功能不受影响。
+- 系统托盘：托盘使用 `Qt.labs.platform`（Windows 原生托盘和菜单，不需要 Qt Widgets），代码在 `qml/platform/windows/TrayIcon.qml`，只在 Windows 上加载；托盘不可用时关闭窗口直接退出，不再询问。iOS 上没有托盘，也不询问。
+- 定位使用系统定位服务，需在“设置 → 隐私和安全性 → 位置”中开启。
+- 设置（语言、高德 Key、座右铭）通过 `QSettings` 保存在注册表 `HKCU\Software\CToD\CToD`。
+
+### 打包 Windows 可执行程序
+
+`deploy.sh` 用一个参数选择目标平台：`windows`（默认）、`android`、`ios`，后面跟该平台的选项。在 Git Bash 中执行（会先编译翻译、跑测试，再清理缓存并打包）：
+
+```bash
+./deploy.sh                       # 文件夹版 CToD.dist/CToD.exe，无黑框（默认）
+./deploy.sh --onefile             # 单文件 CToD.exe
+./deploy.sh --console             # 显示命令行黑框（可与 --dist / --onefile 组合）
+./deploy.sh --skip-tests          # 跳过测试
+./deploy.sh windows --onefile     # 目标平台也可以显式写出（同 ./deploy.sh --onefile）
+PYTHON=/path/to/python.exe ./deploy.sh   # 指定 Python；不指定时依次找 ../.venv 和仓库内的 .venv
+```
+
+脚本会按选项临时修改 `pysidedeploy.spec`，打包完恢复原样，避免把本机绝对路径写进去。也可以手动执行：
+
+```powershell
+..\.venv\Scripts\pyside6-deploy.exe main.py -c pysidedeploy.spec -f
+```
+
+默认输出为 `CToD\CToD.dist\` 文件夹（standalone 模式），双击其中的 `CToD.exe` 运行，分发时要拷贝整个文件夹。
+
+- 默认加 `--windows-console-mode=disable`，启动时不会弹出命令行黑框。Nuitka 默认会创建控制台窗口，pyside6-deploy 不会改这个默认值。
+- 默认不用单文件（onefile）模式：单文件 exe 运行时要先解压自身，且没有控制台窗口，这类程序容易被杀毒/终端安全软件误报。在本机测试时，单文件版刚生成就被删除，文件夹版不会。
+- 因为不显示控制台，启动出错时看不到报错。排查问题时可以用 `./deploy.sh --console` 打包，查看输出。
+
+- 必须显式传入 `main.py`。如果只传 `-c pysidedeploy.spec`，当前版本的 PySide6（6.10）不会把 QML 文件打进包里，运行时会报 `Main.qml: No such file or directory`。
+- 首次运行会安装 Nuitka；如果没有 C 编译器，Nuitka 会自动下载 MinGW（spec 中已加 `--assume-yes-for-downloads`）。
+- pyside6-deploy 会把项目下的所有子目录作为数据打包，所以不要在 `CToD` 下放无关目录（`tests`、`deployment` 会被自动排除；pytest 缓存已通过 `pytest.ini` 关闭）。之前的打包输出（`*.dist`，包括改名前的 `TodoApp.dist`）也会被打进去：`deploy.sh` 会先删掉它们，手动打包时要自己先删。
+- 手动运行后，工具会把 `python_path`、`icon` 写成本机绝对路径；提交时把 `python_path` 清空、`icon` 改回 `res/wawaj.ico`（`deploy.sh` 会自动恢复）。
+
+## 应用图标
+
+图标原图为 `res/wawaj.png`（350×350）。修改后执行 `..\.venv\Scripts\python.exe res\make_icons.py` 重新生成：
+
+- `res/wawaj.ico`：Windows 可执行文件图标（16–256 像素多个尺寸），在 `pysidedeploy.spec` 的 `icon` 中引用。
+- `res/ios/Assets.xcassets`：iOS 应用图标（单张 1024×1024，无透明通道；由 350×350 放大，换成更高分辨率的原图效果更好），需在 Xcode 中加入工程（见“构建 iOS 版”）。
+- `res/android/icon.png`：Android 启动图标（512×512），由 `./deploy.sh android` 临时填入 `pysidedeploy.spec` 的 `icon`。
+
+运行时窗口图标直接使用 `res/wawaj.png`。在 Windows 上应用还设置了自己的 AppUserModelID，所以用 `python main.py` 运行时任务栏也显示该图标（而不是 Python 的图标）；系统通知也显示该图标（见“提醒”）。
+
+## iOS
+
+- 提醒：通过 `rubicon-objc` 调用 `UNUserNotificationCenter` 预约本地通知；首次启动时系统会请求通知权限。这部分代码**未在 iOS 上验证**，构建步骤见下面的“构建 iOS 版”。
+- 图片：选择图片使用系统文件对话框，在 iOS 上对应系统的文件或照片选择器，这一点**未验证**。
+- 粘贴：iOS 上通过系统编辑菜单“粘贴”插入图片是否生效**未验证**。
+
+### 构建 iOS 版
+
+在 Windows 上无法构建 iOS 版。需要一台 macOS 机器（或 CI 上的 macOS runner），并准备：
+
+1. 完整的 Xcode（包含 iOS SDK 和模拟器）
+2. Python 3 + 桌面版 PySide6，用来运行 `pyside6-ios-deploy`
+3. PySide6/shiboken6 的 **iOS wheel**（真机用 `ios_arm64`，Apple Silicon 模拟器用 `ios_arm64_simulator`），从
+   <https://download.qt.io/official_releases/QtForPython/pyside6/> 下载，或用 `qtpip download PySide6 --ios --arch arm64 --platform device` 获取
+4. 装到真机需要 Apple Developer Team ID；只跑模拟器不需要
+
+然后执行（`deploy.sh ios` 会先编译翻译、跑测试，再生成工程；`pysidedeploy.spec` 在生成期间被临时修改，结束后恢复）：
+
+```bash
+cd /path/to/CToD
+WHEEL_PYSIDE=~/wheels/PySide6-*-ios_arm64.whl \
+WHEEL_SHIBOKEN=~/wheels/shiboken6-*-ios_arm64.whl \
+./deploy.sh ios --team-id=<TEAM_ID>     # 只跑模拟器时省略 --team-id
+
+./deploy.sh ios --skip-tests            # 跳过 pytest
+./deploy.sh ios --no-rubicon            # 不自动下载 rubicon-objc（没有提醒）
+./deploy.sh ios --dry-run               # 只显示会生成的文件，不写工程
+```
+
+工具只生成 Xcode 工程（`deployment/<platform tag>/CToD.xcodeproj`），不会打包、签名，之后在 Xcode 里构建、签名并运行。目标平台由 wheel 的平台标记决定，不能在命令行选择：用 `ios_arm64_simulator` 的 wheel 生成的就是模拟器工程。
+
+应用图标：pyside6-ios-deploy 没有设置图标的选项，而且每次运行都会重新生成工程，所以每次生成后在 Xcode 中：
+
+1. 把 `res/ios/Assets.xcassets` 拖进工程（勾选 “Copy items if needed” 和应用的 target）；
+2. 在 target 的 *General → App Icons and Launch Screen* 中把 *App Icon* 设为 `AppIcon`（即 build setting `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon`）。
+
+这一步未在 iOS 上验证。
+
+iOS 通知需要纯 Python 的 `rubicon-objc`：`deploy.sh ios` 会先检查项目目录下有没有 `rubicon/objc`，没有就用 pip 下载并解压（`--no-rubicon` 可跳过）。pyside6-ios-deploy 没有声明第三方依赖的配置项，但会把项目目录下的所有 `.py` 文件复制进 bundle，所以这个目录要一直留着（Xcode 每次构建都会重新复制；已加入 `.gitignore`）。手动执行时：
+
+```bash
+pip download rubicon-objc --no-deps -d /tmp/rubicon
+unzip -o /tmp/rubicon/rubicon_objc-*.whl 'rubicon/*' -d .   # 得到 CToD/rubicon/objc/*.py
+```
+
+复制后的 rubicon 没有包元数据，会在导入时读取版本号失败；`ctod/platform/ios/objc_bridge.py` 已对此做了处理。若没有复制 rubicon，应用仍可运行，只是没有提醒。
+
+为了能移植到 iOS，代码遵循以下约定：
+
+- 只使用标准库和 QtQuick，以及纯 Python 的第三方包；不要引入带 C 扩展的第三方包
+- 数据路径通过 `QStandardPaths` 获取，不写死路径
+- 使用 Material 样式，iOS 上同样可用
+- 翻译内嵌在 `ctod/common/translations_rc.py` 中，不依赖 `i18n/` 目录被复制
+- 多语言：建议在生成的 `Info.plist` 中加入 `CFBundleLocalizations`（`en`、`zh-Hans`）。这样 iOS 才知道应用支持哪些语言，“设置”中按应用选择语言的选项才会出现。这一点尚未在 iOS 上验证。
+- 紧急提醒在 iOS 上使用“时间敏感”级别，需要在 Xcode 中为应用开启 *Time Sensitive Notifications* 能力，否则按普通通知处理。另外，应用在前台时 iOS 默认不显示通知横幅。
+- 地图选点的定位按钮：通过 Qt 的权限接口申请“使用期间”定位权限，用 Qt Positioning 获取位置后移动地图（先转换为 GCJ-02）；地址由高德查询。pyside6-ios-deploy 生成的 `Info.plist` 已包含通用的定位用途说明（`NSLocationWhenInUseUsageDescription`），上架前应改成具体说明。`LocationService.locate()` 仍可用 Apple 的 `CLGeocoder`（经 rubicon-objc）把当前位置转换为地址。这部分**未在 iOS 上验证**。
+- 地图使用 Qt Location 的 `osm` 插件；pyside6-ios-deploy 是否自动带上 QtLocation 及 `geoservices` 插件**未验证**，如地图空白请检查生成的 Xcode 工程。导航/“在地图中打开”使用 `https://uri.amap.com/` 链接，已安装高德地图 App 时会直接打开 App（未验证）。
+- `pysidedeploy.spec` 中 `[qt] modules` 故意留空，每次按代码中的 import 自动计算（例如 Qt Positioning）；写死的列表会漏掉新用到的模块。`[qt] plugins` 显式列出 `geoservices`（地图）、`position`、`networkinformation`、`tls`，因为 pyside6-deploy 不会从 QML 中推断出这些 Qt 插件。
+
+详见官方文档 <https://doc.qt.io/qtforpython-6/deployment/deployment-pyside6-ios-deploy.html>。
+
+## Android
+
+### 构建 Android 版
+
+`pyside6-android-deploy` 只能在 Linux 或 macOS 主机上运行；Windows 上需要 WSL2（推荐 Ubuntu 22.04）或 Linux 虚拟机。构建需要：
+
+1. Python 3.10–3.13（推荐 3.12；PySide6 6.10 及更早只支持到 3.11；虚拟环境放在项目目录之外）
+2. JDK 17+
+3. Android SDK：`platform-tools`、`platforms;android-35`、`build-tools;35.0.0`
+4. Android NDK r28c（`28.2.13676358`，Android 15+ 的 16 KB 页对齐要求；PySide6 6.12+ 使用该版本）
+5. PySide6 / shiboken6 的 Android wheel：真机用 `android_aarch64`，模拟器用 `android_x86_64`，版本与构建环境中的 PySide6 一致
+6. Linux 编译依赖：`build-essential`、`git`、`zip`/`unzip`、`autoconf`、`automake`、`libtool`、`pkg-config`、`zlib1g-dev`、`libffi-dev`、`libssl-dev`、`cmake`、`libncurses5-dev`、`libncursesw5-dev`、`libtinfo5`（Ubuntu 22.04）
+
+一次性准备（WSL / Linux）：
+
+```bash
+sudo apt update
+sudo apt install -y build-essential git zip unzip openjdk-17-jdk \
+  autoconf automake libtool pkg-config zlib1g-dev libffi-dev libssl-dev \
+  cmake libncurses5-dev libncursesw5-dev libtinfo5 python3-venv
+
+# Ubuntu 24.04 没有 libtinfo5；可改用 libtinfo6 并创建兼容链接：
+# sudo apt install -y libtinfo6
+# sudo ln -s /lib/x86_64-linux-gnu/libtinfo.so.6 /usr/lib/x86_64-linux-gnu/libtinfo.so.5
+
+# Android SDK / NDK 下载到 ~/.pyside6_android_deploy
+git clone https://code.qt.io/pyside/pyside-setup
+cd pyside-setup
+git checkout 6.12
+python3 tools/cross_compile_android/main.py --download-only --skip-update --auto-accept-license
+
+python3 -m venv ~/venvs/ctod-android
+source ~/venvs/ctod-android/bin/activate
+pip install "PySide6>=6.12" jinja2 pkginfo tqdm "packaging==24.1"
+
+mkdir -p ~/wheels
+cd ~/wheels
+qtpip download PySide6 --android --arch aarch64
+# 若只下载了 PySide6，再执行：qtpip download shiboken6 --android --arch aarch64
+```
+
+在项目目录构建（首次执行前给脚本可执行权限：`chmod +x deploy.sh`）：
+
+```bash
+cd /path/to/CToD
+WHEEL_PYSIDE=~/wheels/PySide6-*-android_aarch64.whl \
+WHEEL_SHIBOKEN=~/wheels/shiboken6-*-android_aarch64.whl \
+./deploy.sh android
+
+# 其他选项
+./deploy.sh android --release           # release AAB
+./deploy.sh android --arch x86_64       # x86_64 模拟器
+./deploy.sh android --skip-tests        # 跳过 pytest
+./deploy.sh android --keep-deployment-files  # 保留 buildozer.spec 和构建目录，便于排查
+./deploy.sh android --dry-run           # 只打印部署命令，不构建
+```
+
+脚本会先编译翻译、跑测试、清理缓存，然后调用 `pyside6-android-deploy`；打包期间临时修改 `[buildozer] mode/arch` 和 `[app] icon`，结束后恢复 `pysidedeploy.spec`。生成物在项目根目录：
+
+- `CToD-<版本>-arm64-v8a-debug.apk`（debug）
+- `CToD-<版本>-arm64-v8a-release.aab`（release）
+
+安装：
+
+```bash
+adb install -r CToD-*-arm64-v8a-debug.apk
+```
+
+### 运行与实现说明
+
+- 不要把 `[qt] modules` 写死：`pyside6-android-deploy` 会根据 Python import 和 QML 自动计算；显式填写会覆盖自动结果。`[android] plugins` 里的 geoservices / tls / networkinformation / imageformats 需要显式列出（它们在依赖 XML 里是 `<bundled>`，工具不会展开），platforms、position 会自动加上；定位权限也由工具根据 QtPositioning 的依赖信息加入 AndroidManifest。
+- 生成的 `buildozer.spec`、`.buildozer/`、`*.apk`、`*.aab` 已在 `.gitignore` 中，不要提交。
+- APK/AAB 的版本号取自 `ctod/__init__.py` 的 `__version__`：脚本会把它写进生成的 `buildozer.spec` 的 `[app] version`，覆盖 `pyside6-android-deploy` 写入的默认值 0.1。
+- 应用图标由 `res/make_icons.py` 生成 `res/android/icon.png`（512×512）。
+- Android 返回键通过 `Main.qml` 中的 `"Back"` 快捷键处理：先关闭图片查看、详细信息页或地址列表，再退出应用。
+- 选择图片（详细信息页备注下方的按钮）在 Android 上**不用** Qt 的 `FileDialog`：在 MIUI/HyperOS 上系统投递 activity result 时会出错（logcat 里是 `ActivityThread: fail in deliverResultsIfNeeded`），选好的文件传不回 Qt 的活动（`accepted` 从不触发）。改用 `ImagePickActivity`：Python 发 `ctod-pick://images` 把它拉起，它自己启动系统文档选择器（`ACTION_OPEN_DOCUMENT`，可多选），把选中的图片复制到数据目录的 `picked/`，最后写一个 `ready.txt` 标记再把主界面调回前台；`ctod/platform/android/picker.py` 的 `ImagePicker` 用 `QFileSystemWatcher` 监视这个目录，读到标记后把文件交给备注插入。`picked/` 不保存任何东西，每次启动和每次重新选择时都会清空，不需要存储权限。
+- 提醒（闹钟）由 `ctod/platform/android/java/org/ctod/ctod` 中的 Java 代码实现（`deploy.sh` 通过 buildozer 的 `android.add_src` 加入 APK），不经过 Python：
+  - `AndroidNotifier`（`ctod/platform/android/notifier.py`）把提醒表写到数据目录下的 `reminders.json`，`CtodActivity` 在启动、回到前台和这个文件变化时（`FileObserver`）调用 `ReminderScheduler.sync()`，用 `AlarmManager.setAlarmClock` 建立精确闹钟。
+  - 闹钟到点后发送广播给 `ReminderReceiver`，它启动 `ReminderRingService`（`mediaPlayback` 类型的前台服务）**循环播放系统闹钟铃声 + 持续震动**，并挂上全屏提醒界面 `ReminderAlarmActivity`（`setFullScreenIntent`，锁屏上显示、点亮屏幕）。停止方式：全屏界面或通知上的「停止」、打开 CToD；「稍后提醒 5 分钟」会停铃、撤掉通知并在 5 分钟后重响。无人处理时最多响 10 分钟（安全上限），停下后保留一条可关闭的静音通知。
+  - 用广播 + 前台服务而不是直接用通知：Android 8+ 不允许后台应用启动普通服务，通知渠道的声音只响一次（不能循环），而前台服务才能保证后台进程不被冻结、铃声持续。闹钟用的是 `setAlarmClock`，系统允许它在后台启动前台服务；万一被系统拒绝，`ReminderReceiver` 会退回发一条使用闹钟铃声渠道的通知（响一次）。
+  - `python-for-android` 无法在清单里声明 `<receiver>`/`<service>`/`<activity>`（`extra_manifest_xml` 落在 `<manifest>` 里，`extra_manifest_application_arguments` 只能加属性），且它在每次构建时会 `git reset --hard`，所以 `deploy.sh` 在 buildozer 生成完清单后插入需要的组件，再用 gradle 增量重新打包一次（`add_reminder_receiver`）。同一个脚本还给主 `<activity>` 补上 `android:windowSoftInputMode="adjustResize"`：默认的 adjustPan 会把整个窗口上推，键盘弹出时页头（✕ / 标题 / ✓）会被顶到状态栏下面，详细信息页里的控件也会和系统栏重叠。
+  - 需要的权限：`POST_NOTIFICATIONS`（Android 13+）、`SCHEDULE_EXACT_ALARM`/`USE_EXACT_ALARM`、`FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_MEDIA_PLAYBACK`、`USE_FULL_SCREEN_INTENT`、`VIBRATE`。Android 14+ 的全屏通知是一项“特殊权限”，没有授予时系统只弹横幅（不会全屏），`CtodActivity` 会在首次启动时跳转该设置页一次。没有精确闹钟权限时退化为 `setAndAllowWhileIdle`（可能不准时）。
+  - 与系统闹钟的区别：它走的是系统闹钟 API，所以状态栏有闹钟图标、出现在“下一个闹钟”里、Doze 下也准点；但**不会**出现在「时钟」App 的闹钟列表里（那是时钟 App 私有数据，没有公开写入 API）。铃声用的是系统的闹钟提示音，音量取“闹钟”音量；静音/DND 下要穿透需另行授予免打扰例外。
+  - 国内 ROM（MIUI/HyperOS 等）会冻结后台应用并缓存普通闹钟（logcat 里是 `GreezeManager: cached alarm!`），所以用 `setAlarmClock`；若仍收不到，请在系统设置中给 CToD 打开“自启动”、把省电策略设为“无限制”，并允许通知。
+- 导航图标 / “在地图中打开”在 Android 上用 `MapLinkActivity` 把高德 App 直接拉起来（`androidamap://route/plan`、`androidamap://viewMap`、`androidamap://keywordNavi`，并 `setPackage("com.autonavi.minimap")`）；没装高德时回退到高德的网页。之所以要 Java 中转：Qt 只能把 URL 交给系统（于是进了浏览器 Edge/Chrome），而 `QUrl` 会把 host 小写化，高德的端点 `viewMap`/`keywordNavi` 又是大小写敏感的，`openUrl` 也没法指定包名。Python 只发 `ctod-map://navigate|show|search?...`。
+- WSL2 内无法直接访问 Windows 的 USB 设备：可在 Windows 侧执行 `adb install`（把 APK 从 WSL 拷贝出来），或用 usbipd-win / Wi-Fi adb。
+
+详见官方文档 <https://doc.qt.io/qtforpython-6/deployment/deployment-pyside6-android-deploy.html>。
+
+## 验证状态
+
+- 验证方式：日常改动优先在 Windows 上验证（`python -m pytest` + `python main.py` + 启动真实窗口做渲染检查）；只有明确要求在 Android / iOS 真机上验证时，才用 `./deploy.sh android` / `ios` 打包并装到真机检查。手工排序（长按拖动）、接着的左右滑动动作、单击展开都已用模拟的长按 + 拖动在 Windows 上验证过（真实窗口：一次拖动连续经过多行、隐藏了已完成任务的列表、停在下边缘持续滚动到底、拖到最后一行下方、短行拖过高行不来回跳、左滑松手后按钮保持打开、打开后再右拖到一半时按钮与行上图标不重叠（截图核对））；Android/iOS 真机上的手感（长按时长、边缘滚动速度）**未验证**。筛选菜单（“仅”单选、“多选…”窗口的任一/全部条件、取消/清除、列表上方的筛选条及 “✕”；日期视图中的筛选（仅未完成 / 仅拖延 / 仅日记，未完成筛选下完成任务后约 0.7 秒隐藏），两个视图的筛选互不影响）已在 Windows 真实窗口里用模拟点击验证过（中英文界面）；手机上的筛选窗口布局**未验证**。日期与时间（详细信息页的日期日历里今天之前变灰不可选、时间开关与开始/结束滚轮、已过的时间和结束早于开始时提示且不能保存、测试模式下可选之前的日期和时间、保存后日期视图按时间排序并在左边显示开始/结束时间、长按日历上今天之后的某天新建当天任务而长按之前的日期无反应）已在 Windows 真实窗口里验证过（中英文界面）；手机上长按日历日期和时间滚轮的手感**未验证**。移除列表视图和地址视图后（启动即为日期视图、座右铭在日历上方、“••• → 更多 → 地址列表”打开地址列表并能编辑、其中 “+” 新建地址条目、✕ 和 Esc 回到日期视图、筛选只剩未完成/拖延/日记）已在 Windows 真实窗口里用模拟点击验证过（中英文界面）；Android 返回键从地址列表回到日期视图**未验证**。
+- 源码按 common / platform 重新组织后（`ctod/common`、`ctod/platform/<windows|ios|android>`、`qml/common`、`qml/platform/windows`，Android 的 Java 代码移到 `ctod/platform/android/java`，`deploy.sh` 的 `android.add_src` 随之修改）：Windows 上 `pytest`、`qmllint` 和 `python main.py`（含托盘）已验证；Android 打包（buildozer 从新路径加入 Java 代码）和 iOS 打包**未验证**。
+- 已在 Redmi K50（HyperOS / Android 14）真机上验证过的功能（历史记录，之后不再逐项重复点验）：启动、增删改查、地图选点（拖动 + 右侧 ＋/－ 缩放、搜索框右侧的“搜索”按钮、顶部一行避开系统状态栏）与定位、导航图标打开高德 App、提醒（闹钟准时响铃 + 全屏提醒界面）、多行座右铭（设置窗口里按 Enter 换行后，列表上方每行都居中）、日记（新建时打开开关、行首显示笔记本图标且点不动、筛选“仅日记”、日历上的蓝色小点）、地址条目/地址视图（菜单切换到地址视图、行首是大头针且行内只剩导航图标、地址视图里 “+” 新建时不显示类型开关、位置输入框直接出现、“位置”开关不显示、保存后只出现在地址视图；已存在的地址条目再编辑时同样不显示类型开关和“位置”开关；普通任务里打开“地址”后类型开关立刻消失、位置输入框直接出现）、列表与日期视图上方的完成度（“已完成 1 / 13”、百分比和进度条）、详细信息页在输入法弹出时能上下滑动且正在输入的输入框会自动滚到键盘上方、菜单里选过的项目再次打开时不再带灰色高亮、备注中插入图片（选择器多选后插入并保存）。尚未验证：返回键、全屏提醒在锁屏上的自动弹出（依赖 MIUI 的“后台弹出界面”权限）。如果地图空白，先检查生成工程的 `libs` 中是否包含 `geoservices` 插件。

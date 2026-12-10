@@ -7,19 +7,21 @@ from PySide6.QtGui import QFont, QGuiApplication, QIcon
 from PySide6.QtNetwork import QNetworkProxyFactory
 from PySide6.QtQml import QQmlApplicationEngine
 
-from todo import __author__, __version__
-from todo.amap import AmapService
-from todo.clipboard import ImagePaster
-from todo.i18n import SETTINGS_KEY, LanguageManager
-from todo.images import ImageStore
-from todo.location import LocationService
-from todo.lunar import LunarCalendar
-from todo.model import TodoFilterModel, TodoListModel, TrashModel
-from todo.notes import NotesEditor
-from todo.picker import ImagePicker
-from todo.prefs import Preferences
-from todo.reminders import ReminderScheduler, create_notifier, use_own_taskbar_button
-from todo.storage import TodoRepository
+from ctod import __author__, __version__
+from ctod.common.amap import AmapService
+from ctod.common.clipboard import ImagePaster
+from ctod.common.i18n import SETTINGS_KEY, LanguageManager
+from ctod.common.images import ImageStore
+from ctod.common.location import LocationService
+from ctod.common.lunar import LunarCalendar
+from ctod.common.model import TodoFilterModel, TodoListModel, TrashModel
+from ctod.common.notes import NotesEditor
+from ctod.common.prefs import Preferences
+from ctod.common.reminders import ReminderScheduler
+from ctod.common.storage import TodoRepository
+from ctod.platform import create_notifier, reverse_geocoder
+from ctod.platform.android.picker import ImagePicker
+from ctod.platform.windows.app_id import use_own_taskbar_button
 
 APP_DIR = Path(__file__).resolve().parent
 APP_NAME = "CToD"
@@ -89,12 +91,11 @@ def main() -> int:
     db_path = default_db_path()
     repo = TodoRepository(db_path)
     model = TodoListModel(repo, ImageStore(Path(db_path).parent / "images"))
-    todo_filter = TodoFilterModel(model)
     # Date view: the selected day's todos by time, completed ones included unless filtered out.
     day_filter = TodoFilterModel(model)
     day_filter.showCompleted = True
     day_filter.byTime = True
-    # Address view: the address entries, which no other view shows.
+    # Address list (••• -> More): the address entries, which the date view does not show.
     address_filter = TodoFilterModel(model)
     address_filter.addressView = True
     trash = TrashModel(model, repo)
@@ -105,7 +106,7 @@ def main() -> int:
         model,
         create_notifier(notification_icon(Path(db_path).parent), Path(db_path).parent),
     )
-    location = LocationService()
+    location = LocationService(reverse_geocode=reverse_geocoder())
     amap = AmapService(QSettings())
     lunar = LunarCalendar()
     # Pasted images wait here until the todo is saved (which copies them into the image store).
@@ -113,7 +114,7 @@ def main() -> int:
     shutil.rmtree(paste_dir, ignore_errors=True)
     image_paster = ImagePaster(paste_dir)
     notes_editor = NotesEditor()
-    # Android: the system image picker runs in its own activity (see todo/picker.py).
+    # Android: the system image picker runs in its own activity (see ctod/platform/android/picker.py).
     image_picker = ImagePicker(Path(db_path).parent)
     # Daily repeating todos move to the new day shortly after 00:00 (checked every minute, so
     # also after the PC wakes up) and at startup.
@@ -131,7 +132,7 @@ def main() -> int:
     tray = sys.platform == "win32"
     app.setQuitOnLastWindowClosed(not tray)
     engine.setInitialProperties(
-        {"todoModel": model, "todoFilter": todo_filter, "dayFilter": day_filter,
+        {"todoModel": model, "dayFilter": day_filter,
          "addressFilter": address_filter, "trashModel": trash,
          "preferences": preferences,
          "languageManager": languages,
@@ -140,7 +141,7 @@ def main() -> int:
          "amapService": amap, "lunarCalendar": lunar, "trayEnabled": tray,
          "appInfo": {"version": __version__, "author": __author__}}
     )
-    engine.load(APP_DIR / "qml" / "Main.qml")
+    engine.load(APP_DIR / "qml" / "common" / "Main.qml")
     if not engine.rootObjects():
         return -1
 

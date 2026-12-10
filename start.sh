@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start CToD from source (Git Bash on Windows), in the background; output goes to todo_app/log.
+# Start CToD from source (Git Bash on Windows), in the background; output goes to CToD/log.
 # Missing or too old dependencies from requirements.txt are installed first (pip, for this Python).
 #
 # Usage: ./start.sh [--check]     --check: only check / install the dependencies, do not start
