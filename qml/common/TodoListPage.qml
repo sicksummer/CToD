@@ -61,6 +61,13 @@ Page {
         return true
     }
 
+    // The address list's navigation button: directions to the place, in the AMap app on Android and
+    // iOS and on the AMap web page in a browser elsewhere.
+    function navigate(place) {
+        if (place !== "" && amapService)
+            amapService.navigate(place)
+    }
+
     // code "" follows the system language.
     function selectLanguage(code) {
         languageMenu.dismiss()
@@ -219,9 +226,14 @@ Page {
             showDay: ListView.view === diaryList
             // Hiding completed todos drops a todo once it is completed.
             hideWhenDone: ListView.view === dayList && !page.dayFilter.showCompleted
+            // The address list: the row's navigation button opens the address in the map app (or the
+            // AMap web page in a browser).
+            navigable: ListView.view === addressList
             onEditRequested: page.openRequested(row.todoId)
             onImageRequested: function(url) { page.imageRequested(url) }
             onDoneToggled: function(done) { page.todoModel.setDone(row.todoId, done) }
+            onExpandToggled: function(expanded) { page.todoModel.setExpanded(row.todoId, expanded) }
+            onNavigateRequested: page.navigate(row.location)
             onDeleteRequested: deleteDialog.ask(row)
             onCopyRequested: copyDialog.openFor(row)
         }

@@ -48,6 +48,9 @@ class Todo:
     # "YYYY-MM-DD HH:MM" the todo was last changed on the details page; None: never since it was
     # created.
     modified_at: Optional[str] = None
+    # Whether the row shows its notes in the list: True shown, False collapsed, None not chosen yet
+    # (then the row shows its notes only when it has some).
+    expanded: Optional[bool] = None
 
     @property
     def plain(self) -> bool:
@@ -59,7 +62,7 @@ class Todo:
 _COLUMNS = ("id, title, notes, created_at, done, due_date, due_time, urgent, location, images, repeat,"
             " done_date, deleted_at, priority, missed_days, carried, last_alarm, done_at, reopened_at,"
             " repeat_unit, repeat_every, repeat_from, repeat_at, diary, address, sort_index, start_time,"
-            " end_time, modified_at")
+            " end_time, modified_at, expanded")
 
 # Columns added after the first release, with their definitions for ALTER TABLE.
 _ADDED_COLUMNS = {
@@ -88,6 +91,7 @@ _ADDED_COLUMNS = {
     "start_time": "TEXT",
     "end_time": "TEXT",
     "modified_at": "TEXT",
+    "expanded": "INTEGER",
 }
 
 PRIORITY_LOW, PRIORITY_NORMAL, PRIORITY_URGENT = 0, 1, 2
@@ -225,6 +229,7 @@ class TodoRepository:
             start_time=row["start_time"],
             end_time=row["end_time"],
             modified_at=row["modified_at"],
+            expanded=None if row["expanded"] is None else bool(row["expanded"]),
         )
 
     def list(self) -> List[Todo]:
@@ -402,6 +407,15 @@ class TodoRepository:
         """Mark (or no longer mark) an uncompleted day that moved on (see Todo.carried)."""
         cur = self._conn.execute(
             "UPDATE todos SET carried = ? WHERE id = ?", (1 if carried else 0, todo_id))
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def set_expanded(self, todo_id: int, expanded: Optional[bool]) -> bool:
+        """Remember whether the row shows its notes (see Todo.expanded); None forgets the choice, so
+        the row follows its notes again."""
+        value = None if expanded is None else 1 if expanded else 0
+        cur = self._conn.execute(
+            "UPDATE todos SET expanded = ? WHERE id = ?", (value, todo_id))
         self._conn.commit()
         return cur.rowcount > 0
 

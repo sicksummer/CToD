@@ -1,6 +1,6 @@
 # Resource object code (Python 3)
 # Created by: object code
-# Created by: The Resource Compiler for Qt version 6.10.3
+# Created by: The Resource Compiler for Qt version 6.12.1
 # WARNING! All changes made in this file will be lost!
 
 from PySide6 import QtCore
@@ -604,7 +604,7 @@ qt_resource_struct = b"\
 \x00\x00\x00\x00\x00\x02\x00\x00\x00\x01\x00\x00\x00\x02\
 \x00\x00\x00\x00\x00\x00\x00\x00\
 \x00\x00\x00\x0e\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\
-\x00\x00\x01\xa2_\x10\xc1b\
+\x00\x00\x01\xa2_\xfa\xf3\x13\
 "
 
 def qInitResources():

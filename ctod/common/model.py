@@ -182,6 +182,8 @@ class TodoListModel(QAbstractListModel):
     EndTimeRole = Qt.UserRole + 28
     # "YYYY-MM-DD HH:MM" the todo was last changed on the details page (its creation time if never).
     ModifiedAtRole = Qt.UserRole + 29
+    # Whether the row shows its notes (remembered per todo; without a choice: when it has notes).
+    ExpandedRole = Qt.UserRole + 30
 
     dueDaysChanged = Signal()
     trashChanged = Signal()
@@ -318,6 +320,8 @@ class TodoListModel(QAbstractListModel):
             return item.end_time or start_time(item)
         if role == self.ModifiedAtRole:
             return item.modified_at or item.created_at[:16].replace("T", " ")
+        if role == self.ExpandedRole:
+            return item.expanded if item.expanded is not None else bool(item.notes)
         return None
 
     def roleNames(self):
@@ -351,6 +355,7 @@ class TodoListModel(QAbstractListModel):
             self.StartTimeRole: QByteArray(b"startTime"),
             self.EndTimeRole: QByteArray(b"endTime"),
             self.ModifiedAtRole: QByteArray(b"modifiedAt"),
+            self.ExpandedRole: QByteArray(b"expanded"),
         }
 
     def _image_urls(self, todo: Todo) -> List[str]:
@@ -566,6 +571,18 @@ class TodoListModel(QAbstractListModel):
     def setPriority(self, todo_id, priority):
         """PRIORITY_LOW (0), PRIORITY_NORMAL (1) or PRIORITY_URGENT (2)."""
         return self._user_change(todo_id, priority=priority)
+
+    @Slot(int, bool, result=bool)
+    def setExpanded(self, todo_id, expanded):
+        """Remember whether the todo's row shows its notes in the list (see ExpandedRole). Allowed
+        for locked todos too: it is how the row is shown, not a change of the todo."""
+        row = self._row_of(todo_id)
+        if row < 0 or not self._repo.set_expanded(todo_id, bool(expanded)):
+            return False
+        self._items[row] = self._repo.get(todo_id)
+        idx = self.index(row)
+        self.dataChanged.emit(idx, idx, [self.ExpandedRole])
+        return True
 
     def _locked(self, todo: Todo) -> bool:
         """Completed on an earlier day (never in test mode), or a carried-over day: kept as a record,

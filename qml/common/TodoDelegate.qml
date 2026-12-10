@@ -46,15 +46,19 @@ SwipeDelegate {
     property bool showTime: false
     // The diary list shows the entry's day in that column instead.
     property bool showDay: false
+    // The address list: the row gets a navigation button at the right of its title, which opens
+    // directions to the address's location (the AMap app on Android and iOS, the web page elsewhere).
+    property bool navigable: false
 
     // When completed items are hidden, keep the filled circle visible briefly before hiding the row.
     property bool hideWhenDone: true
     property bool pendingDone: false
     readonly property bool shownDone: done || pendingDone
-    // Rows start expanded: all notes and images, then the todo's status icons and when it was
-    // created, completed (or reopened) and modified. Clicking the row collapses it to its title line (a notes icon
-    // tells there are notes), clicking again expands it.
-    property bool expanded: true
+    // Whether the row shows its notes and its details (status icons, times). Remembered per todo
+    // (TodoListModel.setExpanded): a todo without a choice shows them when it has notes, so a row
+    // without notes starts as just its title. Clicking the row toggles it (a notes icon tells a
+    // collapsed row has notes).
+    required property bool expanded
     // Updated by the list page so the locked state stays current.
     property date now: new Date()
 
@@ -137,6 +141,10 @@ SwipeDelegate {
     // Copy a locked todo to today or a later day.
     signal copyRequested()
     signal doneToggled(bool done)
+    // Show or hide the row's notes; the list page remembers the choice.
+    signal expandToggled(bool expanded)
+    // Directions to the row's location (the address list's navigation button).
+    signal navigateRequested()
     signal deleteRequested()
     signal imageRequested(string url)
 
@@ -200,7 +208,11 @@ SwipeDelegate {
         if (swipe.position !== 0)
             swipe.close()
         else if (!onButton(doneButton))
-            expanded = !expanded
+            toggleExpanded()
+    }
+
+    function toggleExpanded() {
+        delegate.expandToggled(!delegate.expanded)
     }
 
     // A disabled completion circle (a carried-over day, a locked todo) lets clicks through to the
@@ -510,7 +522,7 @@ SwipeDelegate {
                     if (delegate.swipe.position !== 0) {
                         delegate.swipe.close()
                     } else if (!delegate.onButton(doneButton)) {
-                        delegate.expanded = !delegate.expanded
+                        delegate.toggleExpanded()
                     }
                 }
             }
@@ -549,6 +561,33 @@ SwipeDelegate {
                         size: 18
                         color: "#8E8E93"
                         Layout.alignment: Qt.AlignVCenter
+                    }
+                    // The address list: directions to the location (the AMap app on the phone, the
+                    // AMap web page in a browser on the desktop).
+                    AbstractButton {
+                        id: navigateButton
+                        objectName: "navigateButton"
+                        visible: delegate.navigable && delegate.location !== ""
+                        implicitWidth: 32
+                        implicitHeight: 32
+                        Layout.alignment: Qt.AlignVCenter
+                        onClicked: delegate.navigateRequested()
+
+                        QQC.ToolTip.visible: navigateButton.visible && navigateHover.hovered
+                        QQC.ToolTip.text: delegate.location
+                        QQC.ToolTip.delay: 300
+
+                        HoverHandler {
+                            id: navigateHover
+                        }
+                        background: Item {
+                            Icon {
+                                anchors.centerIn: parent
+                                name: "navigation"
+                                size: 20
+                                color: "#007AFF"
+                            }
+                        }
                     }
                 }
 
@@ -591,8 +630,10 @@ SwipeDelegate {
                     Row {
                         objectName: "statusIcons"
                         // Only what is set: a location, a repeat rule, an alarm (a diary or address
-                        // entry has no repeat rule or alarm).
-                        visible: delegate.location !== "" || (!delegate.plain && (delegate.repeat || delegate.hasAlarm))
+                        // entry has no repeat rule or alarm). The address list shows the location as
+                        // its navigation button instead (see navigable).
+                        visible: (delegate.location !== "" && !delegate.navigable)
+                                 || (!delegate.plain && (delegate.repeat || delegate.hasAlarm))
                         spacing: 2
                         Layout.alignment: Qt.AlignVCenter
 

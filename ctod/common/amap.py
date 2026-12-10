@@ -11,7 +11,6 @@ import logging
 import math
 import os
 import re
-from functools import partial
 from typing import Callable, Dict, Optional, Tuple
 from urllib.parse import quote
 
@@ -19,7 +18,7 @@ from PySide6.QtCore import Property, QObject, QSettings, QStandardPaths, QTimer,
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
-from ..platform import is_android
+from ..platform import is_android, map_app_opener
 
 log = logging.getLogger(__name__)
 
@@ -181,6 +180,16 @@ def search_url(keyword: str) -> str:
         {"keyword": keyword.strip(), "src": SOURCE, "callnative": "1"})
 
 
+def web_map_url(kind: str, lat: float = 0.0, lon: float = 0.0, name: str = "") -> str:
+    """The AMap web page for "navigate" (directions), "show" (a point) or "search" (a keyword:
+    `name`); the coordinates are GCJ-02."""
+    if kind == "search":
+        return search_url(name)
+    if kind == "show":
+        return marker_url(lat, lon, "gcj02")
+    return navigation_url(lat, lon, name)
+
+
 # The AMap app's own URI API (lbs.amap.com/api/uri-api) is camelCase and needs the app's package
 # name, neither of which Qt can send: QUrl lowercases the host, and openUrl has no package. So the
 # parameters go to MapLinkActivity (ctod/platform/android/java), which builds the intent. Its scheme is ours, so
@@ -286,16 +295,13 @@ class AmapService(QObject):
         coordinate = parse_coordinate(place)
         if coordinate is not None:
             lat, lon = wgs84_to_gcj02(*coordinate)
-            self._open_maps(partial(map_link_url, "navigate", _point_params(lat, lon)),
-                            partial(navigation_url, lat, lon))
+            self._open_maps("navigate", lat, lon)
             return
         def found(status: str, label: str, lat: float, lon: float) -> None:
             if status == "ok":
-                self._open_maps(partial(map_link_url, "navigate", _point_params(lat, lon, place)),
-                                partial(navigation_url, lat, lon, place))
+                self._open_maps("navigate", lat, lon, place)
             else:
-                self._open_maps(partial(map_link_url, "search", {"keyword": place}),
-                                partial(search_url, place))
+                self._open_maps("search", name=place)
 
         self._find(place, found)
 
@@ -304,21 +310,29 @@ class AmapService(QObject):
         coordinate = parse_coordinate(place)
         if coordinate is not None:
             lat, lon = wgs84_to_gcj02(*coordinate)
-            self._open_maps(partial(map_link_url, "show", _point_params(lat, lon)),
-                            partial(marker_url, lat, lon, "gcj02"))
+            self._open_maps("show", lat, lon)
         else:
-            self._open_maps(partial(map_link_url, "search", {"keyword": place}),
-                            partial(search_url, place))
+            self._open_maps("search", name=place)
 
     def _new_id(self) -> int:
         self._next_id += 1
         return self._next_id
 
-    def _open_maps(self, app_link: Callable[[], str], web_url: Callable[[], str]) -> None:
-        """Android: MapLinkActivity, which starts the AMap app; other platforms: the web link."""
-        if is_android() and self._open_url(QUrl(app_link())):
+    def _open_maps(self, kind: str, lat: float = 0.0, lon: float = 0.0, name: str = "") -> None:
+        """"navigate" (directions), "show" (a point) or "search" (a keyword: `name`), in the map app
+        where there is one and otherwise on the AMap web page.
+
+        Android: MapLinkActivity starts the AMap app. iOS: the AMap app itself. Elsewhere (Windows,
+        and a phone without the AMap app): the web page in the browser.
+        """
+        if is_android():
+            params = {"keyword": name} if kind == "search" else _point_params(lat, lon, name)
+            if self._open_url(QUrl(map_link_url(kind, params))):
+                return
+        open_in_app = map_app_opener()
+        if open_in_app is not None and open_in_app(kind, lat, lon, name):
             return
-        self._open_url(QUrl(web_url()))
+        self._open_url(QUrl(web_map_url(kind, lat, lon, name)))
 
     def _open(self, url: str) -> None:
         self._open_url(QUrl(url))

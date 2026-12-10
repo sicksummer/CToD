@@ -20,14 +20,14 @@ CToD/
 │   ├── __init__.py               # 版本号 __version__ 和作者 __author__（“关于”和 exe 文件属性使用）
 │   ├── common/                   # 三个平台共用的代码（不导入平台专属包）
 │   │   ├── __init__.py           # 说明：三个平台共用的代码
-│   │   ├── storage.py            # TodoRepository：sqlite3 增删改查、完成状态、日期/时间/开始结束时间（start_time/end_time）/修改时间（modified_at）/已顺延（carried，set_carried）/创建时间改写（set_created，同时清空修改时间）/优先级（界面上已不用）/重复/位置/图片/日记/地址/手工排序（sort_index）、垃圾箱（不依赖 Qt）；旧版的“紧急”在升级时转为紧急优先级
-│   │   ├── model.py              # TodoListModel：任务列表模型（含备注链接化、只改提醒的 setReminder）；move_row 手工拖动排序（beginMoveRows + 存库）；roll_repeats 按周期（分钟/小时/天/年）刷新重复任务（每 N 天/每年的只处理已完成的：按 period_anchor（repeat_from 中存的周期起始日 "YYYY-MM-DD 00:00"，_with_schedule 在规则和日期不变时保留）移到下一个周期日）；carry_over 把往日未完成的任务（包括每 N 天/每年的重复任务，副本带重复规则和周期起始日，原任务去掉重复）复制到今天（副本 set_created 为今天 09:00，原任务 set_carried 标为已顺延；main.py 在启动时和每分钟先 roll_repeats 再 carry_over）；_locked 包括已顺延的记录；remove/restore/emptyTrash 垃圾箱（恢复到今天时 set_created 为现在并取消已顺延）；TrashModel：垃圾箱列表；TodoFilterModel：按日期筛选（filters 为 today/earlier/future/uncompleted/delayed/diary 的任意组合，matchAll 决定满足任一/全部，filterOnly 只留一个条件；界面上已没有筛选菜单，这些都不再使用，待全流程模式移除）、showCompleted 隐藏已完成任务（日期视图的“隐藏已完成”按钮）、addressView 只留地址条目（其余视图隐藏它们）、diaryView 只留日记（不分日期，按日记的日期、再按创建时间最新在前，和 byTime 一样走 _key 排序）、hideDiary 隐藏日记（日期视图）、byTime 按开始时间排序（时间相同按手工顺序，时间改了用 rowsMoved 移到新位置；目前没有视图使用，待全流程模式移除，见 AGENTS.md 第 5 节）、moveTodoToRow 把拖动落到源模型；它是自己维护行映射的平铺代理（QAbstractProxyModel，不用 QSortFilterProxyModel：后者把移动行转成 layoutChanged，QML 列表会重建所有行、正在拖的行随之丢失），源模型的移动原样转发为 rowsMoved；StartTimeRole/EndTimeRole 为开始/结束时间（没选时间时：任务日期就是创建那天（或没有日期）为创建时分，否则为 DAY_START 09:00）；ModifiedAtRole 为修改时间（save 真的改了内容时用 set_modified 记录，没改过时为创建时间）；dueDays 供日历圆点使用（diaryDays 界面上已不用），dayCounts 供完成度进度条使用
+│   │   ├── storage.py            # TodoRepository：sqlite3 增删改查、完成状态、日期/时间/开始结束时间（start_time/end_time）/修改时间（modified_at）/已顺延（carried，set_carried）/创建时间改写（set_created，同时清空修改时间）/列表行展开状态（expanded，set_expanded）/优先级（界面上已不用）/重复/位置/图片/日记/地址/手工排序（sort_index）、垃圾箱（不依赖 Qt）；旧版的“紧急”在升级时转为紧急优先级
+│   │   ├── model.py              # TodoListModel：任务列表模型（含备注链接化、只改提醒的 setReminder）；move_row 手工拖动排序（beginMoveRows + 存库）；roll_repeats 按周期（分钟/小时/天/年）刷新重复任务（每 N 天/每年的只处理已完成的：按 period_anchor（repeat_from 中存的周期起始日 "YYYY-MM-DD 00:00"，_with_schedule 在规则和日期不变时保留）移到下一个周期日）；carry_over 把往日未完成的任务（包括每 N 天/每年的重复任务，副本带重复规则和周期起始日，原任务去掉重复）复制到今天（副本 set_created 为今天 09:00，原任务 set_carried 标为已顺延；main.py 在启动时和每分钟先 roll_repeats 再 carry_over）；_locked 包括已顺延的记录；remove/restore/emptyTrash 垃圾箱（恢复到今天时 set_created 为现在并取消已顺延）；TrashModel：垃圾箱列表；TodoFilterModel：按日期筛选（filters 为 today/earlier/future/uncompleted/delayed/diary 的任意组合，matchAll 决定满足任一/全部，filterOnly 只留一个条件；界面上已没有筛选菜单，这些都不再使用，待全流程模式移除）、showCompleted 隐藏已完成任务（日期视图的“隐藏已完成”按钮）、addressView 只留地址条目（其余视图隐藏它们）、diaryView 只留日记（不分日期，按日记的日期、再按创建时间最新在前，和 byTime 一样走 _key 排序）、hideDiary 隐藏日记（日期视图）、byTime 按开始时间排序（时间相同按手工顺序，时间改了用 rowsMoved 移到新位置；目前没有视图使用，待全流程模式移除，见 AGENTS.md 第 5 节）、moveTodoToRow 把拖动落到源模型；它是自己维护行映射的平铺代理（QAbstractProxyModel，不用 QSortFilterProxyModel：后者把移动行转成 layoutChanged，QML 列表会重建所有行、正在拖的行随之丢失），源模型的移动原样转发为 rowsMoved；StartTimeRole/EndTimeRole 为开始/结束时间（没选时间时：任务日期就是创建那天（或没有日期）为创建时分，否则为 DAY_START 09:00）；ModifiedAtRole 为修改时间（save 真的改了内容时用 set_modified 记录，没改过时为创建时间）；ExpandedRole / setExpanded 为列表行的展开状态（存 `expanded` 列，为空时按有没有备注决定，锁定的记录也能改这个状态）；dueDays 供日历圆点使用（diaryDays 界面上已不用），dayCounts 供完成度进度条使用
 │   │   ├── reminders.py          # 提醒的共用部分：reminder_time、Notifier 基类、通知文字，ReminderScheduler 按模型变化同步系统提醒
 │   │   ├── notes.py              # NotesEditor：备注编辑器中图文混排的读写（图片位置用 U+FFFC 标记）
 │   │   ├── images.py             # ImageStore：把图片（含 Android content:// URI）复制到数据目录并管理其文件
 │   │   ├── clipboard.py          # ImagePaster：从剪贴板取图片（备注中 Ctrl+V）
 │   │   ├── location.py           # LocationService：定位权限、当前位置、反向地理编码（地图选点的定位按钮；地址查询由 ctod.platform.reverse_geocoder() 提供）
-│   │   ├── amap.py               # AmapService：高德 Web服务（搜索、逆地理编码、导航链接）、WGS-84 ↔ GCJ-02 坐标转换
+│   │   ├── amap.py               # AmapService：高德 Web服务（搜索、逆地理编码、导航链接）、WGS-84 ↔ GCJ-02 坐标转换；navigate/openInMaps 在 Android 走 MapLinkActivity、iOS 走高德 App（ctod/platform/ios/map_link.py）、其他平台打开高德网页
 │   │   ├── i18n.py               # LanguageManager：选择语言、加载翻译、切换后实时刷新界面
 │   │   ├── lunar.py              # 农历：农历日期、节气、节日（LunarCalendar 供日期视图使用）
 │   │   ├── lunar_data.py         # 1901–2100 农历月份与节气数据（由香港天文台对照表生成）
@@ -41,6 +41,7 @@ CToD/
 │       ├── ios/                  # iOS（未在真机验证）
 │       │   ├── objc_bridge.py    # import_rubicon：加载复制进应用的 rubicon-objc
 │       │   ├── notifier.py       # IosNotifier：UNUserNotificationCenter 本地通知
+│       │   ├── map_link.py       # open_in_app：用 UIApplication 打开高德 App 的 iosamap:// 链接
 │       │   └── geocode.py        # reverse_geocode：CLGeocoder 把坐标转换为地址
 │       └── android/              # Android
 │           ├── notifier.py       # AndroidNotifier：把提醒表写到 reminders.json，交给 Java 侧建闹钟
@@ -50,7 +51,7 @@ CToD/
 │   ├── common/                   # 三个平台共用的界面
 │   │   ├── Main.qml              # 主窗口：StackView 在主页、详细信息页和垃圾箱页之间切换；图片全屏查看；关闭时询问最小化/退出
 │   │   ├── TodoListPage.qml      # 主页：“•••” 菜单（只有“更多”）、日期视图（日历 + 日期标题行的“隐藏已完成”/隐藏日历按钮 + 当日任务 + 当天完成度）、地址列表 / 日记列表（••• → 更多 → 地址列表 / 日记列表，✕/返回键回到日期视图）、右下角 “+”
-│   │   ├── TodoDelegate.qml      # 列表行：日期视图中左边的开始/结束时间列、完成圆点（日记是笔记本、地址是大头针、已顺延的记录是灰色垃圾箱图标）、“已顺延”标签（没有今天/之前/未来、拖延标签）、默认展开（全部备注 + 最下面一行只读的状态图标（只显示已设置的位置/重复/闹钟，均为蓝色）和创建/完成/修改时间）/ 单击折叠（有备注时显示备注图标）、左滑编辑/删除（往日已完成的为详情/复制/删除，已顺延的只有复制/删除）
+│   │   ├── TodoDelegate.qml      # 列表行：日期视图中左边的开始/结束时间列、完成圆点（日记是笔记本、地址是大头针、已顺延的记录是灰色垃圾箱图标）、“已顺延”标签（没有今天/之前/未来、拖延标签）、展开状态（`required property bool expanded`，来自 `ExpandedRole`：有备注默认展开、没备注只显示标题，单击切换并记住）：展开时显示全部备注 + 最下面一行只读的状态图标（只显示已设置的位置/重复/闹钟，均为蓝色）和创建/完成/修改时间，折叠时只剩标题（有备注时显示备注图标）、地址列表（`navigable`）在标题右侧显示可点的导航箭头（`navigateRequested` → `TodoListPage.navigate` → `amapService.navigate`，行内不再重复显示只读的位置图标）、左滑编辑/删除（往日已完成的为详情/复制/删除，已顺延的只有复制/删除）
 │   │   ├── TodoDetailPage.qml    # 详细信息页：✕ / ✓、标题、日记/地址开关（只有普通任务显示）、图文混排的备注、日期与时间（开始/结束；日记只有日期且可选任意一天，地址条目没有）、闹钟、重复、位置；输入法弹出时自动滚动
 │   │   ├── RepeatEditor.qml      # 重复类型和数值（详细信息页的“重复”栏）
 │   │   ├── MapPicker.qml         # 地图选点（Qt Location + 高德地图；搜索框 + 搜索按钮，顶部/底部避开系统状态栏）
@@ -85,6 +86,7 @@ CToD/
 - **从 TodoApp 改名为 CToD**：首次以 CToD 启动时，如果新目录中还没有数据库，会把 `%APPDATA%\TodoApp\TodoApp\todos.db` 复制过来，并迁移语言设置。旧目录保留作为备份，确认无误后可以手动删除。
 - 修改时间保存在 `modified_at` 列（"YYYY-MM-DD HH:MM"，旧数据启动时自动补上该列，为空表示没修改过）。
 - 手工顺序保存在 `sort_index` 列；开始/结束时间（`start_time` / `end_time`）为空时按创建时间显示和排序。
+- 列表行的展开状态保存在 `expanded` 列（1 展开、0 折叠；为空表示用户还没选过，此时按有没有备注决定：有备注展开、没备注只显示标题。`TodoListModel.ExpandedRole` / `setExpanded`，仓库里的 `set_expanded`）。
 - 农历数据 `ctod/common/lunar_data.py` 由香港天文台的公历与农历日期对照表生成，覆盖 1901-02-19 至 2100-12-31。
 - 图片：备注文字中每张图片的位置是一个 U+FFFC（对象替换字符），图片文件名按相同顺序保存在 `images` 列。旧版本中单独保存的图片在打开时显示在文字之后。
 - 选中的图片会复制到应用数据目录下的 `images/`，文件名随机生成；原文件可以移动或删除，不影响任务。

@@ -64,3 +64,15 @@ def reverse_geocoder() -> Optional[Callable]:
 
         return reverse_geocode
     return None
+
+
+def map_app_opener() -> Optional[Callable[[str, float, float, str], bool]]:
+    """Opening a place in a map app, for the platforms that have one: iOS starts the AMap app and
+    returns whether it did (kind is "navigate", "show" or "search", which uses the name as the
+    keyword). Android goes through MapLinkActivity and the other platforms use the web page, so both
+    get None here."""
+    if sys.platform == "ios":
+        from .ios.map_link import open_in_app
+
+        return open_in_app
+    return None
