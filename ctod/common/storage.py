@@ -25,7 +25,9 @@ class Todo:
     deleted_at: Optional[str] = None  # set while the todo is in the trash
     priority: int = 1  # PRIORITY_LOW / PRIORITY_NORMAL / PRIORITY_URGENT
     missed_days: int = 0  # repeating todos: days in a row they were not completed
-    carried: bool = False  # an uncompleted day of a repeating todo that moved on to the next day
+    # An uncompleted day that moved on: a repeating todo's past day, or an earlier todo that was
+    # carried over to a later day (see TodoListModel.carry_over); kept as a record only.
+    carried: bool = False
     last_alarm: Optional[str] = None  # "HH:MM" of the latest alarm, kept when the alarm is turned off
     done_at: Optional[str] = None  # "YYYY-MM-DD HH:MM" the todo was completed (set automatically)
     reopened_at: Optional[str] = None  # "YYYY-MM-DD HH:MM" a completed todo was marked not done again
@@ -382,6 +384,23 @@ class TodoRepository:
             "UPDATE todos SET modified_at = ? WHERE id = ?",
             (stamp or datetime.now().strftime("%Y-%m-%d %H:%M"), todo_id),
         )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def set_created(self, todo_id: int, stamp: Optional[str] = None) -> bool:
+        """Count the todo as created at stamp ("YYYY-MM-DDTHH:MM:SS", default now), not modified
+        since (e.g. a todo carried over to today, or one restored to today)."""
+        cur = self._conn.execute(
+            "UPDATE todos SET created_at = ?, modified_at = NULL WHERE id = ?",
+            (stamp or datetime.now().isoformat(timespec="seconds"), todo_id),
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def set_carried(self, todo_id: int, carried: bool) -> bool:
+        """Mark (or no longer mark) an uncompleted day that moved on (see Todo.carried)."""
+        cur = self._conn.execute(
+            "UPDATE todos SET carried = ? WHERE id = ?", (1 if carried else 0, todo_id))
         self._conn.commit()
         return cur.rowcount > 0
 

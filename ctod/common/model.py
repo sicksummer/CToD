@@ -84,8 +84,18 @@ def notes_rich_text(text: str, images: Sequence[InlineImage] = ()) -> str:
 
 
 def start_time(todo: Todo) -> str:
-    """"HH:MM" the todo starts on its day: the chosen time, or else when it was created."""
-    return todo.start_time or todo.created_at[11:16]
+    """"HH:MM" the todo starts on its day: the chosen time, or else when it was created if that was
+    on its day (or it has none), or else 09:00 (e.g. created for a later day)."""
+    if todo.start_time:
+        return todo.start_time
+    if not todo.due_date or todo.due_date == todo.created_at[:10]:
+        return todo.created_at[11:16]
+    return DAY_START
+
+
+# Where a todo without a chosen time starts on a day other than the one it was created on, and
+# when a todo carried over to today counts as created.
+DAY_START = "09:00"
 
 
 def delay_days(todo: Todo, today: date) -> int:
@@ -552,8 +562,10 @@ class TodoListModel(QAbstractListModel):
         return self._user_change(todo_id, priority=priority)
 
     def _locked(self, todo: Todo) -> bool:
-        """Completed on an earlier day: kept as a record, so it can no longer be changed or reopened
-        (only viewed, copied or deleted); never in test mode."""
+        """Completed on an earlier day (never in test mode), or a carried-over day: kept as a record,
+        so it can no longer be changed, completed or reopened (only viewed, copied or deleted)."""
+        if todo.carried:
+            return True
         return (not self._test_mode and todo.done and bool(todo.due_date)
                 and todo.due_date < self._today.isoformat())
 
@@ -779,6 +791,43 @@ class TodoListModel(QAbstractListModel):
     def today(self) -> date:
         return self._today
 
+    def carry_over(self, today: Optional[date] = None) -> int:
+        """Copy uncompleted todos of an earlier day to today. Run at startup and every minute.
+        Returns the number of todos carried over.
+
+        The copy keeps everything (notes with copies of the images, alarm time, location, ...)
+        except its times: it counts as created today at DAY_START, not modified, and starts then
+        (no chosen start / end). The earlier day keeps the todo as a carried-over record: it can no
+        longer be completed or changed, only copied or deleted. Repeating todos move on by
+        themselves (see roll_repeats); diary and address entries cannot be completed.
+        """
+        today_text = (today or date.today()).isoformat()
+        carried = 0
+        for item in list(self._items):
+            if (item.done or item.carried or item.repeat or item.plain or not item.due_date
+                    or item.due_date >= today_text):
+                continue
+            names, failed = self._copy_images(item)
+            notes = drop_markers(align_notes(item.notes, len(item.images)), failed)
+            copy = self.add(item.title, notes, due_date=today_text, due_time=item.due_time,
+                            urgent=item.urgent, location=item.location, images=names,
+                            priority=item.priority, missed_days=item.missed_days)
+            if copy is None:
+                self._delete_images(names)
+                continue
+            self._refresh(copy.id, self._repo.set_created(copy.id, f"{today_text}T{DAY_START}:00"))
+            self._refresh(item.id, self._repo.set_carried(item.id, True))
+            carried += 1
+        return carried
+
+    def _refresh(self, todo_id: int, changed: bool = True) -> None:
+        """Reload a todo the repository changed, and tell the views."""
+        row = self._row_of(todo_id)
+        if changed and row >= 0:
+            self._items[row] = self._repo.get(todo_id)
+            idx = self.index(row)
+            self.dataChanged.emit(idx, idx)
+
     def _add_day_copy(self, item: Todo, day: str, done: bool) -> None:
         """Copy of a repeating todo left on a day: completed, or carried over (not completed)."""
         names, failed = self._copy_images(item)
@@ -809,10 +858,14 @@ class TodoListModel(QAbstractListModel):
 
     @Slot(int, bool, result=bool)
     def restore(self, todo_id, to_today):
-        """Take a todo out of the trash: on its own date, or moved to today."""
+        """Take a todo out of the trash: on its own date, as it was, or moved to today, where it
+        counts as created now (and is no longer a carried-over day)."""
         due_date = date.today().isoformat() if to_today else None
         if not self._repo.restore(todo_id, due_date):
             return False
+        if to_today:
+            self._repo.set_created(todo_id)
+            self._repo.set_carried(todo_id, False)
         todo = self._repo.get(todo_id)
         # Back at its place in the (id ordered) list.
         row = next((i for i, item in enumerate(self._items) if item.id > todo_id), len(self._items))
@@ -903,7 +956,8 @@ class TodoFilterModel(QAbstractProxyModel):
     (and nothing else); everywhere else address entries stay hidden, since they are not tasks.
 
     diaryView: the diary list (••• -> More), likewise every diary entry whatever its day (and
-    nothing else). hideDiary: no diary entries (the date view, since they have the diary list).
+    nothing else), newest day first (then by the time the list shows, then newest created).
+    hideDiary: no diary entries (the date view, since they have the diary list).
 
     filters (the ••• -> Filter menu of the date view): conditions from FILTERS; a todo is shown when
     it meets any of them, or all of them with matchAll. No conditions: everything.
@@ -981,23 +1035,38 @@ class TodoFilterModel(QAbstractProxyModel):
         return self.createIndex(row, 0) if row >= 0 else QModelIndex()
 
     # --- keeping the rows in step with the source ---
-    # The rows are kept ordered by _key: the manual order, or by start time (manual order among
-    # equal times) with byTime.
+    # The rows are kept ordered by _key: the manual order, by start time (manual order among
+    # equal times) with byTime, or in the diary list newest day first (latest shown time, then
+    # newest created among entries of a day).
+
+    def _sorted(self) -> bool:
+        return self._by_time or self._diary_view
 
     def _key(self, source_row: int) -> Tuple:
+        source = self.sourceModel()
+        index = source.index(source_row, 0)
+        if self._diary_view:
+            def number(stamp: str, digits: int) -> int:
+                return int("".join(ch for ch in stamp if ch.isdigit()).ljust(digits, "0")[:digits])
+
+            created = source.data(index, TodoListModel.CreatedAtRole)
+            day = source.data(index, TodoListModel.DueDateRole) or created[:10]
+            # The time the diary list shows: when it was written if that was on its day, else 00:00.
+            shown = created[11:16] if created[:10] == day else "00:00"
+            return (-number(day, 8), -number(shown, 4), -number(created, 12),
+                    -source.data(index, TodoListModel.IdRole))
         if not self._by_time:
             return (source_row,)
-        source = self.sourceModel()
-        return (source.data(source.index(source_row, 0), TodoListModel.StartTimeRole), source_row)
+        return (source.data(index, TodoListModel.StartTimeRole), source_row)
 
     def _position(self, rows: List[int], source_row: int) -> int:
         """Where source_row goes among rows (in _key order)."""
-        if not self._by_time:
+        if not self._sorted():
             return bisect.bisect_left(rows, source_row)
         return bisect.bisect_left([self._key(row) for row in rows], self._key(source_row))
 
     def _proxy_row(self, source_row: int) -> int:
-        if self._by_time:
+        if self._sorted():
             try:
                 return self._rows.index(source_row)
             except ValueError:
@@ -1008,7 +1077,7 @@ class TodoFilterModel(QAbstractProxyModel):
     def _accepted_rows(self) -> List[int]:
         rows = [row for row in range(self.sourceModel().rowCount())
                 if self.filterAcceptsRow(row, QModelIndex())]
-        return sorted(rows, key=self._key) if self._by_time else rows
+        return sorted(rows, key=self._key) if self._sorted() else rows
 
     def _insert(self, source_row: int) -> None:
         row = self._position(self._rows, source_row)
@@ -1051,8 +1120,8 @@ class TodoFilterModel(QAbstractProxyModel):
             return row
 
         block = [row for row, source_row in enumerate(self._rows) if start <= source_row <= end]
-        if self._by_time:
-            # Only the order among equal times can change: rare enough to show all rows anew.
+        if self._sorted():
+            # Only the order among equal keys can change: rare enough to show all rows anew.
             remapped = [moved(row) for row in self._rows]
             if remapped == sorted(remapped, key=self._key):
                 self._rows = remapped
@@ -1084,7 +1153,7 @@ class TodoFilterModel(QAbstractProxyModel):
             elif row < 0 and accepted:
                 self._insert(source_row)
             elif row >= 0:
-                if self._by_time:
+                if self._sorted():
                     row = self._reposition(row)
                 index = self.index(row, 0)
                 self.dataChanged.emit(index, index, list(roles or []))
@@ -1193,7 +1262,11 @@ class TodoFilterModel(QAbstractProxyModel):
         value = bool(value)
         if value == self._diary_view:
             return
-        self._refilter(lambda: setattr(self, "_diary_view", value))
+        # The order changes too (newest first), so the rows are shown anew.
+        self.beginResetModel()
+        self._diary_view = value
+        self._rows = self._accepted_rows()
+        self.endResetModel()
         self.diaryViewChanged.emit()
 
     diaryView = Property(bool, _get_diary_view, _set_diary_view, notify=diaryViewChanged)

@@ -7,7 +7,7 @@
 - 源码按 **common / platform** 组织：`ctod/common/`、`qml/common/` 是三个平台共用的代码；`ctod/platform/` 和 `qml/platform/` 下按 `windows/`、`ios/`、`android/` 分开放平台相关的代码（Android 的 Java 代码也在 `ctod/platform/android/java/`）。测试同样分为 `tests/common/` 和 `tests/platform/`。
 - 分层：`ctod/common/storage.py`（`TodoRepository`，sqlite3，不依赖 Qt）→ `ctod/common/model.py`（Qt 模型：`TodoListModel`、`TodoFilterModel`、`TrashModel`）→ `qml/common/`（界面）。
 - `main.py` 创建数据库、模型和各个服务（提醒、定位、高德、图片、语言、偏好、农历），作为初始属性交给 `qml/common/Main.qml`；QML 只通过属性、信号和槽使用它们。
-- 主页（`TodoListPage.qml`）的三个列表都是 `TodoFilterModel`：日期视图用 `dayFilter`（选中的那天、含已完成、手工顺序、`hideDiary` 不含日记），地址列表用 `addressFilter`（`addressView`，只有地址条目），日记列表用 `diaryFilter`（`diaryView`，只有日记，不分日期）。三个列表都可以长按拖动排序；地址列表和日记列表由 `subList`（"address" / "diary"）切换显示。
+- 主页（`TodoListPage.qml`）的三个列表都是 `TodoFilterModel`：日期视图用 `dayFilter`（选中的那天、默认含已完成（日期标题行的“隐藏已完成”按钮切换 `showCompleted`）、手工顺序、`hideDiary` 不含日记），地址列表用 `addressFilter`（`addressView`，只有地址条目），日记列表用 `diaryFilter`（`diaryView`，只有日记，不分日期，按日记的日期最新在前、同一天按左列显示的时间（当天写的为创建时分，否则 00:00）再按创建时间最新在前）。日期视图和地址列表可以长按拖动排序，日记列表不能；地址列表和日记列表由 `subList`（"address" / "diary"）切换显示。
 - 平台相关的服务（提醒、定位、图片选择、托盘）由 `ctod/platform/__init__.py` 按平台选择实现，`main.py` 交给共用代码（如 `create_notifier()` 给 `ReminderScheduler`，`reverse_geocoder()` 给 `LocationService`）；`ctod/common/` 只通过 `ctod.platform` 使用平台代码。见 [PLAT.md](PLAT.md)；桌面上没有的服务在 QML 里为 `null`。
 - 版本号和作者只在 `ctod/__init__.py` 中修改，“关于”和打包时写入的文件属性都从这里读取。
 
@@ -20,8 +20,8 @@ CToD/
 │   ├── __init__.py               # 版本号 __version__ 和作者 __author__（“关于”和 exe 文件属性使用）
 │   ├── common/                   # 三个平台共用的代码（不导入平台专属包）
 │   │   ├── __init__.py           # 说明：三个平台共用的代码
-│   │   ├── storage.py            # TodoRepository：sqlite3 增删改查、完成状态、日期/时间/开始结束时间（start_time/end_time）/修改时间（modified_at）/优先级（界面上已不用）/重复/位置/图片/日记/地址/手工排序（sort_index）、垃圾箱（不依赖 Qt）；旧版的“紧急”在升级时转为紧急优先级
-│   │   ├── model.py              # TodoListModel：任务列表模型（含备注链接化、只改提醒的 setReminder）；move_row 手工拖动排序（beginMoveRows + 存库）；roll_repeats 按周期（分钟/小时/天/年）刷新重复任务；remove/restore/emptyTrash 垃圾箱；TrashModel：垃圾箱列表；TodoFilterModel：按日期筛选（filters 为 today/earlier/future/uncompleted/delayed/diary 的任意组合，其中 today/earlier/future/delayed 界面上已不用、待全流程模式移除，matchAll 决定满足任一/全部，filterOnly 只留一个条件）、隐藏已完成任务、addressView 只留地址条目（其余视图隐藏它们）、diaryView 只留日记（不分日期）、hideDiary 隐藏日记（日期视图）、byTime 按开始时间排序（时间相同按手工顺序，时间改了用 rowsMoved 移到新位置；目前没有视图使用，待全流程模式移除，见 AGENTS.md 第 5 节）、moveTodoToRow 把拖动落到源模型；它是自己维护行映射的平铺代理（QAbstractProxyModel，不用 QSortFilterProxyModel：后者把移动行转成 layoutChanged，QML 列表会重建所有行、正在拖的行随之丢失），源模型的移动原样转发为 rowsMoved；StartTimeRole/EndTimeRole 为开始/结束时间（没选时间时为创建时间）；ModifiedAtRole 为修改时间（save 真的改了内容时用 set_modified 记录，没改过时为创建时间）；dueDays 供日历圆点使用（diaryDays 界面上已不用），dayCounts 供完成度进度条使用
+│   │   ├── storage.py            # TodoRepository：sqlite3 增删改查、完成状态、日期/时间/开始结束时间（start_time/end_time）/修改时间（modified_at）/已顺延（carried，set_carried）/创建时间改写（set_created，同时清空修改时间）/优先级（界面上已不用）/重复/位置/图片/日记/地址/手工排序（sort_index）、垃圾箱（不依赖 Qt）；旧版的“紧急”在升级时转为紧急优先级
+│   │   ├── model.py              # TodoListModel：任务列表模型（含备注链接化、只改提醒的 setReminder）；move_row 手工拖动排序（beginMoveRows + 存库）；roll_repeats 按周期（分钟/小时/天/年）刷新重复任务；carry_over 把往日未完成的非重复任务复制到今天（副本 set_created 为今天 09:00，原任务 set_carried 标为已顺延；main.py 在启动时和每分钟先 roll_repeats 再 carry_over）；_locked 包括已顺延的记录；remove/restore/emptyTrash 垃圾箱（恢复到今天时 set_created 为现在并取消已顺延）；TrashModel：垃圾箱列表；TodoFilterModel：按日期筛选（filters 为 today/earlier/future/uncompleted/delayed/diary 的任意组合，matchAll 决定满足任一/全部，filterOnly 只留一个条件；界面上已没有筛选菜单，这些都不再使用，待全流程模式移除）、showCompleted 隐藏已完成任务（日期视图的“隐藏已完成”按钮）、addressView 只留地址条目（其余视图隐藏它们）、diaryView 只留日记（不分日期，按日记的日期、再按创建时间最新在前，和 byTime 一样走 _key 排序）、hideDiary 隐藏日记（日期视图）、byTime 按开始时间排序（时间相同按手工顺序，时间改了用 rowsMoved 移到新位置；目前没有视图使用，待全流程模式移除，见 AGENTS.md 第 5 节）、moveTodoToRow 把拖动落到源模型；它是自己维护行映射的平铺代理（QAbstractProxyModel，不用 QSortFilterProxyModel：后者把移动行转成 layoutChanged，QML 列表会重建所有行、正在拖的行随之丢失），源模型的移动原样转发为 rowsMoved；StartTimeRole/EndTimeRole 为开始/结束时间（没选时间时：任务日期就是创建那天（或没有日期）为创建时分，否则为 DAY_START 09:00）；ModifiedAtRole 为修改时间（save 真的改了内容时用 set_modified 记录，没改过时为创建时间）；dueDays 供日历圆点使用（diaryDays 界面上已不用），dayCounts 供完成度进度条使用
 │   │   ├── reminders.py          # 提醒的共用部分：reminder_time、Notifier 基类、通知文字，ReminderScheduler 按模型变化同步系统提醒
 │   │   ├── notes.py              # NotesEditor：备注编辑器中图文混排的读写（图片位置用 U+FFFC 标记）
 │   │   ├── images.py             # ImageStore：把图片（含 Android content:// URI）复制到数据目录并管理其文件
@@ -49,9 +49,9 @@ CToD/
 ├── qml/
 │   ├── common/                   # 三个平台共用的界面
 │   │   ├── Main.qml              # 主窗口：StackView 在主页、详细信息页和垃圾箱页之间切换；图片全屏查看；关闭时询问最小化/退出
-│   │   ├── TodoListPage.qml      # 主页：“•••” 菜单、日期视图（日历 + 当日任务 + 当天完成度 + 筛选条）、地址列表 / 日记列表（••• → 更多 → 地址列表 / 日记列表，✕/返回键回到日期视图）、右下角 “+”
-│   │   ├── TodoDelegate.qml      # 列表行：日期视图中左边的开始/结束时间列、完成圆点（日记是笔记本、地址是大头针）、“已顺延”标签（没有今天/之前/未来、拖延标签）、默认展开（全部备注 + 最下面一行只读的状态图标和创建时间）/ 单击折叠（有备注时显示备注图标）、左滑编辑/删除
-│   │   ├── TodoDetailPage.qml    # 详细信息页：✕ / ✓、标题、日记/地址开关、图文混排的备注、日期与时间（开始/结束）、闹钟、重复、位置；输入法弹出时自动滚动
+│   │   ├── TodoListPage.qml      # 主页：“•••” 菜单（只有“更多”）、日期视图（日历 + 日期标题行的“隐藏已完成”/隐藏日历按钮 + 当日任务 + 当天完成度）、地址列表 / 日记列表（••• → 更多 → 地址列表 / 日记列表，✕/返回键回到日期视图）、右下角 “+”
+│   │   ├── TodoDelegate.qml      # 列表行：日期视图中左边的开始/结束时间列、完成圆点（日记是笔记本、地址是大头针、已顺延的记录是灰色垃圾箱图标）、“已顺延”标签（没有今天/之前/未来、拖延标签）、默认展开（全部备注 + 最下面一行只读的状态图标（只显示已设置的位置/重复/闹钟，均为蓝色）和创建/完成/修改时间）/ 单击折叠（有备注时显示备注图标）、左滑编辑/删除（往日已完成的为详情/复制/删除，已顺延的只有复制/删除）
+│   │   ├── TodoDetailPage.qml    # 详细信息页：✕ / ✓、标题、日记/地址开关（只有普通任务显示）、图文混排的备注、日期与时间（开始/结束；日记只有日期且可选任意一天，地址条目没有）、闹钟、重复、位置；输入法弹出时自动滚动
 │   │   ├── RepeatEditor.qml      # 重复类型和数值（详细信息页的“重复”栏）
 │   │   ├── MapPicker.qml         # 地图选点（Qt Location + 高德地图；搜索框 + 搜索按钮，顶部/底部避开系统状态栏）
 │   │   ├── CalendarPicker.qml    # 日历（日期视图、详细信息页的日期；可显示任务圆点和农历；左右滑动切换月份；长按某天发出 held；minimumDay 之前的日期变灰不可选）

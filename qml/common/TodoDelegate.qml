@@ -52,25 +52,20 @@ SwipeDelegate {
     property bool pendingDone: false
     readonly property bool shownDone: done || pendingDone
     // Rows start expanded: all notes and images, then the todo's status icons and when it was
-    // completed, reopened or created. Clicking the row collapses it to its title line (a notes icon
+    // created, completed (or reopened) and modified. Clicking the row collapses it to its title line (a notes icon
     // tells there are notes), clicking again expands it.
     property bool expanded: true
-    // Updated by the list page so the alarm's color and the locked state stay current.
+    // Updated by the list page so the locked state stays current.
     property date now: new Date()
 
-    // The alarm is on when the todo has a time: green, or light gray once it has passed (or is off).
-    // Completing the todo ends its alarm: crossed out, even before its time.
+    // The alarm is on when the todo has a time; only then the row shows the (blue) alarm icon.
     readonly property bool hasAlarm: dueDate !== "" && dueTime !== ""
-    readonly property bool alarmEnded: hasAlarm && done
-    readonly property color alarmColor: hasAlarm && !done && !carried && dueDateTime() >= now ? "#34C759" : "#C7C7CC"
-    // Completed on an earlier day: can no longer be reopened or changed, only viewed, copied or
-    // deleted (except in test mode, see TodoListModel.testMode).
+    // Completed on an earlier day (except in test mode, see TodoListModel.testMode), or a
+    // carried-over day: can no longer be completed, reopened or changed, only copied or deleted
+    // (a completed one also viewed).
     property bool testMode: false
-    readonly property bool locked: done && dueDate !== "" && dueDate < Qt.formatDate(now, "yyyy-MM-dd")
-                                   && !testMode
-
-    readonly property color repeatColor: !repeat ? "#C7C7CC" : repeatColors[repeatUnit] || "#007AFF"
-    readonly property var repeatColors: ({ minute: "#AF52DE", hour: "#FF9500", day: "#007AFF", year: "#34C759" })
+    readonly property bool locked: carried || (done && dueDate !== "" && dueDate < Qt.formatDate(now, "yyyy-MM-dd")
+                                               && !testMode)
 
     function repeatText() {
         if (!repeat)
@@ -80,10 +75,6 @@ SwipeDelegate {
                     : repeatUnit === "minute" ? qsTr("Every %1 minutes").arg(repeatEvery)
                     : repeatEvery === 1 ? qsTr("Every day") : qsTr("Every %1 days").arg(repeatEvery)
         return qsTr("Repeat") + ": " + every
-    }
-
-    function dueDateTime() {
-        return new Date(dueDate + "T" + dueTime + ":00")
     }
 
     function dueLabel() {
@@ -111,26 +102,35 @@ SwipeDelegate {
         return stamp.length > 10 ? text + " " + stamp.substring(11, 16) : text
     }
 
-    // Completed / reopened / created time, then when it was last modified.
+    // Created, completed (or reopened) and last modified times, each shown when recorded.
     function historyLabel() {
-        let first = ""
+        const parts = []
+        if (createdAt !== "")
+            parts.push(qsTr("Created: %1").arg(stampLabel(createdAt)))
         if (done && doneAt !== "")
-            first = qsTr("Completed: %1").arg(stampLabel(doneAt))
+            parts.push(qsTr("Completed: %1").arg(stampLabel(doneAt)))
         else if (!done && reopenedAt !== "")
-            first = qsTr("Reopened: %1").arg(stampLabel(reopenedAt))
-        else if (createdAt !== "")
-            first = qsTr("Created: %1").arg(stampLabel(createdAt))
-        const modified = modifiedAt !== "" ? qsTr("Modified: %1").arg(stampLabel(modifiedAt)) : ""
-        return first !== "" && modified !== "" ? first + "  " + modified : first + modified
+            parts.push(qsTr("Reopened: %1").arg(stampLabel(reopenedAt)))
+        if (modifiedAt !== "")
+            parts.push(qsTr("Modified: %1").arg(stampLabel(modifiedAt)))
+        return parts.join("  ")
     }
 
-    // "M/d" of the todo's day ("yyyy/M/d" in another year), for the diary list.
+    // "yyyy/M/d" of the diary entry's day (its creation day if it has none), for the diary list;
+    // the time goes below it (see diaryTime).
     function dayLabel() {
-        if (dueDate === "")
+        const stamp = dueDate !== "" ? dueDate : createdAt
+        if (stamp === "")
             return ""
-        const day = new Date(dueDate + "T00:00:00")
-        return day.toLocaleDateString(Qt.locale(Qt.uiLanguage),
-                                      day.getFullYear() === now.getFullYear() ? "M/d" : "yyyy/M/d")
+        const day = new Date(stamp.substring(0, 10) + "T00:00:00")
+        return day.toLocaleDateString(Qt.locale(Qt.uiLanguage), "yyyy/M/d")
+    }
+
+    // "HH:MM" it was written if that was on the diary entry's day, else "00:00" (an entry written
+    // for an earlier or a later day).
+    function diaryTime() {
+        const day = dueDate !== "" ? dueDate : createdAt.substring(0, 10)
+        return createdAt.substring(0, 10) === day ? createdAt.substring(11, 16) : "00:00"
     }
 
     signal editRequested()
@@ -350,13 +350,21 @@ SwipeDelegate {
         spacing: 12
 
         // Start above end (the end only when it differs), level with the title; the diary list
-        // shows the entry's day instead.
+        // shows the diary entry's day instead, with the time it was written on that day (or 00:00).
         Column {
             objectName: "timeColumn"
             visible: delegate.showTime || delegate.showDay
             Layout.alignment: Qt.AlignTop
             Layout.topMargin: 6
-            Layout.preferredWidth: delegate.showDay ? Math.max(40, implicitWidth) : 40
+            // The diary list: wide enough for any day, so the rows line up.
+            Layout.preferredWidth: delegate.showDay ? dayMetrics.advanceWidth + 2 : 40
+
+            TextMetrics {
+                id: dayMetrics
+                font.pixelSize: 13
+                font.features: { "tnum": 1 }
+                text: "0000/00/00"
+            }
 
             Label {
                 objectName: "startTimeLabel"
@@ -367,8 +375,8 @@ SwipeDelegate {
             }
             Label {
                 objectName: "endTimeLabel"
-                visible: !delegate.showDay && delegate.endTime !== delegate.startTime
-                text: delegate.endTime
+                visible: delegate.showDay ? text !== "" : delegate.endTime !== delegate.startTime
+                text: delegate.showDay ? delegate.diaryTime() : delegate.endTime
                 font.pixelSize: 12
                 font.features: { "tnum": 1 }
                 color: "#8E8E93"
@@ -387,12 +395,14 @@ SwipeDelegate {
             onClicked: delegate.toggleDone()
 
             background: Item {
+                // A carried-over day shows a (gray) trash can: it stays as a record only (it is not
+                // in the trash).
                 Icon {
                     anchors.centerIn: parent
                     visible: delegate.carried
-                    name: "redo"
-                    size: 20
-                    color: "#FF9500"
+                    name: "delete"
+                    size: 22
+                    color: "#8E8E93"
                 }
                 // A diary gets a notebook and an address a map pin instead of the completion circle:
                 // neither can be completed.
@@ -569,7 +579,8 @@ SwipeDelegate {
                 }
 
                 // Expanded, at the bottom: the status icons (location, repeat, alarm; for information
-                // only), then when the todo was completed, reopened or created.
+                // only, each shown only when set), then when the todo was created, completed (or
+                // reopened) and modified.
                 RowLayout {
                     objectName: "detailsRow"
                     visible: delegate.expanded
@@ -579,8 +590,9 @@ SwipeDelegate {
 
                     Row {
                         objectName: "statusIcons"
-                        // A diary or address entry has no repeat rule or alarm.
-                        visible: delegate.location !== "" || !delegate.plain
+                        // Only what is set: a location, a repeat rule, an alarm (a diary or address
+                        // entry has no repeat rule or alarm).
+                        visible: delegate.location !== "" || (!delegate.plain && (delegate.repeat || delegate.hasAlarm))
                         spacing: 2
                         Layout.alignment: Qt.AlignVCenter
 
@@ -591,21 +603,19 @@ SwipeDelegate {
                             iconColor: "#007AFF"
                             toolTip: delegate.location
                         }
-                        // Colored by repeat type (minutes purple, hours orange, days blue, yearly
-                        // green), light gray when not repeating.
                         StatusIcon {
                             objectName: "repeatIcon"
-                            visible: !delegate.plain
+                            visible: !delegate.plain && delegate.repeat
                             iconName: "repeat"
-                            iconColor: delegate.repeatColor
+                            iconColor: "#007AFF"
                             toolTip: delegate.repeatText()
                         }
                         StatusIcon {
                             objectName: "alarmIcon"
-                            visible: !delegate.plain
-                            iconName: delegate.alarmEnded ? "alarmOff" : "alarm"
-                            iconColor: delegate.alarmColor
-                            toolTip: delegate.hasAlarm ? delegate.dueLabel() : qsTr("Alarm")
+                            visible: !delegate.plain && delegate.hasAlarm
+                            iconName: "alarm"
+                            iconColor: "#007AFF"
+                            toolTip: delegate.dueLabel()
                         }
                     }
 
@@ -672,9 +682,11 @@ SwipeDelegate {
                 height: parent.height
                 spacing: 6
 
-                // A locked todo opens read-only ("View") and can be copied instead.
+                // A locked todo opens read-only ("View") and can be copied instead; a carried-over
+                // day only copied (or deleted).
                 SwipeAction {
                     labelName: "editAction"
+                    visible: !delegate.carried
                     text: delegate.locked ? qsTr("View") : qsTr("Edit")
                     baseColor: delegate.locked ? "#8E8E93" : "#007AFF"
                     pressedColor: delegate.locked ? "#636366" : "#0062CC"

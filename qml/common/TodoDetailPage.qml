@@ -55,7 +55,8 @@ Page {
     // The time picker shown: "start", "end" or "".
     property string spanEditing: ""
     readonly property bool testMode: todoModel.testMode
-    readonly property bool dateInvalid: !testMode && hasDate && currentData().dueDate !== initialData.dueDate
+    // Today or later for a task (any day in test mode); a diary entry may be on any day.
+    readonly property bool dateInvalid: !testMode && !diary && hasDate && currentData().dueDate !== initialData.dueDate
                                         && currentData().dueDate < isoDate(now)
     readonly property bool endBeforeStart: hasSpan && endHour * 60 + endMinute < startHour * 60 + startMinute
     // A start or end chosen (or moved to another day) here before the current minute.
@@ -184,8 +185,8 @@ Page {
             images: images.slice(),
             diary: diary,
             address: address,
-            startTime: hasDate && hasSpan && !address ? clock(startHour, startMinute) : "",
-            endTime: hasDate && hasSpan && !address ? clock(endHour, endMinute) : ""
+            startTime: hasDate && hasSpan && !plain ? clock(startHour, startMinute) : "",
+            endTime: hasDate && hasSpan && !plain ? clock(endHour, endMinute) : ""
         }
     }
 
@@ -243,7 +244,7 @@ Page {
             hasLocation = t.location !== ""
             diary = t.diary
             address = t.address
-            hasSpan = t.startTime !== ""
+            hasSpan = t.startTime !== "" && !t.diary && !t.address
             if (hasSpan) {
                 startHour = parseInt(t.startTime.substring(0, 2), 10)
                 startMinute = parseInt(t.startTime.substring(3, 5), 10)
@@ -369,6 +370,8 @@ Page {
             return
         hasTime = false
         timeExpanded = false
+        spanEditing = ""
+        hasSpan = false
         repeat = false
     }
 
@@ -608,10 +611,10 @@ Page {
                 Card {
                     objectName: "typeRowCard"
                     enabled: !page.readOnly
-                    // An address entry keeps its type, so it shows no switch at all (a new one from
-                    // the address list is already an address entry, and opening the switch on a
-                    // normal task hides it right away).
-                    visible: !page.address
+                    // Diary and address entries keep their type, so they show no switch at all (a
+                    // new one from the diary or address list already has its type, and opening a
+                    // switch on a normal task hides them right away).
+                    visible: !page.plain
                     Layout.topMargin: 18
 
                     ToggleRow {
@@ -623,14 +626,10 @@ Page {
                         onClicked: page.setPlain(!page.diary, "diary")
                     }
 
-                    // Only between the two switches: a diary entry has no Address one.
-                    Separator {
-                        visible: !page.plain
-                    }
+                    Separator {}
 
                     ToggleRow {
                         objectName: "addressRow"
-                        visible: !page.diary
                         text: qsTr("Address Event Type")
                         subtitle: qsTr("An address entry cannot be completed and has no alarm or repeat")
                         on: page.address
@@ -715,10 +714,10 @@ Page {
                     }
                 }
 
-                // The day and, optionally, the start and end time. Address entries are places, not
-                // events: they have neither.
+                // The day and, optionally, the start and end time. A diary entry has only its day
+                // (any day, earlier ones too); an address entry is a place, so it has neither.
                 SectionHeader {
-                    text: qsTr("Date & Time")
+                    text: page.diary ? qsTr("Date") : qsTr("Date & Time")
                     visible: !page.address
                 }
                 Card {
@@ -744,17 +743,20 @@ Page {
                         sourceComponent: CalendarPicker {
                             objectName: "dateCalendar"
                             selectedDate: page.selectedDate
-                            // Today or later; test mode allows earlier days.
-                            minimumDay: page.testMode ? "" : page.isoDate(page.now)
+                            // Today or later; test mode and diary entries allow earlier days.
+                            minimumDay: page.testMode || page.diary ? "" : page.isoDate(page.now)
                             onPicked: function(date) {
                                 page.selectedDate = date
                                 page.hasDate = true
                             }
                         }
                     }
-                    Separator {}
+                    Separator {
+                        visible: !page.diary
+                    }
                     ToggleRow {
                         objectName: "timeRow"
+                        visible: !page.diary
                         text: qsTr("Time")
                         on: page.hasSpan
                         subtitle: page.clock(page.startHour, page.startMinute) + " – " + page.clock(page.endHour, page.endMinute)
@@ -811,11 +813,11 @@ Page {
                 }
                 Label {
                     objectName: "dateTimeHint"
-                    visible: !page.address && text !== ""
+                    visible: !page.plain && text !== ""
                     text: page.dateInvalid ? qsTr("Choose today or a later day")
                         : page.endBeforeStart ? qsTr("The end cannot be before the start")
                         : page.spanInvalid ? qsTr("This time has already passed")
-                        : !page.hasSpan ? qsTr("Without a time, it starts and ends when it is created")
+                        : !page.hasSpan ? qsTr("Without a time, it starts and ends when it is created (at 09:00 on another day)")
                         : ""
                     color: page.dateInvalid || page.endBeforeStart || page.spanInvalid ? "#FF3B30" : "#8E8E93"
                     font.pixelSize: 12

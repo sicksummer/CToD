@@ -121,11 +121,16 @@ def main() -> int:
     # Android: the system image picker runs in its own activity (see ctod/platform/android/picker.py).
     image_picker = ImagePicker(Path(db_path).parent)
     # Daily repeating todos move to the new day shortly after 00:00 (checked every minute, so
-    # also after the PC wakes up) and at startup.
-    model.roll_repeats()
+    # also after the PC wakes up) and at startup; uncompleted todos of earlier days are then
+    # carried over to today.
+    def new_day():
+        model.roll_repeats()
+        model.carry_over()
+
+    new_day()
     repeat_timer = QTimer()
     repeat_timer.setInterval(60 * 1000)
-    repeat_timer.timeout.connect(model.roll_repeats)
+    repeat_timer.timeout.connect(new_day)
     repeat_timer.start()
     reminders.sync_all()
 
