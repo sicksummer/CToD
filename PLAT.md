@@ -16,6 +16,7 @@
 - 系统托盘：托盘使用 `Qt.labs.platform`（Windows 原生托盘和菜单，不需要 Qt Widgets），代码在 `qml/platform/windows/TrayIcon.qml`，只在 Windows 上加载；托盘不可用时关闭窗口直接退出，不再询问。iOS 上没有托盘，也不询问。
 - 定位使用系统定位服务，需在“设置 → 隐私和安全性 → 位置”中开启。
 - 设置（语言、高德 Key、窗口大小）通过 `QSettings` 保存在注册表 `HKCU\Software\CToD\CToD`。
+- 日期视图的月历（`qml/common/CalendarPicker.qml` 的 `responsive`，只在 Windows 上打开，手机和对话框用固定大小）：格子大小由可用宽度和 `heightBudget`（页面高度的 55%）共同决定，限制在 34–64 像素之间，日期数字、农历、星期行和圆点都按同一比例缩放；日期块和月份标题（月份、今天、‹ ›）一起靠左显示，不会随窗口变宽而把日期摊开。在 Windows 上已验证：窗口 400×640 时格子 34 像素（列表仍能看到）、默认大小约 40、1000×800 时约 48、最大化（3072×1657）时 64 像素、日期块 464 宽且靠左（距窗口左边 8 像素），文字清晰可读；点日期切换当天任务、隐藏/显示日历都正常。
 - 窗口大小（`ctod/platform/windows/window_size.py`）：`WindowSizeKeeper` 记录窗口在普通状态（不是最大化/最小化）下的宽高，应用退出时（`aboutToQuit`，窗口在托盘中隐藏时也一样）以 `宽x高` 写入 `QSettings` 的 `window/size`；下次启动 `main.py` 用 `saved_size()` 读出（限制在主屏幕可用区域内、不小于 320×480），作为 `Main.qml` 的初始 `width`/`height`。只在 Windows 上启用，手机上窗口总是全屏。
 
 ### 打包 Windows 可执行程序
@@ -237,6 +238,7 @@ adb install -r CToD-*-arm64-v8a-debug.apk                        # 已经打过�
 
 ## 验证状态
 
+- 日期标题行的农历紧跟阳历日期（同一个左侧行，`qml/common/TodoListPage.qml` 的 `dayTitle` / `dayLunar`；阳历日期按可用宽度省略，农历总是完整显示）：已在 Windows 真实窗口里验证过（420 / 360 / 1000 宽和最大化：农历都紧接在阳历日期右边、两个按钮在最右边，360 宽时阳历日期省略、农历完整）。它是共用 QML，Android / iOS 上布局相同但没有在真机上验证。
 - 验证方式：日常改动优先在 Windows 上验证（`python -m pytest` + `python main.py` + 启动真实窗口做渲染检查）；只有明确要求在 Android / iOS 真机上验证时，才用 `./deploy.sh android` / `ios` 打包并装到真机检查。手工排序（长按拖动）、接着的左右滑动动作、单击展开都已用模拟的长按 + 拖动在 Windows 上验证过（真实窗口：一次拖动连续经过多行、隐藏了已完成任务的列表、停在下边缘持续滚动到底、拖到最后一行下方、短行拖过高行不来回跳、左滑松手后按钮保持打开、打开后再右拖到一半时按钮与行上图标不重叠（截图核对））；Android/iOS 真机上的手感（长按时长、边缘滚动速度）**未验证**。筛选菜单（“仅”单选、“多选…”窗口的任一/全部条件、取消/清除、列表上方的筛选条及 “✕”；日期视图中的筛选（仅未完成 / 仅拖延 / 仅日记，未完成筛选下完成任务后约 0.7 秒隐藏），两个视图的筛选互不影响）已在 Windows 真实窗口里用模拟点击验证过（中英文界面）；手机上的筛选窗口布局**未验证**。日期与时间（详细信息页的日期日历里今天之前变灰不可选、时间开关与开始/结束滚轮、已过的时间和结束早于开始时提示且不能保存、测试模式下可选之前的日期和时间、保存后日期视图按时间排序并在左边显示开始/结束时间、长按日历上今天之后的某天新建当天任务而长按之前的日期无反应）已在 Windows 真实窗口里验证过（中英文界面）；手机上长按日历日期和时间滚轮的手感**未验证**。移除列表视图和地址视图后（启动即为日期视图、“••• → 地址列表”打开地址列表并能编辑、其中 “+” 新建地址条目、✕ 和 Esc 回到日期视图、筛选只剩未完成/拖延/日记）已在 Windows 真实窗口里用模拟点击验证过（中英文界面）；Android 返回键从地址列表回到日期视图**未验证**。
 - 源码按 common / platform 重新组织后（`ctod/common`、`ctod/platform/<windows|ios|android>`、`qml/common`、`qml/platform/windows`，Android 的 Java 代码移到 `ctod/platform/android/java`，`deploy.sh` 的 `android.add_src` 随之修改）：Windows 上 `pytest`、`qmllint` 和 `python main.py`（含托盘）已验证；Android 打包（buildozer 从新路径加入 Java 代码）和 iOS 打包**未验证**。
 - `./deploy.sh android --install` 已经在 Windows 的 Git Bash 里直接执行验证过：脚本转给 WSL2 构建 aarch64 debug APK（用 `~/venvs/ctod-android` 和 `~/wheels` 里的 wheel、跳过 pytest），再用 Windows 的 `adb.exe` 通过 `adb install -r` 装到真机，全程 exit 0（输出 `Success` / `Installed on <序列号>`）。`--arch x86_64`、`--release`、没有可用设备/未授权设备时的分支，以及 macOS 上的行为**未验证**。

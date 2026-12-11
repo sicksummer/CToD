@@ -317,6 +317,10 @@ Page {
             visible: page.calendarShown
             markers: page.todoModel.dueDays
             lunar: page.lunarCalendar
+            // Windows: the days grow with the window (readable when maximized) but take at most about
+            // half of the height, so the day's tasks stay visible. Phones keep the fixed size.
+            responsive: Qt.platform.os !== "android" && Qt.platform.os !== "ios"
+            heightBudget: page.height * 0.55
             Layout.fillWidth: true
             onPicked: function(date) { selectedDate = date }
             // Holding a day adds a todo on it: today or later, like "+" (any day in test mode).
@@ -342,23 +346,34 @@ Page {
             Layout.topMargin: 10
             Layout.bottomMargin: 4
 
-            Label {
-                objectName: "dayTitle"
-                text: dayCalendar.selectedDate.toLocaleDateString(Qt.locale(Qt.uiLanguage), Locale.LongFormat)
-                font.bold: true
-                color: "#8E8E93"
-                elide: Text.ElideRight
+            // The selected day (solar date), then the lunar date right after it; both on the left,
+            // with the buttons on the right.
+            Row {
                 Layout.fillWidth: true
-            }
-            // Always in Chinese, whatever the app language.
-            Label {
-                objectName: "dayLunar"
-                visible: text !== ""
-                text: page.lunarCalendar ? page.lunarCalendar.fullText(dayCalendar.selectedDate.getFullYear(),
-                                                                       dayCalendar.selectedDate.getMonth() + 1,
-                                                                       dayCalendar.selectedDate.getDate()) : ""
-                color: "#8E8E93"
-                font.pixelSize: 13
+                spacing: 8
+
+                Label {
+                    id: dayTitle
+                    objectName: "dayTitle"
+                    text: dayCalendar.selectedDate.toLocaleDateString(Qt.locale(Qt.uiLanguage), Locale.LongFormat)
+                    font.bold: true
+                    color: "#8E8E93"
+                    elide: Text.ElideRight
+                    // As wide as the text needs, but never squeezing the lunar date next to it.
+                    width: Math.max(0, Math.min(implicitWidth, parent.width
+                                               - (dayLunar.visible ? dayLunar.implicitWidth + parent.spacing : 0)))
+                }
+                // Always in Chinese, whatever the app language.
+                Label {
+                    id: dayLunar
+                    objectName: "dayLunar"
+                    visible: text !== ""
+                    text: page.lunarCalendar ? page.lunarCalendar.fullText(dayCalendar.selectedDate.getFullYear(),
+                                                                           dayCalendar.selectedDate.getMonth() + 1,
+                                                                           dayCalendar.selectedDate.getDate()) : ""
+                    color: "#8E8E93"
+                    font.pixelSize: 13
+                }
             }
             // Hides the day's completed todos (and shows them again): white on blue while hidden.
             ToolButton {
