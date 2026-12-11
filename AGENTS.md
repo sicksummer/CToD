@@ -4,7 +4,7 @@
 
 ## 1. 工作模式（先确定模式再动手）
 
-用户在请求里声明模式；**没有声明时按快速模式**。
+用户在请求里声明模式；**没有声明时按快速模式**。**模式和平台都只对当次请求有效**：某次请求声明了 full 模式或指定了平台，只在那一次生效；下一次请求没有重新声明，就回到快速模式、所有平台（common）。不要沿用上一次请求的模式或平台。
 
 **适用平台**：用户没有声明平台时，功能的变更**针对所有平台**（Windows / Android / iOS）：实现放在共用代码（`ctod/common/`、`qml/common/`），必须照顾到各平台的差异（如手机上全屏、没有鼠标悬停、没有托盘）。只有用户明确指定了平台（如“Windows 增加……”）时，才只在该平台实现：代码放 `ctod/platform/<平台>/`、`qml/platform/<平台>/`，其他平台的行为保持不变。验证方式不受影响，仍按第 4 节优先在 Windows 上验证。
 
@@ -73,11 +73,11 @@
 
 快速模式每次改动后在这里追加一条（功能、改动的文件、跳过了什么）；全流程模式补齐后删除对应条目（见第 1 节）。UI 全功能测试脚本还没有，第一次全流程模式创建它时要覆盖下面所有条目和已有的主要功能。
 
-- 移除列表视图/地址视图，地址条目移到 “••• → 更多 → 地址列表”（`qml/common/TodoListPage.qml`、`qml/common/Main.qml`、`main.py`）：UI 脚本检查项（启动即日期视图、打开/关闭地址列表、Esc 返回、地址列表里 “+” 新建地址条目、筛选只有未完成/拖延/日记）。
+- 移除列表视图/地址视图，地址条目移到 “••• → 地址列表”（`qml/common/TodoListPage.qml`、`qml/common/Main.qml`、`main.py`）：UI 脚本检查项（启动即日期视图、打开/关闭地址列表、Esc 返回、地址列表里 “+” 新建地址条目、筛选只有未完成/拖延/日记）。
 - 源码按 common / platform 重组、`todo` 改名为 `ctod`（全部源码、测试、`deploy.sh`、`pysidedeploy.spec`）：UI 脚本检查项（托盘从 `qml/platform/windows` 加载）；Android / iOS 打包未验证（只有用户要求真机验证时才做）。
 - Windows 主窗口大小记忆（`ctod/platform/windows/window_size.py`、`main.py`）：单元测试（`saved_size` 的读出/限制屏幕/最小值/格式错误，`WindowSizeKeeper` 只记普通状态的大小、退出时保存），放 `tests/platform/windows/`；UI 脚本检查项（改变大小后重启按该大小打开）。
 - 日期视图隐藏/显示日历按钮（`qml/common/TodoListPage.qml`、`qml/common/Icon.qml`）：UI 脚本检查项（点按钮隐藏日历、列表变高、再点恢复，中英文提示）。
-- 移除座右铭（`qml/common/TodoListPage.qml`、`qml/common/Main.qml`、`main.py`，删除 `ctod/common/prefs.py` 和 `tests/common/test_prefs.py`）：UI 脚本检查项（“更多”菜单里没有座右铭、日历紧贴标题栏）。
+- 移除座右铭（`qml/common/TodoListPage.qml`、`qml/common/Main.qml`、`main.py`，删除 `ctod/common/prefs.py` 和 `tests/common/test_prefs.py`）：UI 脚本检查项（“•••” 菜单里没有座右铭、日历紧贴标题栏）。
 - 日期视图取消按时间排序，恢复手工顺序和长按拖动（`main.py` 不再设 `dayFilter.byTime`，`qml/common/TodoListPage.qml` 的 `reorderable`）：`TodoFilterModel.byTime`（`ctod/common/model.py`）已无人使用，删掉这段代码和它的单元测试 `tests/common/test_model.py::test_date_view_orders_by_time`；UI 脚本检查项（日期视图按创建顺序排列、长按拖动排序并保存、改时间后位置不变、时间列仍显示开始/结束时间）。
 - 列表行展开/折叠（展开状态见下一行）、状态图标移到“创建于 …”左边且只读，折叠后有备注时显示备注图标（`qml/common/TodoDelegate.qml`、`qml/common/TodoListPage.qml`、`qml/common/Icon.qml`，删除 `qml/common/ReminderPopup.qml`）：`TodoListModel` 的 `NotesHtmlRole`（单行预览）已无界面使用（`AmapService.navigate` 已有入口：地址列表行右侧的导航箭头），决定是否删除，并同步 `tests/common/test_model.py`；UI 脚本检查项（展开/折叠、点行或点图标折叠、折叠时备注图标只在有备注时出现、图标不弹出菜单/窗口）。
 - 列表行按备注决定默认展开、单击切换并记住（`ctod/common/storage.py` 新增 `expanded` 列和 `set_expanded`，`ctod/common/model.py` 新增 `ExpandedRole` / `setExpanded`，`qml/common/TodoDelegate.qml` 的 `expanded` 改为模型角色 + `expandToggled` 信号，`qml/common/TodoListPage.qml` 接 `onExpandToggled`）：补单元测试（`expanded` 列的迁移与读写（NULL → 按备注）、`ExpandedRole` 的默认值、`setExpanded` 对锁定记录也生效且不改修改时间、`save`/`copyTo` 保留或重置该状态），放 `tests/common/`；UI 脚本检查项（没备注的行默认只显示标题、有备注的行默认展开、点行切换、重启后保持、日记/地址列表同样如此）。
@@ -92,3 +92,4 @@
 - 重复任务未完成时逐日顺延（`ctod/common/model.py`：`roll_repeats` 只处理已完成的每 N 天/每年任务并按 `period_anchor` 移到下一个周期日，`carry_over` 也顺延这些重复任务（副本带规则和周期起始日、原任务去掉重复），`_with_schedule` 在 `repeat_from` 中保留周期起始日）：**因行为改变而失败、未改的用例**：`tests/common/test_model.py::test_roll_repeats_missed_days_are_carried`、`tests/common/test_model.py::test_filter_by_day_hides_carried_in_list`、`tests/common/test_reminders.py::test_carried_over_days_are_not_reminded`（都期望 `roll_repeats` 给未完成的重复任务留“已顺延”副本，现在由 `carry_over` 完成，要改为先 `roll_repeats` 再 `carry_over` 并按新行为断言）；重复任务的 `missed_days` 不再累加（界面上已不用，见上面“拖延”条目）；补单元测试（`period_anchor`/`repeat_from` 的保留与重置、逐日顺延、周期日以顺延的副本为准、完成后按起始日移到下一个周期日、每年重复的 2 月 29 日）；UI 脚本检查项（同 PLAT.md 中的例子）。基线暂为 `162 passed / 7 failed`。
 - `./deploy.sh android --install`（`deploy.sh`、`.gitignore`、`ARCH.md` 的目录结构、`PLAT.md` 的打包段落与验证状态）：Windows Git Bash 里打包 + 装机的 aarch64 debug 流程已实际跑通；`--arch x86_64`、`--release`、macOS 宿主、`.deploy.local` 之外的自定义 adb 位置**未验证**（打包脚本本身没有单元测试 / UI 脚本覆盖，只有本次手工验证）。
 - 地址列表的导航箭头（`qml/common/TodoDelegate.qml` 的 `navigable` / `navigateRequested`、`qml/common/TodoListPage.qml` 的 `navigate()`、`ctod/common/amap.py` 的 `_open_maps` 支持 "navigate"/"show"/"search"、新增 `ctod/platform/ios/map_link.py` 和 `ctod/platform/__init__.py` 的 `map_app_opener()`）：补单元测试（`_open_maps` 在 iOS 上先试 App 再回退网页、`ios/map_link.py` 的 `app_url()`（`navi` / `viewMap` / `poi`、中文名与关键字的编码）、`open_in_app()` 在没有 rubicon 时返回 False），放 `tests/common/test_amap.py`；UI 脚本检查项（地址列表有位置的条目右侧显示导航箭头、没有位置的不显示、点击后打开地图链接、点击不折叠行）；Android / iOS 真机上的行为**未验证**（只有 Windows 上用记录链接的方式验证过）。
+- 日期视图的“显示/隐藏已完成”和“显示/隐藏日历”记忆（新增 `ctod/common/view_state.py` 的 `ViewState`，`main.py` 用保存的值初始化 `dayFilter.showCompleted` 并把 ViewState 传给 QML，`qml/common/Main.qml` 透传 `viewState`，`qml/common/TodoListPage.qml` 的 `calendarShown` / `showCompleted` 改从 `viewState` 读、`toggleCalendar()` / `toggleCompleted()` 写回）：补单元测试（`ViewState` 的两个开关默认开、改后写入 QSettings、重新创建时读回、QSettings 里存成字符串 `true`/`false` 时仍能读对），放 `tests/common/`；UI 脚本检查项（点“隐藏日历”“隐藏已完成”后重启，日历和已完成仍是隐藏的；再点回来重启，恢复显示）。

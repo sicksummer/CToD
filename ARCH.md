@@ -29,6 +29,7 @@ CToD/
 │   │   ├── location.py           # LocationService：定位权限、当前位置、反向地理编码（地图选点的定位按钮；地址查询由 ctod.platform.reverse_geocoder() 提供）
 │   │   ├── amap.py               # AmapService：高德 Web服务（搜索、逆地理编码、导航链接）、WGS-84 ↔ GCJ-02 坐标转换；navigate/openInMaps 在 Android 走 MapLinkActivity、iOS 走高德 App（ctod/platform/ios/map_link.py）、其他平台打开高德网页
 │   │   ├── i18n.py               # LanguageManager：选择语言、加载翻译、切换后实时刷新界面
+│   │   ├── view_state.py         # ViewState：日期视图的日历 / 已完成任务的显示开关，存在 QSettings 里
 │   │   ├── lunar.py              # 农历：农历日期、节气、节日（LunarCalendar 供日期视图使用）
 │   │   ├── lunar_data.py         # 1901–2100 农历月份与节气数据（由香港天文台对照表生成）
 │   │   └── translations_rc.py    # 由 i18n/translations.qrc 生成，内嵌 .qm 翻译（不要手动修改）
@@ -50,7 +51,7 @@ CToD/
 ├── qml/
 │   ├── common/                   # 三个平台共用的界面
 │   │   ├── Main.qml              # 主窗口：StackView 在主页、详细信息页和垃圾箱页之间切换；图片全屏查看；关闭时询问最小化/退出
-│   │   ├── TodoListPage.qml      # 主页：“•••” 菜单（只有“更多”）、日期视图（日历 + 日期标题行的“隐藏已完成”/隐藏日历按钮 + 当日任务 + 当天完成度）、地址列表 / 日记列表（••• → 更多 → 地址列表 / 日记列表，✕/返回键回到日期视图）、右下角 “+”
+│   │   ├── TodoListPage.qml      # 主页：“•••” 菜单（地址列表 / 日记列表 / 垃圾箱 / 高德 Key / 语言 / 关于直接列在菜单里，避免 Qt 把子菜单顶到 Android 状态栏下面）、日期视图（日历 + 日期标题行的“隐藏已完成”/隐藏日历按钮 + 当日任务 + 当天完成度）、地址列表 / 日记列表（••• → 地址列表 / 日记列表，✕/返回键回到日期视图）、右下角 “+”
 │   │   ├── TodoDelegate.qml      # 列表行：日期视图中左边的开始/结束时间列、完成圆点（日记是笔记本、地址是大头针、已顺延的记录是灰色垃圾箱图标）、“已顺延”标签（没有今天/之前/未来、拖延标签）、展开状态（`required property bool expanded`，来自 `ExpandedRole`：有备注默认展开、没备注只显示标题，单击切换并记住）：展开时显示全部备注 + 最下面一行只读的状态图标（只显示已设置的位置/重复/闹钟，均为蓝色）和创建/完成/修改时间，折叠时只剩标题（有备注时显示备注图标）、地址列表（`navigable`）在标题右侧显示可点的导航箭头（`navigateRequested` → `TodoListPage.navigate` → `amapService.navigate`，行内不再重复显示只读的位置图标）、左滑编辑/删除（往日已完成的为详情/复制/删除，已顺延的只有复制/删除）
 │   │   ├── TodoDetailPage.qml    # 详细信息页：✕ / ✓、标题、日记/地址开关（只有普通任务显示）、图文混排的备注、日期与时间（开始/结束；日记只有日期且可选任意一天，地址条目没有）、闹钟、重复、位置；输入法弹出时自动滚动
 │   │   ├── RepeatEditor.qml      # 重复类型和数值（详细信息页的“重复”栏）
@@ -92,6 +93,7 @@ CToD/
 - 选中的图片会复制到应用数据目录下的 `images/`，文件名随机生成；原文件可以移动或删除，不影响任务。
 - 从任务中移除图片、在垃圾箱中“全部清除”时，对应的图片文件会一并删除（删除到垃圾箱时保留）。
 - 粘贴的截图类图片先保存为数据目录下 `pasted/` 中的 PNG，保存任务时复制到 `images/`；`pasted/` 在每次启动时清空。
+- 日期视图的显示选项（是否显示日历 `view/calendarShown`、是否显示当天已完成的任务 `view/showCompleted`）保存在 QSettings（`ctod/common/view_state.py` 的 `ViewState`，Windows 上在注册表 `HKCU\Software\CToD\CToD\view`），`main.py` 启动时用保存的值初始化日期视图的筛选（`dayFilter.showCompleted`）。
 
 ## 地图服务（高德地图）
 

@@ -18,6 +18,12 @@ Page {
     required property var addressFilter
     // The diary entries, for the diary list.
     required property var diaryFilter
+    // What the date view shows (the calendar and the day's completed todos), remembered between
+    // runs (ViewState, QSettings); null when there is none, then the calendar is shown.
+    property var viewState: null
+    readonly property bool calendarShown: viewState ? viewState.calendarShown : true
+    // Whether the day's completed todos are shown (the filter follows viewState, see main.py).
+    readonly property bool showCompleted: viewState ? viewState.showCompleted : dayFilter.showCompleted
     required property var languageManager
     property var amapService: null
     // Chinese lunar dates in the date view (LunarCalendar); optional.
@@ -26,8 +32,6 @@ Page {
     property string subList: ""
     readonly property bool addressListShown: subList === "address"
     readonly property bool diaryListShown: subList === "diary"
-    // The date view's calendar; hidden with the button next to the day's title.
-    property bool calendarShown: true
     // {version, author} for the About dialog.
     property var appInfo: ({})
 
@@ -66,6 +70,19 @@ Page {
     function navigate(place) {
         if (place !== "" && amapService)
             amapService.navigate(place)
+    }
+
+    // The calendar and the day's completed todos: remembered for the next start (viewState).
+    function toggleCalendar() {
+        if (viewState)
+            viewState.calendarShown = !viewState.calendarShown
+    }
+
+    function toggleCompleted() {
+        if (viewState)
+            viewState.showCompleted = !viewState.showCompleted
+        else
+            dayFilter.showCompleted = !dayFilter.showCompleted
     }
 
     // code "" follows the system language.
@@ -132,78 +149,75 @@ Page {
             Menu {
                 id: moreMenu
                 x: moreButton.width - width
+                // Right under the button: the items are in this menu itself, not in a submenu, which
+                // Qt would center on its item and move to the window's top (under the phone's status
+                // bar) when it would stick out above.
                 y: moreButton.height
                 // Forget the item picked last time, so it is not highlighted again.
                 onAboutToShow: currentIndex = -1
 
+                MenuItem {
+                    objectName: "addressListItem"
+                    text: qsTr("Address list")
+                    onTriggered: page.subList = "address"
+                }
+                MenuItem {
+                    objectName: "diaryListItem"
+                    text: qsTr("Diary list")
+                    onTriggered: page.subList = "diary"
+                }
+                MenuItem {
+                    objectName: "trashItem"
+                    text: qsTr("Trash")
+                    onTriggered: page.trashRequested()
+                }
+                MenuItem {
+                    objectName: "amapKeyItem"
+                    text: qsTr("AMap key…")
+                    visible: page.amapService !== null
+                    height: visible ? implicitHeight : 0
+                    onTriggered: amapDialog.openDialog()
+                }
+
                 Menu {
-                    objectName: "moreSubMenu"
-                    title: qsTr("More")
+                    id: languageMenu
+                    objectName: "languageMenu"
+                    title: qsTr("Language")
                     onAboutToShow: currentIndex = -1
 
                     MenuItem {
-                        objectName: "addressListItem"
-                        text: qsTr("Address list")
-                        onTriggered: page.subList = "address"
-                    }
-                    MenuItem {
-                        objectName: "diaryListItem"
-                        text: qsTr("Diary list")
-                        onTriggered: page.subList = "diary"
-                    }
-                    MenuItem {
-                        objectName: "trashItem"
-                        text: qsTr("Trash")
-                        onTriggered: page.trashRequested()
-                    }
-                    MenuItem {
-                        objectName: "amapKeyItem"
-                        text: qsTr("AMap key…")
-                        visible: page.amapService !== null
-                        height: visible ? implicitHeight : 0
-                        onTriggered: amapDialog.openDialog()
+                        objectName: "language_system"
+                        text: qsTr("Follow system")
+                        checkable: true
+                        checked: page.languageManager.language === ""
+                        onTriggered: {
+                            // Clicking toggles `checked` and breaks the binding; restore it.
+                            checked = Qt.binding(() => page.languageManager.language === "")
+                            page.selectLanguage("")
+                        }
                     }
 
-                    Menu {
-                        id: languageMenu
-                        objectName: "languageMenu"
-                        title: qsTr("Language")
-                        onAboutToShow: currentIndex = -1
+                    Repeater {
+                        model: page.languageManager.languages
 
                         MenuItem {
-                            objectName: "language_system"
-                            text: qsTr("Follow system")
+                            id: languageItem
+                            required property var modelData
+                            objectName: "language_" + modelData.code
+                            text: modelData.name
                             checkable: true
-                            checked: page.languageManager.language === ""
+                            checked: page.languageManager.language === modelData.code
                             onTriggered: {
-                                // Clicking toggles `checked` and breaks the binding; restore it.
-                                checked = Qt.binding(() => page.languageManager.language === "")
-                                page.selectLanguage("")
-                            }
-                        }
-
-                        Repeater {
-                            model: page.languageManager.languages
-
-                            MenuItem {
-                                id: languageItem
-                                required property var modelData
-                                objectName: "language_" + modelData.code
-                                text: modelData.name
-                                checkable: true
-                                checked: page.languageManager.language === modelData.code
-                                onTriggered: {
-                                    checked = Qt.binding(() => page.languageManager.language === languageItem.modelData.code)
-                                    page.selectLanguage(modelData.code)
-                                }
+                                checked = Qt.binding(() => page.languageManager.language === languageItem.modelData.code)
+                                page.selectLanguage(modelData.code)
                             }
                         }
                     }
-                    MenuItem {
-                        objectName: "aboutItem"
-                        text: qsTr("About")
-                        onTriggered: aboutDialog.openDialog()
-                    }
+                }
+                MenuItem {
+                    objectName: "aboutItem"
+                    text: qsTr("About")
+                    onTriggered: aboutDialog.openDialog()
                 }
             }
         }
@@ -225,7 +239,7 @@ Page {
             showTime: ListView.view === dayList
             showDay: ListView.view === diaryList
             // Hiding completed todos drops a todo once it is completed.
-            hideWhenDone: ListView.view === dayList && !page.dayFilter.showCompleted
+            hideWhenDone: ListView.view === dayList && !page.showCompleted
             // The address list: the row's navigation button opens the address in the map app (or the
             // AMap web page in a browser).
             navigable: ListView.view === addressList
@@ -350,7 +364,7 @@ Page {
             ToolButton {
                 id: completedToggle
                 objectName: "hideCompletedToggle"
-                readonly property bool hiding: !page.dayFilter.showCompleted
+                readonly property bool hiding: !page.showCompleted
                 implicitWidth: 36
                 implicitHeight: 36
                 padding: 0
@@ -361,7 +375,7 @@ Page {
                 ToolTip.text: text
                 Layout.topMargin: -8
                 Layout.bottomMargin: -8
-                onClicked: page.dayFilter.showCompleted = hiding
+                onClicked: page.toggleCompleted()
 
                 contentItem: Item {
                     Rectangle {
@@ -394,7 +408,7 @@ Page {
                 ToolTip.text: text
                 Layout.topMargin: -8
                 Layout.bottomMargin: -8
-                onClicked: page.calendarShown = !page.calendarShown
+                onClicked: page.toggleCalendar()
 
                 contentItem: Item {
                     Icon {

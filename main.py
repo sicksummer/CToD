@@ -18,6 +18,7 @@ from ctod.common.model import TodoFilterModel, TodoListModel, TrashModel
 from ctod.common.notes import NotesEditor
 from ctod.common.reminders import ReminderScheduler
 from ctod.common.storage import TodoRepository
+from ctod.common.view_state import ViewState
 from ctod.platform import create_notifier, reverse_geocoder
 from ctod.platform.android.picker import ImagePicker
 from ctod.platform.windows.app_id import use_own_taskbar_button
@@ -92,15 +93,18 @@ def main() -> int:
     repo = TodoRepository(db_path)
     model = TodoListModel(repo, ImageStore(Path(db_path).parent / "images"))
     # Date view: the selected day's todos in the manual order, completed ones included unless
-    # filtered out.
+    # filtered out. Whether it shows the calendar and the completed todos is remembered.
+    view_state = ViewState(QSettings())
     day_filter = TodoFilterModel(model)
-    day_filter.showCompleted = True
+    day_filter.showCompleted = view_state.showCompleted
+    view_state.showCompletedChanged.connect(
+        lambda: setattr(day_filter, "showCompleted", view_state.showCompleted))
     # Diary entries are in the diary list instead.
     day_filter.hideDiary = True
-    # Address list (••• -> More): the address entries, which the date view does not show.
+    # Address list (•••): the address entries, which the date view does not show.
     address_filter = TodoFilterModel(model)
     address_filter.addressView = True
-    # Diary list (••• -> More): every diary entry, whatever its day.
+    # Diary list (•••): every diary entry, whatever its day.
     diary_filter = TodoFilterModel(model)
     diary_filter.diaryView = True
     trash = TrashModel(model, repo)
@@ -145,6 +149,7 @@ def main() -> int:
     engine.setInitialProperties(
         {"todoModel": model, "dayFilter": day_filter,
          "addressFilter": address_filter, "diaryFilter": diary_filter, "trashModel": trash,
+         "viewState": view_state,
          "languageManager": languages,
          "locationService": location, "imagePaster": image_paster, "notesEditor": notes_editor,
          "imagePicker": image_picker,

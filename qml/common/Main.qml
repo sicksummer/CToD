@@ -15,6 +15,8 @@ ApplicationWindow {
     required property var addressFilter
     // The diary list's todos (diary entries only).
     required property var diaryFilter
+    // What the date view shows (calendar, completed todos), remembered between runs (ViewState).
+    property var viewState: null
     required property var languageManager
     required property var notesEditor
     property var locationService: null
@@ -178,6 +180,7 @@ ApplicationWindow {
             dayFilter: root.dayFilter
             addressFilter: root.addressFilter
             diaryFilter: root.diaryFilter
+            viewState: root.viewState
             languageManager: root.languageManager
             amapService: root.amapService
             lunarCalendar: root.lunarCalendar
