@@ -207,12 +207,29 @@ SwipeDelegate {
     onClicked: {
         if (swipe.position !== 0)
             swipe.close()
-        else if (!onButton(doneButton))
+        else if (!onButton(doneButton) && onTitleLine(delegate, pressX, pressY))
             toggleExpanded()
     }
 
     function toggleExpanded() {
         delegate.expandToggled(!delegate.expanded)
+    }
+
+    // Copies the selected notes (or all of them) as plain text: inline images are left out and
+    // paragraph breaks become ordinary line breaks.
+    function copyNotes(all) {
+        const text = all ? notesText.getText(0, notesText.length) : notesText.selectedText
+        if (text === "")
+            return
+        plainClipboard.text = text.replace(/\uFFFC/g, "").replace(/[\u2028\u2029]/g, "\n")
+        plainClipboard.selectAll()
+        plainClipboard.copy()
+    }
+
+    // Only a click on the title line shows or hides the notes (the notes themselves are for
+    // reading and selecting); a collapsed row is all title line.
+    function onTitleLine(item, x, y) {
+        return !expanded || titleRow.mapFromItem(item, x, y).y <= titleRow.height
     }
 
     // A disabled completion circle (a carried-over day, a locked todo) lets clicks through to the
@@ -521,7 +538,8 @@ SwipeDelegate {
                         return
                     if (delegate.swipe.position !== 0) {
                         delegate.swipe.close()
-                    } else if (!delegate.onButton(doneButton)) {
+                    } else if (!delegate.onButton(doneButton)
+                               && delegate.onTitleLine(dragArea, pressX, pressY)) {
                         delegate.toggleExpanded()
                     }
                 }
@@ -533,6 +551,8 @@ SwipeDelegate {
                 spacing: 2
 
                 RowLayout {
+                    id: titleRow
+                    objectName: "titleRow"
                     spacing: 8
                     Layout.fillWidth: true
                     Layout.minimumHeight: 32
@@ -591,19 +611,34 @@ SwipeDelegate {
                     }
                 }
 
-                Label {
-                    id: notesLabel
-                    objectName: "notesLabel"
+                // Read-only, but the text can be selected and copied (Ctrl+C; right click or long
+                // press: Copy / Copy all). It takes its own presses, so clicking it does not hide it,
+                // and the row is swiped or dragged by its title line.
+                TextEdit {
+                    id: notesText
+                    objectName: "notesText"
                     visible: delegate.expanded && delegate.notes !== ""
+                    readOnly: true
+                    selectByMouse: true
+                    // Kept while the Copy menu takes the focus; cleared when something else does.
+                    persistentSelection: true
+                    onActiveFocusChanged: if (!activeFocus && !notesMenu.visible) deselect()
                     // RichText (pre-wrap) keeps tabs and indentation.
                     text: delegate.notesRich
-                    textFormat: Text.RichText
-                    linkColor: "#007AFF"
+                    textFormat: TextEdit.RichText
                     color: "#8E8E93"
+                    selectionColor: "#B3D4FF"
+                    selectedTextColor: "#1C1C1E"
                     font.pixelSize: 13
-                    wrapMode: Text.Wrap
+                    wrapMode: TextEdit.Wrap
                     Layout.fillWidth: true
                     Layout.bottomMargin: 4
+                    Keys.onPressed: function(event) {
+                        if (event.matches(StandardKey.Copy)) {
+                            delegate.copyNotes(false)
+                            event.accepted = true
+                        }
+                    }
                     onLinkActivated: function(link) {
                         // Inline images link to "ctod-image:<index>" (see notes_rich_text).
                         if (link.startsWith("ctod-image:"))
@@ -613,8 +648,41 @@ SwipeDelegate {
                     }
 
                     HoverHandler {
-                        cursorShape: notesLabel.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        cursorShape: notesText.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
                     }
+                    TapHandler {
+                        acceptedButtons: Qt.RightButton
+                        onTapped: function(eventPoint) { notesMenu.popup(notesText, eventPoint.position) }
+                    }
+                    TapHandler {
+                        acceptedDevices: PointerDevice.TouchScreen
+                        longPressThreshold: 0.5
+                        onLongPressed: notesMenu.popup(notesText, point.position)
+                    }
+
+                    QQC.Menu {
+                        id: notesMenu
+                        objectName: "notesMenu"
+
+                        QQC.MenuItem {
+                            objectName: "notesCopyItem"
+                            text: qsTr("Copy")
+                            enabled: notesText.selectedText !== ""
+                            onTriggered: delegate.copyNotes(false)
+                        }
+                        QQC.MenuItem {
+                            objectName: "notesCopyAllItem"
+                            text: qsTr("Copy all")
+                            onTriggered: delegate.copyNotes(true)
+                        }
+                    }
+                }
+
+                // Copies go through here as plain text (no image placeholders, see copyNotes).
+                TextEdit {
+                    id: plainClipboard
+                    visible: false
+                    textFormat: TextEdit.PlainText
                 }
 
                 // Expanded, at the bottom: the status icons (location, repeat, alarm; for information

@@ -42,7 +42,7 @@ _TRAILING_PUNCTUATION = ".,;:!?)'"
 # Link target of an inline image in the expanded notes; followed by the image's index.
 IMAGE_LINK = "ctod-image:"
 PREVIEW_IMAGE_HEIGHT = 18
-# Pixel size of the notes in a list row (TodoDelegate's notesLabel); large and small text scale it.
+# Pixel size of the notes in a list row (TodoDelegate's notesText); large and small text scale it.
 ROW_NOTES_PX = 13
 
 # (url, width, height) of an image shown inline in notes.
