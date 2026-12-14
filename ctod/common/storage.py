@@ -51,7 +51,9 @@ class Todo:
     # Whether the row shows its notes in the list: True shown, False collapsed, None not chosen yet
     # (then the row shows its notes only when it has some).
     expanded: Optional[bool] = None
-
+    # Text sizes and links in the notes: JSON runs over the notes text (see notes.parse_format);
+    # "" for plain notes.
+    notes_format: str = ""
     @property
     def plain(self) -> bool:
         """A diary or address entry: a record rather than a task, so it has no alarm, repeat rule
@@ -62,7 +64,7 @@ class Todo:
 _COLUMNS = ("id, title, notes, created_at, done, due_date, due_time, urgent, location, images, repeat,"
             " done_date, deleted_at, priority, missed_days, carried, last_alarm, done_at, reopened_at,"
             " repeat_unit, repeat_every, repeat_from, repeat_at, diary, address, sort_index, start_time,"
-            " end_time, modified_at, expanded")
+            " end_time, modified_at, expanded, notes_format")
 
 # Columns added after the first release, with their definitions for ALTER TABLE.
 _ADDED_COLUMNS = {
@@ -92,6 +94,7 @@ _ADDED_COLUMNS = {
     "end_time": "TEXT",
     "modified_at": "TEXT",
     "expanded": "INTEGER",
+    "notes_format": "TEXT NOT NULL DEFAULT ''",
 }
 
 PRIORITY_LOW, PRIORITY_NORMAL, PRIORITY_URGENT = 0, 1, 2
@@ -230,6 +233,7 @@ class TodoRepository:
             end_time=row["end_time"],
             modified_at=row["modified_at"],
             expanded=None if row["expanded"] is None else bool(row["expanded"]),
+            notes_format=row["notes_format"] or "",
         )
 
     def list(self) -> List[Todo]:
@@ -274,6 +278,7 @@ class TodoRepository:
         address: bool = False,
         start_time: Optional[str] = None,
         end_time: Optional[str] = None,
+        notes_format: str = "",
     ) -> Todo:
         title = self._clean_title(title)
         due_date, due_time = self._clean_due(due_date, due_time)
@@ -290,13 +295,13 @@ class TodoRepository:
         cur = self._conn.execute(
             "INSERT INTO todos (title, notes, created_at, due_date, due_time, urgent, location,"
             " images, repeat, priority, missed_days, carried, last_alarm, repeat_unit, repeat_every,"
-            " repeat_from, repeat_at, diary, address, sort_index, start_time, end_time)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " repeat_from, repeat_at, diary, address, sort_index, start_time, end_time, notes_format)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (title, notes or "", created_at, due_date, due_time, 1 if urgent else 0,
              location or "", json.dumps(list(images)), 1 if repeat else 0,
              self._clean_priority(priority), max(0, int(missed_days)), 1 if carried else 0, due_time,
              repeat_unit, repeat_every, repeat_from, repeat_at, 1 if diary else 0, 1 if address else 0,
-             sort_index, start_time, end_time),
+             sort_index, start_time, end_time, notes_format or ""),
         )
         self._conn.commit()
         return self.get(cur.lastrowid)
@@ -327,7 +332,9 @@ class TodoRepository:
         address: bool = False,
         start_time: Optional[str] = None,
         end_time: Optional[str] = None,
+        notes_format: Optional[str] = None,
     ) -> bool:
+        """notes_format None keeps the stored one (e.g. a change that does not touch the notes)."""
         title = self._clean_title(title)
         # An address entry keeps its type: it cannot be turned back into a task (see Todo.address).
         row = self._conn.execute("SELECT address FROM todos WHERE id = ?", (todo_id,)).fetchone()
@@ -343,12 +350,12 @@ class TodoRepository:
             "UPDATE todos SET title = ?, notes = ?, due_date = ?, due_time = ?, urgent = ?,"
             " location = ?, images = ?, repeat = ?, priority = ?, last_alarm = COALESCE(?, last_alarm),"
             " repeat_unit = ?, repeat_every = ?, repeat_from = ?, repeat_at = ?, diary = ?, address = ?,"
-            " start_time = ?, end_time = ?"
+            " start_time = ?, end_time = ?, notes_format = COALESCE(?, notes_format)"
             " WHERE id = ?",
             (title, notes or "", due_date, due_time, 1 if urgent else 0, location or "",
              json.dumps(list(images)), 1 if repeat else 0, self._clean_priority(priority), due_time,
              repeat_unit, repeat_every, repeat_from, repeat_at, 1 if diary else 0, 1 if address else 0,
-             start_time, end_time, todo_id),
+             start_time, end_time, notes_format, todo_id),
         )
         if diary or address:
             # A diary or address entry cannot be completed and keeps no alarm.

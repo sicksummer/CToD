@@ -17,12 +17,21 @@ from PySide6.QtCore import (
 )
 
 from .images import ImageStore
-from .notes import OBJECT, align_notes, display_size, drop_markers
+from .notes import (
+    LINK_COLOR,
+    OBJECT,
+    SIZE_RATIOS,
+    align_notes,
+    display_size,
+    drop_format_markers,
+    drop_markers,
+    segments,
+)
 from .storage import PRIORITY_NORMAL, REPEAT_LIMITS, Todo, TodoRepository
 
 # Keys used by QML for a todo's editable fields (see get()/save()).
-_FIELDS = ("title", "notes", "dueDate", "dueTime", "urgent", "repeat", "repeatUnit", "repeatEvery", "priority",
-           "location", "images", "diary", "address", "startTime", "endTime")
+_FIELDS = ("title", "notes", "notesFormat", "dueDate", "dueTime", "urgent", "repeat", "repeatUnit",
+           "repeatEvery", "priority", "location", "images", "diary", "address", "startTime", "endTime")
 # Repeat units that run on a fixed schedule within the day (see TodoListModel.roll_repeats).
 SHORT_UNITS = ("minute", "hour")
 _STAMP = "%Y-%m-%d %H:%M"
@@ -33,6 +42,8 @@ _TRAILING_PUNCTUATION = ".,;:!?)'"
 # Link target of an inline image in the expanded notes; followed by the image's index.
 IMAGE_LINK = "ctod-image:"
 PREVIEW_IMAGE_HEIGHT = 18
+# Pixel size of the notes in a list row (TodoDelegate's notesLabel); large and small text scale it.
+ROW_NOTES_PX = 13
 
 # (url, width, height) of an image shown inline in notes.
 InlineImage = Tuple[str, int, int]
@@ -73,14 +84,39 @@ def linkify(text: str, images: Sequence[InlineImage] = ()) -> str:
     return _with_images(text, images, "", tag).replace("\n", "<br>")
 
 
-def notes_rich_text(text: str, images: Sequence[InlineImage] = ()) -> str:
+def notes_rich_text(text: str, images: Sequence[InlineImage] = (), fmt: str = "",
+                    base_px: int = ROW_NOTES_PX) -> str:
     """Notes as RichText that keeps tabs, indentation and line breaks exactly as typed, with the
-    images inline where they are in the text (each linked to IMAGE_LINK + index)."""
+    images inline where they are in the text (each linked to IMAGE_LINK + index), and the text
+    sizes and links of fmt (see notes.parse_format)."""
     def tag(i, url, width, height):
         return (f'<a href="{IMAGE_LINK}{i}"><img src="{html.escape(url, quote=True)}" '
                 f'width="{width}" height="{height}"></a>')
-    body = _with_images(text, images, "color:#007AFF;", tag)
-    return f'<div style="white-space:pre-wrap;">{body}</div>'
+    link_style = f"color:{LINK_COLOR};"
+    if not fmt:
+        body = _with_images(text, images, link_style, tag)
+        return f'<div style="white-space:pre-wrap;">{body}</div>'
+    text = align_notes(text, len(images))
+    out = []
+    image = 0
+    for start, end, size, href in segments(text, fmt):
+        parts = text[start:end].split(OBJECT)
+        pieces = []
+        for i, part in enumerate(parts):
+            if part and href:
+                pieces.append(f'<a href="{html.escape(href, quote=True)}" '
+                              f'style="{link_style}text-decoration:underline;">{html.escape(part)}</a>')
+            elif part:
+                pieces.append(_linkify(part, link_style))
+            if i < len(parts) - 1:
+                if image < len(images):
+                    pieces.append(tag(image, *images[image]))
+                image += 1
+        piece = "".join(pieces)
+        if size:
+            piece = f'<span style="font-size:{round(base_px * SIZE_RATIOS[size])}px;">{piece}</span>'
+        out.append(piece)
+    return f'<div style="white-space:pre-wrap;">{"".join(out)}</div>'
 
 
 def start_time(todo: Todo) -> str:
@@ -282,7 +318,7 @@ class TodoListModel(QAbstractListModel):
         if role == self.ImagesRole:
             return self._image_urls(item)
         if role == self.NotesRichRole:
-            return notes_rich_text(item.notes, self._inline_images(item))
+            return notes_rich_text(item.notes, self._inline_images(item), item.notes_format)
         if role == self.RepeatRole:
             return item.repeat
         if role == self.PriorityRole:
@@ -441,6 +477,8 @@ class TodoListModel(QAbstractListModel):
         return {
             "title": t.title,
             "notes": align_notes(t.notes, len(t.images)),
+            # Text sizes and links in the notes (see notes.parse_format).
+            "notesFormat": t.notes_format,
             "dueDate": t.due_date or "",
             "dueTime": t.due_time or "",
             "urgent": t.urgent,
@@ -495,6 +533,9 @@ class TodoListModel(QAbstractListModel):
         old_images = old.images if old else []
         names, imported, failed = self._store_images(values["images"])
         notes = align_notes(drop_markers(values["notes"] or "", failed), len(names))
+        # Without a format (callers that do not know it) the stored one is kept.
+        notes_format = (None if values["notesFormat"] is None
+                        else drop_format_markers(values["notes"] or "", values["notesFormat"] or "", failed))
         fields = {
             "due_date": values["dueDate"] or None,
             "due_time": values["dueTime"] or None,
@@ -520,10 +561,10 @@ class TodoListModel(QAbstractListModel):
             self._delete_images(imported)
             return -1
         if todo_id < 0:
-            todo = self.add(values["title"] or "", notes, **fields)
+            todo = self.add(values["title"] or "", notes, notes_format=notes_format or "", **fields)
             saved_id = todo.id if todo else -1
         else:
-            ok = self.update(todo_id, values["title"] or "", notes, **fields)
+            ok = self.update(todo_id, values["title"] or "", notes, notes_format=notes_format, **fields)
             saved_id = todo_id if ok else -1
             if ok:
                 self._mark_modified(old)
@@ -689,11 +730,12 @@ class TodoListModel(QAbstractListModel):
             due_time = None
         names, failed = self._copy_images(t)
         notes = drop_markers(align_notes(t.notes, len(t.images)), failed)
+        notes_format = drop_format_markers(align_notes(t.notes, len(t.images)), t.notes_format, failed)
         fields = self._with_schedule(None, dict(
             due_date=day, due_time=due_time, urgent=t.urgent, location=t.location, images=names,
             repeat=t.repeat, priority=t.priority, repeat_unit=t.repeat_unit, repeat_every=t.repeat_every,
             diary=t.diary, address=t.address, start_time=t.start_time, end_time=t.end_time))
-        copy = self.add(t.title, notes, **fields)
+        copy = self.add(t.title, notes, notes_format=notes_format, **fields)
         if copy is None:
             self._delete_images(names)
             return -1
@@ -852,13 +894,16 @@ class TodoListModel(QAbstractListModel):
                 continue
             names, failed = self._copy_images(item)
             notes = drop_markers(align_notes(item.notes, len(item.images)), failed)
+            notes_format = drop_format_markers(align_notes(item.notes, len(item.images)),
+                                               item.notes_format, failed)
             repeat = {}
             if item.repeat:
                 repeat = dict(repeat=True, repeat_unit=item.repeat_unit, repeat_every=item.repeat_every,
                               repeat_from=f"{period_anchor(item)} 00:00")
             copy = self.add(item.title, notes, due_date=today_text, due_time=item.due_time,
                             urgent=item.urgent, location=item.location, images=names,
-                            priority=item.priority, missed_days=item.missed_days, **repeat)
+                            priority=item.priority, missed_days=item.missed_days,
+                            notes_format=notes_format, **repeat)
             if copy is None:
                 self._delete_images(names)
                 continue
@@ -886,6 +931,8 @@ class TodoListModel(QAbstractListModel):
                         urgent=item.urgent, location=item.location, images=names,
                         priority=item.priority, missed_days=item.missed_days, carried=not done,
                         diary=item.diary, address=item.address,
+                        notes_format=drop_format_markers(align_notes(item.notes, len(item.images)),
+                                                         item.notes_format, failed),
                         # The day keeps its time slot (also without a chosen time).
                         start_time=start_time(item), end_time=item.end_time or start_time(item))
         if copy is None:

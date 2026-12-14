@@ -37,7 +37,18 @@ Page {
     // Both are read back from the notes editor whenever it changes.
     property string notesText: ""
     property var images: []  // image URLs: stored attachments or newly picked files
+    // Text sizes and links in the notes (JSON runs over notesText, see ctod/common/notes.py).
+    property string notesFormat: ""
     property bool notesLoaded: false
+    // Changes whenever the notes are read back, so cursorFormat follows format-only changes.
+    property int notesRevision: 0
+    // The size and link at the notes cursor (or the selection), for the notes toolbar.
+    readonly property var cursorFormat: {
+        notesRevision
+        return notesLoaded
+            ? notesEditor.formatAt(notesArea.textDocument, notesArea.selectionStart, notesArea.selectionEnd)
+            : { size: "", href: "", linkStart: 0, linkEnd: 0 }
+    }
     // Where "+" inserts images: the notes cursor if the notes have focus, else the end.
     property int imageInsertPosition: -1
     // The todo's day: today for new todos (or the day picked in the date view); changed in the
@@ -174,6 +185,7 @@ Page {
         return {
             title: titleText.trim(),
             notes: notesText,
+            notesFormat: notesFormat,
             dueDate: hasDate ? isoDate(selectedDate) : "",
             dueTime: hasDate && hasTime && !plain ? pad(hour) + ":" + pad(minute) : "",
             urgent: false,
@@ -196,6 +208,32 @@ Page {
         const c = notesEditor.content(notesArea.textDocument)
         notesText = c.notes
         images = c.images
+        notesFormat = notesEditor.format(notesArea.textDocument)
+        notesRevision++
+    }
+
+    // Text size of the selected notes text, or of the cursor's line: "small", "" or "large".
+    function setNotesSize(size) {
+        notesEditor.setSize(notesArea.textDocument, notesArea.selectionStart, notesArea.selectionEnd, size)
+        syncNotes()
+    }
+
+    // Link the notes text between start and end to url ("" removes the link).
+    function setNotesLink(start, end, url) {
+        notesEditor.setLink(notesArea.textDocument, start, end, url)
+        syncNotes()
+        notesArea.forceActiveFocus()
+        notesArea.cursorPosition = end
+    }
+
+    // Types text (a number emoji) at the notes cursor, replacing the selection.
+    function insertNotesText(text) {
+        const start = notesArea.selectionStart
+        if (notesArea.selectionEnd > start)
+            notesArea.remove(start, notesArea.selectionEnd)
+        notesArea.insert(start, text)
+        notesArea.forceActiveFocus()
+        notesArea.cursorPosition = start + text.length
     }
 
     // Inserts images into the notes text, replacing the text between start and end.
@@ -225,7 +263,7 @@ Page {
         if (todoId >= 0) {
             const t = todoModel.get(todoId)
             titleText = t.title
-            notesEditor.load(notesArea.textDocument, t.notes, t.images)
+            notesEditor.load(notesArea.textDocument, t.notes, t.images, t.notesFormat)
             hasDate = t.dueDate !== ""
             if (hasDate)
                 selectedDate = new Date(t.dueDate + "T00:00:00")
@@ -265,17 +303,21 @@ Page {
         initialData = currentData()
     }
 
+    // Undoing a size or link changes no text, so the notes are read back once more first.
     function save() {
+        syncNotes()
         if (canSave && todoModel.save(todoId, currentData()) >= 0)
             closeRequested()
     }
 
     function saveIfValid() {
+        syncNotes()
         if (dirty && canSave)
             todoModel.save(todoId, currentData())
     }
 
     function cancel() {
+        syncNotes()
         const picker = mapPickerLoader.item as MapPicker
         if (picker && picker.opened)
             picker.close()
@@ -414,6 +456,25 @@ Page {
         Layout.leftMargin: 16
         implicitHeight: 1
         color: "#E5E5EA"
+    }
+
+    // A button of the notes toolbar: it leaves the focus (and the selection) in the notes.
+    component NotesToolButton: AbstractButton {
+        id: notesToolButton
+        property string tip: ""
+        focusPolicy: Qt.NoFocus
+        implicitWidth: 36
+        implicitHeight: 32
+        opacity: enabled ? 1 : 0.35
+
+        QQC.ToolTip.visible: hovered && tip !== ""
+        QQC.ToolTip.text: tip
+        QQC.ToolTip.delay: 500
+
+        background: Rectangle {
+            radius: 6
+            color: notesToolButton.checked ? "#E1EDFF" : notesToolButton.down ? "#E5E5EA" : "transparent"
+        }
     }
 
     component SectionHeader: Label {
@@ -642,6 +703,139 @@ Page {
                     text: qsTr("Notes")
                 }
                 Card {
+                    // While editing: the text size (small for comments, normal, large for
+                    // headings; without a selection, of the cursor's line), a link on the selected
+                    // text, and the number emoji 0️⃣–9️⃣.
+                    RowLayout {
+                        id: notesToolbar
+                        objectName: "notesToolbar"
+                        visible: !page.readOnly
+                        spacing: 2
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 8
+                        Layout.rightMargin: 8
+                        Layout.topMargin: 6
+
+                        Repeater {
+                            model: [
+                                { size: "small", pixels: 11, tip: QT_TR_NOOP("Small text (comments)") },
+                                { size: "", pixels: 14, tip: QT_TR_NOOP("Normal text") },
+                                { size: "large", pixels: 19, tip: QT_TR_NOOP("Large text (headings)") }
+                            ]
+
+                            NotesToolButton {
+                                id: sizeButton
+                                required property var modelData
+                                objectName: "notesSize_" + (modelData.size || "normal")
+                                tip: qsTr(modelData.tip)
+                                checked: page.cursorFormat.size === modelData.size
+                                onClicked: page.setNotesSize(modelData.size)
+
+                                contentItem: Label {
+                                    text: "A"
+                                    font.pixelSize: sizeButton.modelData.pixels
+                                    font.bold: sizeButton.checked
+                                    color: sizeButton.checked ? "#007AFF" : "#3C3C43"
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            implicitWidth: 1
+                            implicitHeight: 20
+                            color: "#E5E5EA"
+                            Layout.leftMargin: 4
+                            Layout.rightMargin: 4
+                        }
+
+                        NotesToolButton {
+                            id: linkButton
+                            objectName: "notesLinkButton"
+                            tip: qsTr("Link (select text first; Ctrl+click a link to open it)")
+                            enabled: notesArea.selectionEnd > notesArea.selectionStart || page.cursorFormat.href !== ""
+                            checked: page.cursorFormat.href !== ""
+                            onClicked: linkDialog.openFor()
+
+                            contentItem: Item {
+                                Icon {
+                                    anchors.centerIn: parent
+                                    name: "link"
+                                    size: 22
+                                    color: linkButton.checked ? "#007AFF" : "#3C3C43"
+                                }
+                            }
+                        }
+
+                        NotesToolButton {
+                            id: numbersButton
+                            objectName: "notesNumbersButton"
+                            tip: qsTr("Insert a number")
+                            checked: numbersPopup.opened
+                            onClicked: numbersPopup.opened ? numbersPopup.close() : numbersPopup.open()
+
+                            contentItem: Label {
+                                text: "1\uFE0F\u20E3"
+                                font.pixelSize: 18
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+
+                            // 0️⃣ ... 9️⃣, typed at the notes cursor.
+                            QQC.Popup {
+                                id: numbersPopup
+                                objectName: "notesNumbersPopup"
+                                y: numbersButton.height + 4
+                                padding: 6
+                                background: Rectangle {
+                                    radius: 10
+                                    color: "white"
+                                    border.color: "#E5E5EA"
+                                }
+
+                                contentItem: Grid {
+                                    columns: 5
+                                    spacing: 2
+
+                                    Repeater {
+                                        model: 10
+
+                                        NotesToolButton {
+                                            id: numberButton
+                                            required property int index
+                                            readonly property string keycap: index + "\uFE0F\u20E3"
+                                            objectName: "notesNumber_" + index
+                                            implicitWidth: 40
+                                            implicitHeight: 40
+                                            onClicked: {
+                                                numbersPopup.close()
+                                                page.insertNotesText(keycap)
+                                            }
+
+                                            contentItem: Label {
+                                                text: numberButton.keycap
+                                                font.pixelSize: 22
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    Separator {
+                        visible: notesToolbar.visible
+                        Layout.topMargin: 6
+                        Layout.rightMargin: 16
+                    }
+
                     TextArea {
                         id: notesArea
                         objectName: "notesArea"
@@ -663,15 +857,31 @@ Page {
                                 event.accepted = true
                         }
 
-                        // Tapping an inline image shows it full size.
+                        // Tapping an inline image shows it full size; a link opens with Ctrl+click
+                        // while editing (a plain click places the cursor), with a tap when read-only.
                         TapHandler {
+                            id: notesTap
                             onTapped: function(eventPoint) {
-                                const url = page.notesEditor.imageAt(notesArea.textDocument,
-                                                                     eventPoint.position.x - notesArea.leftPadding,
-                                                                     eventPoint.position.y - notesArea.topPadding)
-                                if (url !== "")
+                                const x = eventPoint.position.x - notesArea.leftPadding
+                                const y = eventPoint.position.y - notesArea.topPadding
+                                const url = page.notesEditor.imageAt(notesArea.textDocument, x, y)
+                                if (url !== "") {
                                     page.imageRequested(url)
+                                    return
+                                }
+                                const link = page.notesEditor.linkAt(notesArea.textDocument, x, y)
+                                if (link !== "" && (page.readOnly || (notesTap.point.modifiers & Qt.ControlModifier)))
+                                    Qt.openUrlExternally(link)
                             }
+                        }
+
+                        HoverHandler {
+                            id: notesHover
+                            readonly property bool overLink: page.notesEditor.linkAt(
+                                notesArea.textDocument, point.position.x - notesArea.leftPadding,
+                                point.position.y - notesArea.topPadding) !== ""
+                            cursorShape: overLink && (page.readOnly || (point.modifiers & Qt.ControlModifier))
+                                         ? Qt.PointingHandCursor : Qt.IBeamCursor
                         }
 
                         Label {
@@ -1008,6 +1218,88 @@ Page {
 
         function onPicked(files) {
             page.addImages(files)
+        }
+    }
+
+    // Adds, changes, opens or removes the link of the selected notes text (or the link at the
+    // cursor). The range is taken when it opens: the notes lose their selection meanwhile.
+    Dialog {
+        id: linkDialog
+        objectName: "linkDialog"
+        property int start: 0
+        property int end: 0
+        property string current: ""
+        anchors.centerIn: parent
+        width: Math.max(240, Math.min(page.width - 32, 400))
+        modal: true
+        title: current !== "" ? qsTr("Edit link") : qsTr("Add link")
+        onOpened: urlField.forceActiveFocus()
+        onAccepted: page.setNotesLink(start, end, urlField.text)
+
+        function openFor() {
+            const f = page.cursorFormat
+            if (notesArea.selectionEnd > notesArea.selectionStart) {
+                start = notesArea.selectionStart
+                end = notesArea.selectionEnd
+            } else {
+                start = f.linkStart
+                end = f.linkEnd
+            }
+            current = f.href
+            urlField.text = f.href
+            open()
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+
+            TextField {
+                id: urlField
+                objectName: "linkUrlField"
+                placeholderText: "https://"
+                inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
+                selectByMouse: true
+                Layout.fillWidth: true
+                onAccepted: if (text.trim() !== "") linkDialog.accept()
+            }
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                objectName: "linkOpenButton"
+                visible: linkDialog.current !== ""
+                text: qsTr("Open")
+                flat: true
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    linkDialog.close()
+                    Qt.openUrlExternally(linkDialog.current)
+                }
+            }
+            Button {
+                objectName: "linkRemoveButton"
+                visible: linkDialog.current !== ""
+                text: qsTr("Remove")
+                flat: true
+                Material.foreground: "#FF3B30"
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    linkDialog.close()
+                    page.setNotesLink(linkDialog.start, linkDialog.end, "")
+                }
+            }
+            Button {
+                text: qsTr("Cancel")
+                flat: true
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                objectName: "linkOkButton"
+                text: qsTr("OK")
+                flat: true
+                enabled: urlField.text.trim() !== ""
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
         }
     }
 
