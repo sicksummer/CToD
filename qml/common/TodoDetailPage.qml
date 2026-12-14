@@ -853,8 +853,14 @@ Page {
                         Layout.fillWidth: true
                         Layout.minimumHeight: 72
                         Keys.onPressed: function(event) {
-                            if (event.matches(StandardKey.Paste) && page.pasteImages())
+                            if (event.matches(StandardKey.Paste) && page.pasteImages()) {
                                 event.accepted = true
+                            } else if (Qt.platform.os === "windows" && event.key === Qt.Key_Tab
+                                       && event.modifiers === Qt.NoModifier && !notesArea.readOnly) {
+                                // Windows: Tab types 4 spaces (replacing the selection), not a tab.
+                                page.insertNotesText("    ")
+                                event.accepted = true
+                            }
                         }
 
                         // Tapping an inline image shows it full size; a link opens with Ctrl+click
