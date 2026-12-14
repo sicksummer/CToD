@@ -236,6 +236,18 @@ ColumnLayout {
             implicitWidth: calendar.cellSize
             implicitHeight: calendar.cellHeight
 
+            // A light gray line between the weeks, in the middle of the gap above every row but the
+            // first; it runs on through the gaps between the days, so each row's line is continuous.
+            Rectangle {
+                objectName: "weekSeparator"
+                readonly property int column: dayCell.model.index % 7
+                visible: dayCell.model.index >= 7
+                x: column === 0 ? 0 : -grid.spacing / 2
+                y: -Math.round(grid.spacing / 2) - 1
+                width: dayCell.width + (column === 0 || column === 6 ? grid.spacing / 2 : grid.spacing)
+                height: 1
+                color: "#E5E5EA"
+            }
             Rectangle {
                 id: dayCircle
                 anchors.horizontalCenter: parent.horizontalCenter
