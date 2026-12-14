@@ -29,25 +29,38 @@ ColumnLayout {
     readonly property real sideMargin: 8
     // Space a day needs below its number: the lunar date and the dot.
     readonly property real rowExtra: (lunar ? 8 : 0) + (markers ? 6 : 0)
-    readonly property real cellHeight: cellSize + rowExtra
+    // The gap between the weeks, where their separator line runs.
+    readonly property real rowGap: grid.spacing
+    readonly property real circleRatio: lunar ? 1.1 : 0.9
+    // A day is as tall as its contents: with markers, the circle at the top and the dot below it
+    // (kept inside the day, clear of the line between the weeks); otherwise the size plus room for
+    // the lunar date.
+    readonly property real cellHeight: markers
+        ? Math.max(cellSize + rowExtra,
+                   Math.ceil(1 + circleSize + markerGap + markerSize + 2))
+        : cellSize + rowExtra
     // The month row and the weekday row above the days.
     readonly property real headerHeight: 44 + 18 + 2 * spacing
     readonly property real cellSize: {
         if (!responsive)
             return 38
         let size = (width - 2 * sideMargin) / 7
-        if (heightBudget > 0)
-            size = Math.min(size, (heightBudget - headerHeight) / 6 - rowExtra)
+        if (heightBudget > 0) {
+            // The tallest size whose six weeks (see cellHeight) fit into the budget.
+            const room = (heightBudget - headerHeight - 5 * rowGap) / 6
+            size = Math.min(size, markers ? (room - 4) / (circleRatio + 0.21) : room - rowExtra)
+        }
         return Math.max(34, Math.min(64, size))
     }
     // Everything inside a day scales with its size, so the numbers stay legible at any window size.
-    readonly property real circleSize: cellSize * (lunar ? 1.1 : 0.9)
+    readonly property real circleSize: cellSize * circleRatio
     readonly property real circleRadius: lunar ? circleSize * 0.29 : circleSize / 2
     readonly property int dayFontSize: Math.round(cellSize * 0.42)
     readonly property int lunarFontSize: Math.max(8, Math.round(cellSize * 0.26))
     readonly property int weekFontSize: Math.max(11, Math.round(cellSize * 0.31))
     readonly property int monthFontSize: Math.max(15, Math.round(cellSize * 0.45))
     readonly property int markerSize: Math.max(6, Math.round(cellSize * 0.16))
+    readonly property int markerGap: Math.round(cellSize * 0.05)
     // The days (and the weekday row above them) as one block at the left, never wider than the window.
     readonly property real blockWidth: 7 * cellSize + 2 * sideMargin
 
@@ -203,7 +216,8 @@ ColumnLayout {
         locale: Qt.locale(Qt.uiLanguage)
         Layout.fillWidth: !calendar.responsive
         Layout.preferredWidth: calendar.responsive ? calendar.blockWidth : -1
-        Layout.preferredHeight: 6 * calendar.cellHeight
+        // Six weeks of cellHeight and the five gaps between them, so each day gets its full height.
+        Layout.preferredHeight: 6 * calendar.cellHeight + 5 * calendar.rowGap
         Layout.alignment: Qt.AlignLeft
         Layout.leftMargin: 8
         Layout.rightMargin: 8
@@ -286,7 +300,7 @@ ColumnLayout {
                 visible: dayCell.allDone !== undefined
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.top: dayCircle.bottom
-                anchors.topMargin: Math.round(calendar.cellSize * 0.05)
+                anchors.topMargin: calendar.markerGap
                 width: calendar.markerSize
                 height: calendar.markerSize
                 radius: calendar.markerSize / 2
