@@ -1,12 +1,12 @@
-"""Notes with inline images, text sizes and links.
+"""Notes with inline images and links.
 
 Stored notes are plain text in which each image is one OBJECT character (U+FFFC); the todo's image
 list holds the images in the same order. The editor (a QML TextArea) shows them as inline images,
 so an image behaves like one character of the text and several can share a line.
 
-Text sizes and links are kept apart from the text (Todo.notes_format), as JSON runs
-[start, end, size, href] over the notes text (Python string indices): size "large" (headings),
-"small" (comments) or "" (normal), href the link's address or "". Plain notes have no runs.
+Links on parts of the text are kept apart from it (Todo.notes_format), as JSON runs
+[start, end, href] over the notes text (Python string indices). Plain notes have no runs. Runs
+saved while notes had text sizes ([start, end, size, href]) still load; their size is ignored.
 """
 
 import bisect
@@ -34,18 +34,14 @@ OBJECT = "\ufffc"
 # Images are shown at most this large in notes (keeping their aspect ratio).
 MAX_WIDTH = 120
 MAX_HEIGHT = 90
-# Text sizes relative to the normal notes text.
-SIZE_RATIOS = {"small": 0.85, "large": 1.4}
 LINK_COLOR = "#007AFF"
-# Marks a size set in the editor, so it reads back by name whatever the font.
-_SIZE_PROPERTY = QTextFormat.Property.UserProperty + 1
 
-# (start, end, size, href)
-Run = Tuple[int, int, str, str]
+# (start, end, href)
+Run = Tuple[int, int, str]
 
 
 def parse_format(text: str) -> List[Run]:
-    """The runs of a notes format; [] for "" or anything malformed."""
+    """The link runs of a notes format; [] for "" or anything malformed."""
     try:
         data = json.loads(text) if text else []
     except (TypeError, ValueError):
@@ -53,46 +49,44 @@ def parse_format(text: str) -> List[Run]:
     runs = []
     for item in data if isinstance(data, list) else []:
         try:
-            start, end, size, href = item
+            start, end, href = (item[0], item[1], item[-1]) if len(item) in (3, 4) else item
             start, end = int(start), int(end)
         except (TypeError, ValueError):
             continue
-        size = size if size in SIZE_RATIOS else ""
-        href = href if isinstance(href, str) else ""
-        if end > start and (size or href):
-            runs.append((start, end, size, href))
+        if end > start and isinstance(href, str) and href:
+            runs.append((start, end, href))
     return runs
 
 
 def dump_format(runs: Iterable[Run]) -> str:
-    """A notes format from runs (adjacent equal runs merged); "" without any."""
+    """A notes format from link runs (adjacent equal runs merged); "" without any."""
     merged: List[Run] = []
-    for start, end, size, href in sorted(runs):
-        if end <= start or not (size or href):
+    for start, end, href in sorted(runs):
+        if end <= start or not href:
             continue
-        if merged and merged[-1][1] == start and merged[-1][2:] == (size, href):
-            merged[-1] = (merged[-1][0], end, size, href)
+        if merged and merged[-1][1] == start and merged[-1][2] == href:
+            merged[-1] = (merged[-1][0], end, href)
         else:
-            merged.append((start, end, size, href))
+            merged.append((start, end, href))
     return json.dumps([list(r) for r in merged], ensure_ascii=False, separators=(",", ":")) if merged else ""
 
 
 def segments(text: str, fmt: Union[str, Sequence[Run]]) -> List[Run]:
-    """The text cut into pieces (start, end, size, href) of one size and link each, covering all
-    of it; runs reaching past the text are cut off."""
+    """The text cut into pieces (start, end, href) of one link (or none) each, covering all of it;
+    runs reaching past the text are cut off."""
     runs = parse_format(fmt) if isinstance(fmt, str) else list(fmt)
     n = len(text)
     cuts = {0, n}
-    for start, end, _size, _href in runs:
+    for start, end, _href in runs:
         cuts.update((min(max(start, 0), n), min(max(end, 0), n)))
     points = sorted(cuts)
     out = []
     for a, b in zip(points, points[1:]):
-        size = href = ""
-        for start, end, run_size, run_href in runs:
+        href = ""
+        for start, end, run_href in runs:
             if start <= a and b <= end:
-                size, href = run_size or size, run_href or href
-        out.append((a, b, size, href))
+                href = run_href
+        out.append((a, b, href))
     return out
 
 
@@ -108,7 +102,7 @@ def drop_format_markers(notes: str, fmt: str, indices: Iterable[int]) -> str:
     def shift(pos: int) -> int:
         return pos - bisect.bisect_left(removed, pos)
 
-    return dump_format((shift(s), shift(e), size, href) for s, e, size, href in parse_format(fmt))
+    return dump_format((shift(s), shift(e), href) for s, e, href in parse_format(fmt))
 
 
 def normalize_url(text: str) -> str:
@@ -204,19 +198,6 @@ def _insert_image(cursor: QTextCursor, document: QTextDocument, url: str) -> Non
     cursor.insertImage(fmt)
 
 
-def _set_size(fmt: QTextCharFormat, document: QTextDocument, size: str) -> None:
-    for prop in (_SIZE_PROPERTY, QTextFormat.Property.FontPointSize, QTextFormat.Property.FontPixelSize):
-        fmt.clearProperty(prop)
-    if size not in SIZE_RATIOS:
-        return
-    base, ratio = document.defaultFont(), SIZE_RATIOS[size]
-    if base.pixelSize() > 0:
-        fmt.setProperty(QTextFormat.Property.FontPixelSize, max(1, round(base.pixelSize() * ratio)))
-    else:
-        fmt.setFontPointSize(base.pointSizeF() * ratio)
-    fmt.setProperty(_SIZE_PROPERTY, size)
-
-
 def _set_link(fmt: QTextCharFormat, href: str) -> None:
     if href:
         fmt.setAnchor(True)
@@ -229,29 +210,27 @@ def _set_link(fmt: QTextCharFormat, href: str) -> None:
             fmt.clearProperty(prop)
 
 
-def _attributes(fmt: QTextCharFormat) -> Tuple[str, str]:
-    """(size, href) of a text format."""
-    size = fmt.property(_SIZE_PROPERTY)
-    return (size if size in SIZE_RATIOS else "", fmt.anchorHref() if fmt.isAnchor() else "")
+def _href(fmt: QTextCharFormat) -> str:
+    """The link address of a text format, or ""."""
+    return fmt.anchorHref() if fmt.isAnchor() else ""
 
 
-def _text_format(document: QTextDocument, size: str = "", href: str = "") -> QTextCharFormat:
+def _text_format(href: str = "") -> QTextCharFormat:
     fmt = QTextCharFormat()
-    _set_size(fmt, document, size)
     _set_link(fmt, href)
     return fmt
 
 
 def set_content(document: QTextDocument, notes: str, images: List[str], fmt: str = "") -> None:
-    """Fill the document with the notes text, their inline images and their sizes and links."""
+    """Fill the document with the notes text, their inline images and their links."""
     notes = align_notes(notes, len(images))
     undo = document.isUndoRedoEnabled()
     document.setUndoRedoEnabled(False)  # loading is not an edit
     document.clear()
     cursor = QTextCursor(document)
     image = 0
-    for start, end, size, href in segments(notes, fmt):
-        text_format = _text_format(document, size, href)
+    for start, end, href in segments(notes, fmt):
+        text_format = _text_format(href)
         parts = notes[start:end].split(OBJECT)
         for i, part in enumerate(parts):
             if part:
@@ -295,7 +274,7 @@ def fix_text_formats(document: QTextDocument) -> None:
 
 
 def _read(document: QTextDocument) -> Tuple[str, List[str], List[Run]]:
-    """(notes, image URLs, size and link runs) of the document."""
+    """(notes, image URLs, link runs) of the document."""
     texts: List[str] = []
     images: List[str] = []
     runs: List[Run] = []
@@ -306,10 +285,9 @@ def _read(document: QTextDocument) -> Tuple[str, List[str], List[Run]]:
         if not text:
             return
         texts.append(text)
-        if fmt is not None:
-            size, href = _attributes(fmt)
-            if size or href:
-                runs.append((length, length + len(text), size, href))
+        href = _href(fmt) if fmt is not None else ""
+        if href:
+            runs.append((length, length + len(text), href))
         length += len(text)
 
     block = document.begin()
@@ -345,7 +323,7 @@ def content(document: QTextDocument) -> Tuple[str, List[str]]:
 
 
 def content_format(document: QTextDocument) -> str:
-    """The notes format (sizes and links) of the document's text, as returned by content()."""
+    """The notes format (links) of the document's text, as returned by content()."""
     return dump_format(_read(document)[2])
 
 
@@ -365,9 +343,8 @@ def _fragments(document: QTextDocument, start: int, end: int):
         block = block.next()
 
 
-def _change_formats(document: QTextDocument, start: int, end: int, change, empty_block=None) -> None:
-    """Apply change(format) to the text between start and end, as one edit (for undo). With
-    empty_block, that block's own format changes too (what is typed into it next)."""
+def _change_formats(document: QTextDocument, start: int, end: int, change) -> None:
+    """Apply change(format) to the text between start and end, as one edit (for undo)."""
     pieces = list(_fragments(document, start, end))
     cursor = QTextCursor(document)
     cursor.beginEditBlock()
@@ -376,30 +353,13 @@ def _change_formats(document: QTextDocument, start: int, end: int, change, empty
         cursor.setPosition(a)
         cursor.setPosition(b, QTextCursor.KeepAnchor)
         cursor.setCharFormat(fmt)
-    if empty_block is not None:
-        cursor.setPosition(empty_block.position())
-        fmt = empty_block.charFormat()
-        change(fmt)
-        cursor.setBlockCharFormat(fmt)
     cursor.endEditBlock()
-
-
-def _format_at(document: QTextDocument, pos: int) -> QTextCharFormat:
-    """Format of the character at pos (the block's format past its end)."""
-    block = document.findBlock(pos)
-    it = block.begin()
-    while not it.atEnd():
-        fragment = it.fragment()
-        if fragment.isValid() and fragment.position() <= pos < fragment.position() + fragment.length():
-            return fragment.charFormat()
-        it += 1
-    return block.charFormat()
 
 
 def link_range(document: QTextDocument, pos: int) -> Tuple[int, int, str]:
     """(start, end, href) of the link at pos or just before it; href "" when there is none."""
     block = document.findBlock(pos)
-    pieces = [(a, b, _attributes(fmt)[1])
+    pieces = [(a, b, _href(fmt))
               for a, b, fmt in _fragments(document, block.position(), block.position() + block.length())]
     for index, (a, b, href) in enumerate(pieces):
         if href and (a <= pos < b or b == pos):
@@ -414,26 +374,10 @@ def link_range(document: QTextDocument, pos: int) -> Tuple[int, int, str]:
 
 
 def format_at(document: QTextDocument, start: int, end: int) -> dict:
-    """What the notes toolbar shows for a selection (or the cursor when start == end): its size
-    ("" normal), its link and that link's extent."""
-    block = document.findBlock(start)
-    if end > start or start == block.position():
-        pos = start  # the selection's first character, or the first one of the line
-    else:
-        pos = start - 1  # what typing here continues
-    size, _href = _attributes(_format_at(document, pos))
+    """What the notes toolbar shows for a selection (or the cursor when start == end): the link
+    there and its extent."""
     link_start, link_end, href = link_range(document, start)
-    return {"size": size, "href": href, "linkStart": link_start, "linkEnd": link_end}
-
-
-def set_size(document: QTextDocument, start: int, end: int, size: str) -> None:
-    """Text size of the selected text; without a selection, of the whole line (a heading)."""
-    empty_block = None
-    if end <= start:
-        block = document.findBlock(start)
-        start, end = block.position(), block.position() + block.length() - 1
-        empty_block = block
-    _change_formats(document, start, end, lambda fmt: _set_size(fmt, document, size), empty_block)
+    return {"href": href, "linkStart": link_start, "linkEnd": link_end}
 
 
 def set_link(document: QTextDocument, start: int, end: int, href: str) -> None:
@@ -505,16 +449,12 @@ class NotesEditor(QObject):
 
     @Slot(QObject, result=str)
     def format(self, quick_document) -> str:
-        """The notes format (sizes and links) of the editor's text (see content())."""
+        """The notes format (links) of the editor's text (see content())."""
         return content_format(_text_document(quick_document))
 
     @Slot(QObject, int, int, result="QVariantMap")
     def formatAt(self, quick_document, start, end) -> dict:
         return format_at(_text_document(quick_document), start, end)
-
-    @Slot(QObject, int, int, str)
-    def setSize(self, quick_document, start, end, size) -> None:
-        set_size(_text_document(quick_document), start, end, size)
 
     @Slot(QObject, int, int, str)
     def setLink(self, quick_document, start, end, href) -> None:

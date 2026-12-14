@@ -37,17 +37,17 @@ Page {
     // Both are read back from the notes editor whenever it changes.
     property string notesText: ""
     property var images: []  // image URLs: stored attachments or newly picked files
-    // Text sizes and links in the notes (JSON runs over notesText, see ctod/common/notes.py).
+    // Links in the notes (JSON runs over notesText, see ctod/common/notes.py).
     property string notesFormat: ""
     property bool notesLoaded: false
     // Changes whenever the notes are read back, so cursorFormat follows format-only changes.
     property int notesRevision: 0
-    // The size and link at the notes cursor (or the selection), for the notes toolbar.
+    // The link at the notes cursor (or the selection), for the notes toolbar.
     readonly property var cursorFormat: {
         notesRevision
         return notesLoaded
             ? notesEditor.formatAt(notesArea.textDocument, notesArea.selectionStart, notesArea.selectionEnd)
-            : { size: "", href: "", linkStart: 0, linkEnd: 0 }
+            : { href: "", linkStart: 0, linkEnd: 0 }
     }
     // Where "+" inserts images: the notes cursor if the notes have focus, else the end.
     property int imageInsertPosition: -1
@@ -212,12 +212,6 @@ Page {
         notesRevision++
     }
 
-    // Text size of the selected notes text, or of the cursor's line: "small", "" or "large".
-    function setNotesSize(size) {
-        notesEditor.setSize(notesArea.textDocument, notesArea.selectionStart, notesArea.selectionEnd, size)
-        syncNotes()
-    }
-
     // Link the notes text between start and end to url ("" removes the link).
     function setNotesLink(start, end, url) {
         notesEditor.setLink(notesArea.textDocument, start, end, url)
@@ -226,7 +220,7 @@ Page {
         notesArea.cursorPosition = end
     }
 
-    // Types text (a number emoji) at the notes cursor, replacing the selection.
+    // Types text (a number or an icon emoji) at the notes cursor, replacing the selection.
     function insertNotesText(text) {
         const start = notesArea.selectionStart
         if (notesArea.selectionEnd > start)
@@ -303,7 +297,7 @@ Page {
         initialData = currentData()
     }
 
-    // Undoing a size or link changes no text, so the notes are read back once more first.
+    // Undoing a link changes no text, so the notes are read back once more first.
     function save() {
         syncNotes()
         if (canSave && todoModel.save(todoId, currentData()) >= 0)
@@ -474,6 +468,51 @@ Page {
         background: Rectangle {
             radius: 6
             color: notesToolButton.checked ? "#E1EDFF" : notesToolButton.down ? "#E5E5EA" : "transparent"
+        }
+    }
+
+    // Text typed by a notes toolbar button: a grid of emoji, one tap types one at the notes cursor.
+    component EmojiPopup: QQC.Popup {
+        id: emojiPopup
+        property var emojis: []
+        property int columns: 5
+        // Each emoji's button is named namePrefix + its index.
+        property string namePrefix: ""
+        signal picked(string text)
+        padding: 6
+        background: Rectangle {
+            radius: 10
+            color: "white"
+            border.color: "#E5E5EA"
+        }
+
+        contentItem: Grid {
+            columns: emojiPopup.columns
+            spacing: 2
+
+            Repeater {
+                model: emojiPopup.emojis
+
+                NotesToolButton {
+                    id: emojiButton
+                    required property int index
+                    required property string modelData
+                    objectName: emojiPopup.namePrefix + index
+                    implicitWidth: 40
+                    implicitHeight: 40
+                    onClicked: {
+                        emojiPopup.close()
+                        emojiPopup.picked(modelData)
+                    }
+
+                    contentItem: Label {
+                        text: emojiButton.modelData
+                        font.pixelSize: 22
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+            }
         }
     }
 
@@ -703,9 +742,8 @@ Page {
                     text: qsTr("Notes")
                 }
                 Card {
-                    // While editing: the text size (small for comments, normal, large for
-                    // headings; without a selection, of the cursor's line), a link on the selected
-                    // text, and the number emoji 0️⃣–9️⃣.
+                    // While editing: a link on the selected text, the number emoji 0️⃣–9️⃣ and a set
+                    // of built-in icons (emoji), typed at the cursor.
                     RowLayout {
                         id: notesToolbar
                         objectName: "notesToolbar"
@@ -715,40 +753,6 @@ Page {
                         Layout.leftMargin: 8
                         Layout.rightMargin: 8
                         Layout.topMargin: 6
-
-                        Repeater {
-                            model: [
-                                { size: "small", pixels: 11, tip: QT_TR_NOOP("Small text (comments)") },
-                                { size: "", pixels: 14, tip: QT_TR_NOOP("Normal text") },
-                                { size: "large", pixels: 19, tip: QT_TR_NOOP("Large text (headings)") }
-                            ]
-
-                            NotesToolButton {
-                                id: sizeButton
-                                required property var modelData
-                                objectName: "notesSize_" + (modelData.size || "normal")
-                                tip: qsTr(modelData.tip)
-                                checked: page.cursorFormat.size === modelData.size
-                                onClicked: page.setNotesSize(modelData.size)
-
-                                contentItem: Label {
-                                    text: "A"
-                                    font.pixelSize: sizeButton.modelData.pixels
-                                    font.bold: sizeButton.checked
-                                    color: sizeButton.checked ? "#007AFF" : "#3C3C43"
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            implicitWidth: 1
-                            implicitHeight: 20
-                            color: "#E5E5EA"
-                            Layout.leftMargin: 4
-                            Layout.rightMargin: 4
-                        }
 
                         NotesToolButton {
                             id: linkButton
@@ -783,45 +787,44 @@ Page {
                             }
 
                             // 0️⃣ ... 9️⃣, typed at the notes cursor.
-                            QQC.Popup {
+                            EmojiPopup {
                                 id: numbersPopup
                                 objectName: "notesNumbersPopup"
+                                namePrefix: "notesNumber_"
+                                columns: 5
+                                emojis: ["0\uFE0F\u20E3", "1\uFE0F\u20E3", "2\uFE0F\u20E3", "3\uFE0F\u20E3",
+                                         "4\uFE0F\u20E3", "5\uFE0F\u20E3", "6\uFE0F\u20E3", "7\uFE0F\u20E3",
+                                         "8\uFE0F\u20E3", "9\uFE0F\u20E3"]
                                 y: numbersButton.height + 4
-                                padding: 6
-                                background: Rectangle {
-                                    radius: 10
-                                    color: "white"
-                                    border.color: "#E5E5EA"
-                                }
+                                onPicked: function(text) { page.insertNotesText(text) }
+                            }
+                        }
 
-                                contentItem: Grid {
-                                    columns: 5
-                                    spacing: 2
+                        NotesToolButton {
+                            id: iconsButton
+                            objectName: "notesIconsButton"
+                            tip: qsTr("Insert an icon")
+                            checked: iconsPopup.opened
+                            onClicked: iconsPopup.opened ? iconsPopup.close() : iconsPopup.open()
 
-                                    Repeater {
-                                        model: 10
+                            contentItem: Label {
+                                text: "📌"
+                                font.pixelSize: 18
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
 
-                                        NotesToolButton {
-                                            id: numberButton
-                                            required property int index
-                                            readonly property string keycap: index + "\uFE0F\u20E3"
-                                            objectName: "notesNumber_" + index
-                                            implicitWidth: 40
-                                            implicitHeight: 40
-                                            onClicked: {
-                                                numbersPopup.close()
-                                                page.insertNotesText(keycap)
-                                            }
-
-                                            contentItem: Label {
-                                                text: numberButton.keycap
-                                                font.pixelSize: 22
-                                                horizontalAlignment: Text.AlignHCenter
-                                                verticalAlignment: Text.AlignVCenter
-                                            }
-                                        }
-                                    }
-                                }
+                            // Built-in icons for marking up notes (pinned, done, versus, wrong, important,
+                            // question, repeat, paused, new, status colors, time), typed at the cursor.
+                            EmojiPopup {
+                                id: iconsPopup
+                                objectName: "notesIconsPopup"
+                                namePrefix: "notesIcon_"
+                                columns: 8
+                                emojis: ["📌", "✅", "🆚", "❌", "❗", "❓", "❎", "🔁",
+                                         "⏸️", "⭕", "🆕", "🔴", "🟢", "🟡", "⚫", "🕐"]
+                                y: iconsButton.height + 4
+                                onPicked: function(text) { page.insertNotesText(text) }
                             }
                         }
 

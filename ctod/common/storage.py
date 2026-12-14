@@ -51,8 +51,8 @@ class Todo:
     # Whether the row shows its notes in the list: True shown, False collapsed, None not chosen yet
     # (then the row shows its notes only when it has some).
     expanded: Optional[bool] = None
-    # Text sizes and links in the notes: JSON runs over the notes text (see notes.parse_format);
-    # "" for plain notes.
+    # Links on parts of the notes: JSON runs over the notes text (see notes.parse_format); "" for
+    # plain notes.
     notes_format: str = ""
     @property
     def plain(self) -> bool:

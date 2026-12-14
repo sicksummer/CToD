@@ -20,7 +20,6 @@ from .images import ImageStore
 from .notes import (
     LINK_COLOR,
     OBJECT,
-    SIZE_RATIOS,
     align_notes,
     display_size,
     drop_format_markers,
@@ -42,8 +41,6 @@ _TRAILING_PUNCTUATION = ".,;:!?)'"
 # Link target of an inline image in the expanded notes; followed by the image's index.
 IMAGE_LINK = "ctod-image:"
 PREVIEW_IMAGE_HEIGHT = 18
-# Pixel size of the notes in a list row (TodoDelegate's notesText); large and small text scale it.
-ROW_NOTES_PX = 13
 
 # (url, width, height) of an image shown inline in notes.
 InlineImage = Tuple[str, int, int]
@@ -84,11 +81,10 @@ def linkify(text: str, images: Sequence[InlineImage] = ()) -> str:
     return _with_images(text, images, "", tag).replace("\n", "<br>")
 
 
-def notes_rich_text(text: str, images: Sequence[InlineImage] = (), fmt: str = "",
-                    base_px: int = ROW_NOTES_PX) -> str:
+def notes_rich_text(text: str, images: Sequence[InlineImage] = (), fmt: str = "") -> str:
     """Notes as RichText that keeps tabs, indentation and line breaks exactly as typed, with the
-    images inline where they are in the text (each linked to IMAGE_LINK + index), and the text
-    sizes and links of fmt (see notes.parse_format)."""
+    images inline where they are in the text (each linked to IMAGE_LINK + index), and the links
+    of fmt (see notes.parse_format)."""
     def tag(i, url, width, height):
         return (f'<a href="{IMAGE_LINK}{i}"><img src="{html.escape(url, quote=True)}" '
                 f'width="{width}" height="{height}"></a>')
@@ -99,23 +95,18 @@ def notes_rich_text(text: str, images: Sequence[InlineImage] = (), fmt: str = ""
     text = align_notes(text, len(images))
     out = []
     image = 0
-    for start, end, size, href in segments(text, fmt):
+    for start, end, href in segments(text, fmt):
         parts = text[start:end].split(OBJECT)
-        pieces = []
         for i, part in enumerate(parts):
             if part and href:
-                pieces.append(f'<a href="{html.escape(href, quote=True)}" '
-                              f'style="{link_style}text-decoration:underline;">{html.escape(part)}</a>')
+                out.append(f'<a href="{html.escape(href, quote=True)}" '
+                           f'style="{link_style}text-decoration:underline;">{html.escape(part)}</a>')
             elif part:
-                pieces.append(_linkify(part, link_style))
+                out.append(_linkify(part, link_style))
             if i < len(parts) - 1:
                 if image < len(images):
-                    pieces.append(tag(image, *images[image]))
+                    out.append(tag(image, *images[image]))
                 image += 1
-        piece = "".join(pieces)
-        if size:
-            piece = f'<span style="font-size:{round(base_px * SIZE_RATIOS[size])}px;">{piece}</span>'
-        out.append(piece)
     return f'<div style="white-space:pre-wrap;">{"".join(out)}</div>'
 
 
