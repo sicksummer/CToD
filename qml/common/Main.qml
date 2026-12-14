@@ -76,6 +76,18 @@ ApplicationWindow {
             listPage.goBack()
     }
 
+    // view "" (the date view), "address", "diary" or "trash" (the keyboard shortcuts below).
+    function showView(view) {
+        if (view === "trash") {
+            if (stack.depth === 1)
+                stack.push(trashComponent)
+            return
+        }
+        if (stack.depth > 1)
+            stack.pop()
+        listPage.subList = view
+    }
+
     function quitApp() {
         closeDialog.close()
         root.quitting = true
@@ -158,6 +170,36 @@ ApplicationWindow {
         sequences: Qt.platform.os === "android" ? ["Back"] : ["Esc", StandardKey.Back]
         enabled: imageViewer.opened || stack.depth > 1 || listPage.subList !== ""
         onActivated: root.goBack()
+    }
+
+    // Windows: Ctrl+M / Ctrl+A / Ctrl+D / Ctrl+T show the date view, the address list, the diary
+    // list or the trash. Off while a todo is open (its text fields keep Ctrl+A, and its edits are
+    // not left behind).
+    readonly property bool viewShortcutsEnabled: Qt.platform.os === "windows"
+                                                 && (stack.currentItem as TodoDetailPage) === null
+    Shortcut {
+        objectName: "mainViewShortcut"
+        sequence: "Ctrl+M"
+        enabled: root.viewShortcutsEnabled
+        onActivated: root.showView("")
+    }
+    Shortcut {
+        objectName: "addressListShortcut"
+        sequence: "Ctrl+A"
+        enabled: root.viewShortcutsEnabled
+        onActivated: root.showView("address")
+    }
+    Shortcut {
+        objectName: "diaryListShortcut"
+        sequence: "Ctrl+D"
+        enabled: root.viewShortcutsEnabled
+        onActivated: root.showView("diary")
+    }
+    Shortcut {
+        objectName: "trashShortcut"
+        sequence: "Ctrl+T"
+        enabled: root.viewShortcutsEnabled
+        onActivated: root.showView("trash")
     }
 
     StackView {
