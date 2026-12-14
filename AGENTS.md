@@ -39,7 +39,7 @@
   | 图标原图 `res/wawaj.png` | 用 `res/make_icons.py` 重新生成 `res/wawaj.ico`、`res/ios/Assets.xcassets`、`res/android/icon.png` |
 
 - **不写主机绝对路径**：项目在多台主机上开发，文档、脚本、配置里不写某台机器的 Python、虚拟环境或工具路径，用 PATH 中的 `python` / `pyside6-*` 或相对路径。`pysidedeploy.spec` 的 `python_path`、`wheel_pyside`、`wheel_shiboken`、`icon` 由打包脚本临时填写并恢复，不要提交。
-- **改完就提交到本地**：每次改动（代码、文档、翻译等）完成并验证后，用 `git add` 加入**本次**更改、新增、删除的文件（删除的文件也要 add，或用 `git add -A <路径>`；不要顺带加入与本次无关的改动或临时文件），再 `git commit` 提交到本地仓库（只提交，不 push）。提交说明一句话简单写清改了什么（如 `calendar: light gray line between week rows`）。一次请求一个 commit；改动没有完成或验证失败时不提交，先在回复里说明。
+- **改完就提交到本地**：每次改动（代码、文档、翻译等）完成并验证后，用 `git add` 加入**本次**更改、新增、删除的文件（删除的文件也要 add，或用 `git add -A <路径>`；不要顺带加入与本次无关的改动或临时文件），再 `git commit` 提交到本地仓库（只提交，不 push）。提交说明只用一行简单写清改了什么，如 `git commit -m "fix xxx"`、`git commit -m "calendar: light gray line between week rows"`；**不写与 AI 助手 / AGENTS 相关的内容**（不加 `Co-authored-by` 之类的尾注，不提 Copilot、AGENTS.md）。一次请求一个 commit；改动没有完成或验证失败时不提交，先在回复里说明。
 
 ## 3. 架构与跨平台（Windows / Android / iOS 都必须能跑）
 
