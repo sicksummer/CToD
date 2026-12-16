@@ -146,6 +146,48 @@ CToD 是一个用 PySide6 + QtQuick/QML 编写的待办事项应用，界面参�
 - 公网使用：不要把服务直接暴露在 HTTP 公网上。放在 HTTPS 反向代理（如 Nginx / Caddy）后面，并加 `--behind-proxy`（信任代理的 `X-Forwarded-For` / `X-Forwarded-Proto`，HTTPS 时 Cookie 自动带 `Secure`）或 `--secure-cookies`。浏览器的定位功能需要 HTTPS 或 `localhost`。
 - 实时性：服务端在每个请求时按分钟检查自动顺延和重复任务；前端每 15 秒检查一次版本，其他设备或标签页的改动会自动刷新到界面。没有实时协同编辑，同一任务同时修改时最后保存的生效。
 
+### 部署到 Linux / 树莓派（无桌面）
+
+服务端只需要 `PySide6-Essentials`（QtCore、QtGui、QtNetwork、QtQuick），不需要完整的 PySide6（Addons）或图形界面。以 Raspberry Pi OS Lite 64 位（Debian 13，Python 3.13）为例：
+
+```bash
+sudo apt install -y python3-venv python3-pip libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
+python3 -m venv ~/ctod-web/venv
+~/ctod-web/venv/bin/pip install 'PySide6-Essentials>=6.8'   # 国内可加 -i https://pypi.tuna.tsinghua.edu.cn/simple
+# 把仓库中的 web_server.py、ctod/、web/、i18n/ctod_zh_CN.ts、res/wawaj.png 复制到 ~/ctod-web/app/
+~/ctod-web/venv/bin/python ~/ctod-web/app/web_server.py --data-dir ~/ctod-web/data user add <用户名>
+sudo timedatectl set-timezone Asia/Shanghai
+```
+
+用 systemd 常驻（新建 `/etc/systemd/system/ctod-web.service`，把 `<用户名>` 和路径换成实际值）：
+
+```ini
+[Unit]
+Description=CToD web server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=<用户名>
+Group=<用户名>
+WorkingDirectory=/home/<用户名>/ctod-web/app
+ExecStart=/home/<用户名>/ctod-web/venv/bin/python /home/<用户名>/ctod-web/app/web_server.py --host 0.0.0.0 --port 8080 --data-dir /home/<用户名>/ctod-web/data
+Restart=on-failure
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now ctod-web
+```
+
+之后在局域网中用浏览器访问 `http://<树莓派 IP>:8080/`。时区要设成本地时区（如上面的 `Asia/Shanghai`），否则“今天”、自动顺延和重复任务会按 UTC 计算。
+
 ## 语言
 
 - 默认“跟随系统”：按系统首选语言依次查找第一个支持的语言（简体中文 / English），任何中文都显示简体中文，都不支持时显示英文。日期格式和日历的星期名称也随所选语言变化。
