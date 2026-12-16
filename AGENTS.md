@@ -98,6 +98,7 @@
 - `tests/common/test_model.py::test_start_and_end_times` 因为用例里写死了 `2026-12-10` 而失败（今天已经过了这一天，没选时间的任务按 09:00 计算）：在全流程模式里把它改成相对日期（如 `date.today()`），并恢复 §4 的测试基线。
 - 日期标题行把农历挪到阳历日期后面（`qml/common/TodoListPage.qml` 的 `dayTitle` / `dayLunar` 放进一个 Row，阳历日期宽度按可用空间计算并省略）：UI 脚本检查项（窄窗口时阳历日期省略、农历完整，宽窗口/最大化时两者都在左边、两个按钮在最右边）。QML 改动，只做了 Windows 真实窗口验证。
 - Windows 快捷键 Ctrl+M / Ctrl+A / Ctrl+D / Ctrl+T（`qml/common/Main.qml` 的 `showView()` 和四个 `Shortcut`）：只做了 `qmllint` 和 Windows 真实窗口的模拟按键验证（切换、垃圾箱不重复打开、详细信息页里无效且 Ctrl+A 全选、菜单打开时无效）；UI 脚本检查项（同上，另加中英文界面、全屏图片时无效）。
+- Windows 上 Ctrl+E 编辑鼠标指向的行（`qml/common/Main.qml` 的 `editShortcut`、`qml/common/TodoListPage.qml` 的 `hoveredRow` / `editHovered()`、`qml/common/TodoDelegate.qml` 的 `pointerOver`）：UI 脚本检查项（指向标题/备注打开对应任务、已顺延行和鼠标不在行上时无效、垃圾箱里无效、地址/日记列表可用、往日已完成的只读打开、中英文界面）。
 - 列表行只在单击标题行时展开/折叠、展开的备注可选中复制（`qml/common/TodoDelegate.qml`：`onTitleLine`、备注由 Label 改为只读 `TextEdit`（`notesText`）、右键/长按菜单 `notesMenu`、`copyNotes` 纯文字复制；`ctod/common/model.py` 只改注释）：UI 脚本检查项（单击备注/时间行不折叠、单击标题行切换、拖选 + Ctrl+C、右键“复制 / 全部复制”、全部复制不含图片占位符、链接仍可打开、从标题行左滑和长按拖动仍可用）。
 - 日历每周之间的浅灰色横线（`qml/common/CalendarPicker.qml` 的 `weekSeparator`）：UI 脚本检查项（日期视图和详细信息页日历各有 5 条横线、每条 7 段连成一线、切换月份时跟着滑动、放大窗口后仍在行间；有圆点时各种窗口大小下圆点都不压到横线）。
 - Windows 上备注里 Tab 输入 4 个空格（`qml/common/TodoDetailPage.qml` 中 `notesArea` 的 `Keys.onPressed`）：只做了 `qmllint` 和 Windows 真实窗口的模拟按键验证；UI 脚本检查项（Tab 插入 4 个空格、替换选区、Ctrl+Tab 不变、只读时不插入）。

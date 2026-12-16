@@ -195,6 +195,14 @@ ApplicationWindow {
         enabled: root.viewShortcutsEnabled
         onActivated: root.showView("diary")
     }
+    // Windows: Ctrl+E edits the todo under the mouse (its title or notes), in the date view and the
+    // address and diary lists (not over the trash).
+    Shortcut {
+        objectName: "editShortcut"
+        sequence: "Ctrl+E"
+        enabled: root.viewShortcutsEnabled && stack.depth === 1
+        onActivated: listPage.editHovered()
+    }
     Shortcut {
         objectName: "trashShortcut"
         sequence: "Ctrl+T"

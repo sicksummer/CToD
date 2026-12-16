@@ -57,6 +57,20 @@ Page {
         return Qt.formatDate(d, "yyyy-MM-dd")
     }
 
+    // The row under the mouse (null when none), for Ctrl+E.
+    property var hoveredRow: null
+
+    // Opens the row under the mouse on the details page, like its swipe action "Edit" (read-only
+    // "View" for a locked todo; nothing for a carried-over day, which has neither). Returns
+    // whether a row was opened.
+    function editHovered() {
+        const row = hoveredRow as TodoDelegate
+        if (!row || !row.pointerOver || row.carried || !row.ListView.view || !row.ListView.view.visible)
+            return false
+        openRequested(row.todoId)
+        return true
+    }
+
     // Back from the address list to the date view; false when already there.
     function goBack() {
         if (subList === "")
@@ -244,6 +258,12 @@ Page {
             // AMap web page in a browser).
             navigable: ListView.view === addressList
             onEditRequested: page.openRequested(row.todoId)
+            onPointerOverChanged: {
+                if (pointerOver)
+                    page.hoveredRow = row
+                else if (page.hoveredRow === row)
+                    page.hoveredRow = null
+            }
             onImageRequested: function(url) { page.imageRequested(url) }
             onDoneToggled: function(done) { page.todoModel.setDone(row.todoId, done) }
             onExpandToggled: function(expanded) { page.todoModel.setExpanded(row.todoId, expanded) }

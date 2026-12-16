@@ -361,6 +361,13 @@ SwipeDelegate {
         onTriggered: delegate.doneToggled(true)
     }
 
+    // The mouse is over the row (its title, notes or times): Ctrl+E edits it (see TodoListPage).
+    // Passive, so it also sees the pointer over the notes text and the buttons.
+    readonly property bool pointerOver: rowHover.hovered
+    HoverHandler {
+        id: rowHover
+    }
+
     // Touchpad two-finger swipe left/right (and a mouse's horizontal wheel) opens / closes the
     // actions like dragging the row; vertical scrolling goes on to the list.
     SideWheelArea {
