@@ -1,0 +1,339 @@
+import {
+  apiGet, apiPost, apiPut, apiPatch, apiDelete, apiLogin, apiLogout, apiChangePassword,
+  importArchive, uploadImage,
+} from "./api.js";
+import { loadLanguage } from "./i18n.js";
+
+const SERVER_TIME_FORMAT = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)$/;
+
+function parseServerStamp(text) {
+  const m = SERVER_TIME_FORMAT.exec(text || "");
+  if (!m) return null;
+  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
+}
+
+function pad2(n) {
+  return (n < 10 ? "0" : "") + n;
+}
+
+export class Store {
+  constructor() {
+    this.state = null;
+    this.listeners = new Set();
+    this.clockBase = null;
+    this.refreshing = null;
+    this.listening = false;
+  }
+
+  subscribe(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  emit(detail = {}) {
+    for (const fn of [...this.listeners]) {
+      try { fn(detail); } catch (err) { console.error(err); }
+    }
+  }
+
+  syncClock(serverNow, today) {
+    const base = parseServerStamp(serverNow);
+    if (base !== null) {
+      this.clockBase = { baseUtc: base, localAtSync: Date.now() };
+    }
+    if (this.state && today) this.state.today = today;
+  }
+
+  serverNowParts() {
+    if (!this.clockBase) {
+      const now = new Date();
+      return {
+        year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate(),
+        hour: now.getHours(), minute: now.getMinutes(), second: now.getSeconds(),
+        date: `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`,
+        clock: `${pad2(now.getHours())}:${pad2(now.getMinutes())}`,
+      };
+    }
+    const d = new Date(this.clockBase.baseUtc + (Date.now() - this.clockBase.localAtSync));
+    const year = d.getUTCFullYear();
+    const month = d.getUTCMonth() + 1;
+    const day = d.getUTCDate();
+    const hour = d.getUTCHours();
+    const minute = d.getUTCMinutes();
+    const second = d.getUTCSeconds();
+    return {
+      year, month, day, hour, minute, second,
+      date: `${year}-${pad2(month)}-${pad2(day)}`,
+      clock: `${pad2(hour)}:${pad2(minute)}`,
+    };
+  }
+
+  applyBootstrap(data) {
+    const settings = data.settings || {};
+    this.state = {
+      user: data.user,
+      settings,
+      testMode: Boolean(data.testMode),
+      appInfo: data.appInfo || {},
+      todos: data.todos || [],
+      trash: data.trash || [],
+      revision: data.revision || 0,
+      today: data.today,
+      serverNow: data.serverNow,
+      amapEnabled: Boolean(data.amapEnabled),
+      selectedDate: data.today,
+      subList: "",
+      calendarShown: settings.calendarShown !== false,
+      showCompleted: settings.showCompleted !== false,
+      languageSetting: settings.language || "auto",
+    };
+    this.clockBase = null;
+    this.syncClock(data.serverNow, data.today);
+  }
+
+  async login(username, password) {
+    const data = await apiLogin(username, password);
+    await this.loadBootstrap();
+    return data.user;
+  }
+
+  async loadBootstrap() {
+    const data = await apiGet("/api/v1/bootstrap");
+    this.applyBootstrap(data);
+    await loadLanguage(this.state.languageSetting);
+    this.emit({ kind: "bootstrap" });
+    return data;
+  }
+
+  async logout() {
+    try { await apiLogout(); } catch { /* session may already be gone */ }
+    this.stopPolling();
+    this.state = null;
+    this.clockBase = null;
+  }
+
+  startPolling() {
+    if (this.pollingTimer) clearInterval(this.pollingTimer);
+    this.pollingTimer = setInterval(() => {
+      if (this.state && document.visibilityState === "visible") this.pollRevision();
+    }, 15000);
+  }
+
+  stopPolling() {
+    if (this.pollingTimer) clearInterval(this.pollingTimer);
+    this.pollingTimer = null;
+  }
+
+  async pollRevision() {
+    if (!this.state) return;
+    try {
+      const data = await apiGet("/api/v1/revision");
+      const todayChanged = data.today !== this.state.today;
+      this.syncClock(data.serverNow, data.today);
+      if (data.revision !== this.state.revision) {
+        await this.refresh();
+      } else if (todayChanged) {
+        this.state.today = data.today;
+        this.emit({ kind: "clock" });
+      }
+    } catch (err) {
+      if (err && err.status === 401) return;
+      console.warn("poll failed", err);
+    }
+  }
+
+  async refresh() {
+    if (!this.state) return;
+    if (this.refreshing) return this.refreshing;
+    this.refreshing = (async () => {
+      const [todosData, trashData] = await Promise.all([
+        apiGet("/api/v1/todos"),
+        apiGet("/api/v1/trash"),
+      ]);
+      if (!this.state) return;
+      this.state.todos = todosData.todos || [];
+      this.state.revision = todosData.revision;
+      this.state.trash = trashData.trash || [];
+      if (typeof todosData.amapEnabled === "boolean") this.state.amapEnabled = todosData.amapEnabled;
+      if (todosData.today) this.state.today = todosData.today;
+      this.syncClock(todosData.serverNow, todosData.today);
+      this.emit({ kind: "refresh" });
+    })().finally(() => { this.refreshing = null; });
+    return this.refreshing;
+  }
+
+  async getTodo(todoId) {
+    const data = await apiGet(`/api/v1/todos/${todoId}`);
+    return data.todo;
+  }
+
+  async saveTodo(todoId, payload) {
+    const data = todoId >= 0
+      ? await apiPut(`/api/v1/todos/${todoId}`, payload)
+      : await apiPost("/api/v1/todos", payload);
+    await this.refresh();
+    return data.id;
+  }
+
+  async setDone(todoId, done) {
+    await apiPost(`/api/v1/todos/${todoId}/done`, { done });
+    await this.refresh();
+  }
+
+  async setExpanded(todoId, expanded) {
+    const todo = this.findTodo(todoId);
+    if (todo) {
+      todo.expanded = expanded;
+      this.emit({ kind: "expand", todoId });
+    }
+    try {
+      await apiPost(`/api/v1/todos/${todoId}/expanded`, { expanded });
+    } catch (err) {
+      await this.refresh();
+      throw err;
+    }
+  }
+
+  async moveTodo(todoId, toId) {
+    await apiPost("/api/v1/todos/move", { id: todoId, toId });
+    await this.refresh();
+  }
+
+  async copyTodo(todoId, day) {
+    const data = await apiPost(`/api/v1/todos/${todoId}/copy`, { day });
+    await this.refresh();
+    return data.id;
+  }
+
+  async deleteTodo(todoId) {
+    await apiDelete(`/api/v1/todos/${todoId}`);
+    await this.refresh();
+  }
+
+  async restoreTodo(todoId, toToday) {
+    await apiPost(`/api/v1/trash/${todoId}/restore`, { toToday });
+    await this.refresh();
+  }
+
+  async emptyTrash() {
+    await apiPost("/api/v1/trash/empty", {});
+    await this.refresh();
+  }
+
+  async setTestMode(on) {
+    const data = await apiPost("/api/v1/test-mode", { on: Boolean(on) });
+    this.state.testMode = Boolean(data.testMode);
+    await this.refresh();
+    this.emit({ kind: "test-mode" });
+  }
+
+  async updateSettings(partial) {
+    const data = await apiPatch("/api/v1/settings", partial);
+    this.state.settings = data.settings;
+    if (typeof data.amapEnabled === "boolean") this.state.amapEnabled = data.amapEnabled;
+    if (Object.prototype.hasOwnProperty.call(partial, "calendarShown")) {
+      this.state.calendarShown = Boolean(data.settings.calendarShown);
+    }
+    if (Object.prototype.hasOwnProperty.call(partial, "showCompleted")) {
+      this.state.showCompleted = Boolean(data.settings.showCompleted);
+    }
+    if (Object.prototype.hasOwnProperty.call(partial, "language")) {
+      this.state.languageSetting = data.settings.language || "auto";
+      await loadLanguage(this.state.languageSetting);
+    }
+    this.emit({ kind: "settings" });
+    return data.settings;
+  }
+
+  async setViewSetting(key, value) {
+    this.state[key] = Boolean(value);
+    this.emit({ kind: "settings" });
+    try {
+      await this.updateSettings({ [key]: Boolean(value) });
+    } catch (err) {
+      this.state[key] = !value;
+      this.emit({ kind: "settings" });
+      throw err;
+    }
+  }
+
+  async changePassword(currentPassword, newPassword) {
+    await apiChangePassword(currentPassword, newPassword);
+  }
+
+  async importDesktop(file) {
+    const data = await importArchive(file);
+    this.applyBootstrap(data);
+    await loadLanguage(this.state.languageSetting);
+    this.emit({ kind: "bootstrap" });
+  }
+
+  async uploadImage(file) {
+    return uploadImage(file, file.type);
+  }
+
+  findTodo(todoId) {
+    if (!this.state) return null;
+    return this.state.todos.find(todo => todo.id === todoId) || null;
+  }
+
+  locked(todo) {
+    if (!todo) return false;
+    if (todo.carried) return true;
+    return Boolean(!this.state.testMode && todo.done && todo.dueDate && todo.dueDate < this.state.today);
+  }
+
+  dueDays() {
+    const days = {};
+    for (const todo of this.state.todos) {
+      if (!todo.dueDate || todo.plain) continue;
+      days[todo.dueDate] = (todo.dueDate in days ? days[todo.dueDate] : true) && todo.done;
+    }
+    return days;
+  }
+
+  dayCounts(dateIso) {
+    let total = 0;
+    let done = 0;
+    for (const todo of this.state.todos) {
+      if (todo.dueDate === dateIso && !todo.plain) {
+        total += 1;
+        if (todo.done) done += 1;
+      }
+    }
+    return { done, total };
+  }
+
+  dayTodos() {
+    const date = this.state.selectedDate;
+    return this.state.todos.filter(todo =>
+      todo.dueDate === date && !todo.address && !todo.diary
+      && (this.state.showCompleted || !todo.done));
+  }
+
+  addressTodos() {
+    return this.state.todos.filter(todo => todo.address);
+  }
+
+  diaryTodos() {
+    const num = (stamp, digits) => Number(
+      String(stamp || "").replace(/\D/g, "").padEnd(digits, "0").slice(0, digits) || 0);
+    const key = todo => {
+      const created = todo.createdAt || "";
+      const day = todo.dueDate || created.slice(0, 10);
+      const shown = created.slice(0, 10) === day ? created.slice(11, 16) : "00:00";
+      return [num(day, 8), num(shown, 4), num(created, 12), todo.id];
+    };
+    return this.state.todos.filter(todo => todo.diary)
+      .map(todo => ({ todo, key: key(todo) }))
+      .sort((a, b) => {
+        for (let i = 0; i < 4; i++) {
+          if (a.key[i] !== b.key[i]) return b.key[i] - a.key[i];
+        }
+        return 0;
+      })
+      .map(item => item.todo);
+  }
+}
+
+export const store = new Store();

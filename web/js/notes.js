@@ -1,0 +1,270 @@
+export const OBJECT = "\ufffc";
+
+const URL_RE = /(?:https?:\/\/|www\.)[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+/gi;
+const TRAILING = /[.,;:!?)']+$/;
+
+export function pyToJsIndex(text, pyIndex) {
+  if (pyIndex <= 0) return 0;
+  let js = 0;
+  let cp = 0;
+  for (const ch of text) {
+    if (cp >= pyIndex) break;
+    js += ch.length;
+    cp += 1;
+  }
+  return js;
+}
+
+export function jsToPyIndex(text, jsIndex) {
+  let cp = 0;
+  let i = 0;
+  const limit = Math.min(jsIndex, text.length);
+  while (i < limit) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) i += 2;
+    else i += 1;
+    cp += 1;
+  }
+  return cp;
+}
+
+export function parseFormat(fmt) {
+  let data = fmt;
+  if (typeof fmt === "string") {
+    if (!fmt) return [];
+    try {
+      data = JSON.parse(fmt);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(data)) return [];
+  const runs = [];
+  for (const item of data) {
+    if (!Array.isArray(item)) continue;
+    let start;
+    let end;
+    let href;
+    if (item.length === 3 || item.length === 4) {
+      start = item[0];
+      end = item[1];
+      href = item[item.length - 1];
+    } else {
+      continue;
+    }
+    start = Number(start);
+    end = Number(end);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+    if (end > start && typeof href === "string" && href) {
+      runs.push({ start, end, href });
+    }
+  }
+  return runs;
+}
+
+export function dumpFormat(runs) {
+  const sorted = (runs || [])
+    .filter(run => run && run.end > run.start && run.href)
+    .map(run => ({ start: Math.max(0, Math.trunc(run.start)), end: Math.max(0, Math.trunc(run.end)), href: run.href }));
+  sorted.sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged = [];
+  for (const run of sorted) {
+    if (run.end <= run.start) continue;
+    const last = merged[merged.length - 1];
+    if (last && last.end === run.start && last.href === run.href) {
+      last.end = run.end;
+    } else {
+      merged.push({ ...run });
+    }
+  }
+  if (merged.length === 0) return "";
+  return JSON.stringify(merged.map(run => [run.start, run.end, run.href]));
+}
+
+export function runsToJs(text, runs) {
+  return runs.map(run => ({
+    start: pyToJsIndex(text, run.start),
+    end: pyToJsIndex(text, run.end),
+    href: run.href,
+  })).filter(run => run.end > run.start);
+}
+
+export function runsToPy(text, runs) {
+  return runs.map(run => ({
+    start: jsToPyIndex(text, run.start),
+    end: jsToPyIndex(text, run.end),
+    href: run.href,
+  })).filter(run => run.end > run.start);
+}
+
+export function segments(text, runs) {
+  const n = text.length;
+  const cuts = new Set([0, n]);
+  for (const run of runs || []) {
+    cuts.add(Math.min(Math.max(run.start, 0), n));
+    cuts.add(Math.min(Math.max(run.end, 0), n));
+  }
+  const points = [...cuts].sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i + 1 < points.length; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    if (b <= a) continue;
+    let href = "";
+    for (const run of runs || []) {
+      if (run.start <= a && b <= run.end) href = run.href;
+    }
+    out.push({ start: a, end: b, href });
+  }
+  return out;
+}
+
+export function normalizeUrl(text) {
+  text = (text || "").trim();
+  if (!text) return "";
+  if (text.includes("://") || /^(mailto:|tel:)/i.test(text)) return text;
+  return "https://" + text;
+}
+
+export function linkRangeAt(runs, pos) {
+  const sorted = [...(runs || [])].sort((a, b) => a.start - b.start || a.end - b.end);
+  for (let i = 0; i < sorted.length; i++) {
+    const run = sorted[i];
+    if (run.href && (run.start <= pos && pos < run.end || run.end === pos)) {
+      let first = i;
+      let last = i;
+      while (first > 0 && sorted[first - 1].href === run.href && sorted[first - 1].end === sorted[first].start) first--;
+      while (last + 1 < sorted.length && sorted[last + 1].href === run.href
+        && sorted[last + 1].start === sorted[last].end) last++;
+      return { start: sorted[first].start, end: sorted[last].end, href: run.href };
+    }
+  }
+  return { start: pos, end: pos, href: "" };
+}
+
+export function formatAt(runs, start) {
+  const range = linkRangeAt(runs, start);
+  return { href: range.href, linkStart: range.start, linkEnd: range.end };
+}
+
+export function setLinkRuns(runs, start, end, href) {
+  if (end <= start) {
+    const range = linkRangeAt(runs, start);
+    if (!range.href) return [...(runs || [])];
+    start = range.start;
+    end = range.end;
+  }
+  href = href ? normalizeUrl(href) : "";
+  const result = [];
+  for (const run of runs || []) {
+    if (run.end <= start || run.start >= end) {
+      result.push({ ...run });
+      continue;
+    }
+    if (run.start < start) result.push({ start: run.start, end: start, href: run.href });
+    if (run.end > end) result.push({ start: end, end: run.end, href: run.href });
+  }
+  if (href) result.push({ start, end, href });
+  // Normalize through dump/parse to merge adjacent runs and keep order.
+  return parseFormat(dumpFormat(result));
+}
+
+export function alignNotes(notes, count) {
+  notes = notes || "";
+  const have = (notes.match(/\ufffc/g) || []).length;
+  if (have > count) {
+    const parts = notes.split(OBJECT);
+    return parts.slice(0, count + 1).join(OBJECT) + parts.slice(count + 1).join("");
+  }
+  if (have < count) {
+    const separator = notes && !notes.endsWith("\n") ? "\n" : "";
+    return notes + separator + OBJECT.repeat(count - have);
+  }
+  return notes;
+}
+
+export function dropMarkers(notes, indices) {
+  const drop = new Set(indices || []);
+  if (drop.size === 0) return notes || "";
+  const parts = (notes || "").split(OBJECT);
+  let out = parts[0];
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (!drop.has(i)) out += OBJECT;
+    out += parts[i + 1];
+  }
+  return out;
+}
+
+export function plainText(notes) {
+  return (notes || "").replace(/\uFFFC/g, "");
+}
+
+function appendLinkified(parent, text) {
+  let pos = 0;
+  URL_RE.lastIndex = 0;
+  let match;
+  while ((match = URL_RE.exec(text)) !== null) {
+    const url = match[0].replace(TRAILING, "");
+    if (!url) continue;
+    if (match.index > pos) {
+      parent.appendChild(document.createTextNode(text.slice(pos, match.index)));
+    }
+    const href = /^http/i.test(url) ? url : "http://" + url;
+    const a = document.createElement("a");
+    a.className = "notes-link";
+    a.href = href;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = url;
+    a.addEventListener("click", event => event.stopPropagation());
+    parent.appendChild(a);
+    pos = match.index + url.length;
+    URL_RE.lastIndex = pos;
+  }
+  if (pos < text.length) parent.appendChild(document.createTextNode(text.slice(pos)));
+}
+
+export function renderNotes(notes, images, format, options = {}) {
+  notes = notes || "";
+  images = images || [];
+  const runs = runsToJs(notes, parseFormat(format));
+  const fragment = document.createDocumentFragment();
+  let imageIndex = 0;
+  for (const seg of segments(notes, runs)) {
+    const part = notes.slice(seg.start, seg.end);
+    const pieces = part.split(OBJECT);
+    pieces.forEach((piece, index) => {
+      if (piece) {
+        if (seg.href) {
+          const a = document.createElement("a");
+          a.className = "notes-link";
+          a.href = seg.href;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = piece;
+          a.addEventListener("click", event => event.stopPropagation());
+          fragment.appendChild(a);
+        } else {
+          appendLinkified(fragment, piece);
+        }
+      }
+      if (index < pieces.length - 1) {
+        const src = images[imageIndex++];
+        if (src) {
+          const img = document.createElement("img");
+          img.className = "notes-image";
+          img.src = src;
+          img.alt = "";
+          img.draggable = false;
+          img.addEventListener("click", event => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (options.onImageClick) options.onImageClick(src);
+          });
+          fragment.appendChild(img);
+        }
+      }
+    });
+  }
+  return fragment;
+}

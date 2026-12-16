@@ -5,6 +5,7 @@
 ## 总体结构
 
 - 源码按 **common / platform** 组织：`ctod/common/`、`qml/common/` 是三个平台共用的代码；`ctod/platform/` 和 `qml/platform/` 下按 `windows/`、`ios/`、`android/` 分开放平台相关的代码（Android 的 Java 代码也在 `ctod/platform/android/java/`）。测试同样分为 `tests/common/` 和 `tests/platform/`。
+- 浏览器版：`web_server.py`（启动服务、管理账号的命令行）→ `ctod/platform/web/`（服务端）→ `web/`（原生 HTML/CSS/ES 模块前端，不需要 Node.js 或构建步骤）。服务端直接复用 `ctod/common/` 的 `TodoRepository`、`TodoListModel`、`ImageStore`、`amap`、`lunar`、`notes` 等模型和逻辑；每个账号有独立的 `UserContext`。没有使用 QtHttpServer：PySide6 6.10 的 QtHttpServer 绑定无法按预期调用 `bind(host, port)`、无法把路径参数传给回调、返回的响应对象也会报转换错误，所以 HTTP 层改用 Python 标准库 `http.server.HTTPServer`（单线程顺序处理请求），进程内创建 `QCoreApplication` 提供 Qt 环境但不进入 `exec()`。
 - 分层：`ctod/common/storage.py`（`TodoRepository`，sqlite3，不依赖 Qt）→ `ctod/common/model.py`（Qt 模型：`TodoListModel`、`TodoFilterModel`、`TrashModel`）→ `qml/common/`（界面）。
 - `main.py` 创建数据库、模型和各个服务（提醒、定位、高德、图片、语言、偏好、农历），作为初始属性交给 `qml/common/Main.qml`；QML 只通过属性、信号和槽使用它们。
 - 主页（`TodoListPage.qml`）的三个列表都是 `TodoFilterModel`：日期视图用 `dayFilter`（选中的那天、默认含已完成（日期标题行的“隐藏已完成”按钮切换 `showCompleted`）、手工顺序、`hideDiary` 不含日记），地址列表用 `addressFilter`（`addressView`，只有地址条目），日记列表用 `diaryFilter`（`diaryView`，只有日记，不分日期，按日记的日期最新在前、同一天按左列显示的时间（当天写的为创建时分，否则 00:00）再按创建时间最新在前）。日期视图和地址列表可以长按拖动排序，日记列表不能；地址列表和日记列表由 `subList`（"address" / "diary"）切换显示。
@@ -16,6 +17,7 @@
 ```
 CToD/
 ├── main.py                       # 入口：数据目录与改名迁移、创建模型和平台服务、加载 qml/common/Main.qml
+├── web_server.py                 # Web 版入口：启动 HTTP 服务（默认 127.0.0.1:8080）、账号管理命令行（user add/passwd/list）
 ├── ctod/
 │   ├── __init__.py               # 版本号 __version__ 和作者 __author__（“关于”和 exe 文件属性使用）
 │   ├── common/                   # 三个平台共用的代码（不导入平台专属包）
@@ -35,6 +37,15 @@ CToD/
 │   │   └── translations_rc.py    # 由 i18n/translations.qrc 生成，内嵌 .qm 翻译（不要手动修改）
 │   └── platform/                 # 平台相关的代码，按平台分包
 │       ├── __init__.py           # is_android()、create_notifier()（按平台选提醒实现）、reverse_geocoder()；common 只通过这里使用平台代码
+│       ├── web/                  # Web 版服务端（浏览器访问，见 PLAT.md「Web」）
+│       │   ├── server.py         # 标准库 HTTPServer 封装、静态文件与 API 分发、CSP 等安全响应头
+│       │   ├── api.py            # /api/v1/* 路由：认证、bootstrap、todos、trash、settings、images、lunar、amap、i18n、import
+│       │   ├── accounts.py       # 账号（PBKDF2-HMAC-SHA256 200000 次）、会话（哈希 token、Cookie / Bearer）、登录限速、每用户设置
+│       │   ├── contexts.py       # UserContext（每用户 TodoRepository / TodoListModel / ImageStore / pasted）和 ContextManager（按分钟 tick）
+│       │   ├── serialize.py      # 任务 / 垃圾箱 / 状态 DTO（含 locked、expanded、startTime 等派生字段和图片 URL）
+│       │   ├── import_data.py    # 桌面数据 zip 校验与替换（todos.db + 引用的 images；路径 / 大小 / 完整性检查）
+│       │   ├── amap_client.py    # 服务端调用高德 Web 服务（搜索、逆地理、链接构造）
+│       │   └── translations.py   # 合并 i18n/ctod_zh_CN.ts 与 web/i18n-web.json，供 /api/v1/i18n/<lang>
 │       ├── windows/              # Windows
 │       │   ├── app_id.py         # AppUserModelID：通知来源名称和图标（注册表）、独立的任务栏按钮、改名前通知的清理
 │       │   ├── notifier.py       # WindowsNotifier：windows-toasts 预约的系统通知
@@ -65,6 +76,11 @@ CToD/
 │       └── windows/
 │           └── TrayIcon.qml      # Windows 通知区域（托盘）图标和右键菜单（Main.qml 只在 Windows 上加载）
 ├── i18n/                         # 翻译：ctod_zh_CN.ts（源文件）、ctod_zh_CN.qm（编译结果）、translations.qrc
+├── web/                          # Web 版前端静态资源（由 web_server.py 提供）
+│   ├── index.html                # 入口页面（登录页 + 应用容器）
+│   ├── css/app.css               # 全部样式（手机 / 桌面响应式布局）
+│   ├── i18n-web.json             # Web 专用词条（en / zh_CN）
+│   └── js/                       # 原生 ES 模块：api / store / app / main-view / detail-view / trash-view / calendar / map / notes / notes-editor / image-viewer / dialog / i18n / icons / lunar / maplink / geo / util
 ├── res/                          # 应用图标：wawaj.png（原图）、wawaj.ico（Windows）、ios/（iOS）、android/（Android）、make_icons.py
 ├── tests/                        # pytest 单元测试，与源码对应
 │   ├── common/                   # ctod/common 和 main.py 的测试
@@ -95,6 +111,7 @@ CToD/
 - 从任务中移除图片、在垃圾箱中“全部清除”时，对应的图片文件会一并删除（删除到垃圾箱时保留）。
 - 粘贴的截图类图片先保存为数据目录下 `pasted/` 中的 PNG，保存任务时复制到 `images/`；`pasted/` 在每次启动时清空。
 - 日期视图的显示选项（是否显示日历 `view/calendarShown`、是否显示当天已完成的任务 `view/showCompleted`）保存在 QSettings（`ctod/common/view_state.py` 的 `ViewState`，Windows 上在注册表 `HKCU\Software\CToD\CToD\view`），`main.py` 启动时用保存的值初始化日期视图的筛选（`dayFilter.showCompleted`）。
+- **Web 版数据**：`web_server.py` 默认使用 `QStandardPaths.AppDataLocation/server`（Windows 为 `%APPDATA%\CToD\CToD\server`），可用 `--data-dir` 指定。`accounts.db` 保存 `users`（用户名、PBKDF2-HMAC-SHA256 200000 次迭代的密码哈希与盐）、`sessions`（只保存会话 token 的 SHA-256 和到期时间，默认 30 天）和 `user_settings`（`calendar_shown`、`show_completed`、`language`、`amap_key`、`amap_secret`）。每个账号在 `users/<id>/` 下有独立的 `todos.db`、`images/`、`pasted/`，目录结构及数据库格式与 App 数据目录相同（复用 `TodoRepository`、`ImageStore`）。`UserContext` 打开时先 `roll_repeats()` 再 `carry_over()`，`ContextManager` 在每个 API 请求时按分钟检查所有已加载用户；数据或派生状态变化会递增 `revision`，前端每 15 秒轮询 `/api/v1/revision` 并在页面重新可见时刷新。浏览器上传的图片先写入该用户的 `pasted/`，保存任务时转存到 `images/`；超过 24 小时的临时文件在加载用户时清理。
 
 ## 地图服务（高德地图）
 
@@ -105,6 +122,7 @@ CToD/
   - 大头针处地址：`/v3/geocode/regeo`（省名在地级市地址前会去掉）。
   - 导航/打开：`uri.amap.com` 链接，手机上已安装高德地图 App 时会直接打开 App。
 - 坐标系：高德使用 GCJ-02，GPS 使用 WGS-84（国内两者相差几百米）。应用里保存的“纬度, 经度”文字始终是 **WGS-84**，因此旧版本（OpenStreetMap）保存的坐标无需迁移；只在显示到高德地图、发给高德接口时转换（`ctod/common/amap.py`，境外坐标不转换）。
+- Web 版（`ctod/platform/web/amap_client.py`、`web/js/geo.js`、`web/js/map.js`）：Key 和签名密钥按账号保存在服务端 `user_settings`，不会发给浏览器；搜索、逆地理和导航/搜索链接由服务端接口 `/api/v1/amap/search|regeo|url` 调用高德 Web 服务；浏览器端负责 WGS-84 ↔ GCJ-02 转换；地图图块由浏览器直接向 `webrd0x.is.autonavi.com` 请求（CSP 允许这些域名），不需要 Key。浏览器的定位按钮使用 `navigator.geolocation`（需要 HTTPS 或 `localhost`）。
 
 ## 多语言
 
@@ -125,6 +143,8 @@ CToD/
 ```
 
 `tests/common/test_i18n.py` 会检查 .ts 中是否还有未翻译的条目，以及 `translations_rc.py` 是否与 .qm 一致。新增语言时，在 `ctod/common/i18n.py` 的 `LANGUAGES` 里加一项，创建对应的 `i18n/ctod_<code>.ts`，并把 `.qm` 加进 `translations.qrc`。
+
+Web 版另外使用 `web/i18n-web.json` 保存 Web 专用词条（登录、账号、导入、错误提示等；键为英文原文，包含 `en` 和 `zh_CN` 两套，`%1` 等占位符与 `t()` 共用）。`web_server.py` 启动时把 `i18n/ctod_zh_CN.ts` 和 `web/i18n-web.json` 合并，通过 `GET /api/v1/i18n/<lang>` 提供给前端；修改 `web/i18n-web.json` 后需要重启服务。前端语言由账号设置 `language` 决定（`auto` 时跟随浏览器语言），中英文以外的语言回落为英文。
 
 ## 开发环境
 
@@ -155,9 +175,21 @@ PIP_INDEX=https://mirrors.aliyun.com/pypi/simple ./CToD/start.sh   # 换 pip 源
 - 依赖按 `requirements.txt` 检查（按平台标记筛选，如 `windows-toasts` 只在 Windows 上需要；`pytest` 只用于测试，不检查）：未安装或版本低于要求的才用该 Python 的 pip 安装，然后启动；安装失败时不启动。需要 Python 3.9 或更高版本。
 - 安装默认用清华镜像（`https://pypi.tuna.tsinghua.edu.cn/simple`，PySide6 包很大，官方源在国内很慢）；用 `PIP_INDEX` 换别的源，`PIP_INDEX= ./CToD/start.sh` 用官方 PyPI，已设置的 `PIP_INDEX_URL` 优先。
 
+Web 版（依赖与 App 相同，不需要 Node.js）：
+
+```powershell
+..\.venv\Scripts\python.exe web_server.py --host 127.0.0.1 --port 8080
+..\.venv\Scripts\python.exe web_server.py --data-dir D:\data\ctod-web user add alice
+..\.venv\Scripts\python.exe web_server.py --data-dir D:\data\ctod-web user list
+```
+
+- `user add` / `user passwd` 会交互式提示输入密码；`user passwd` 成功后注销该账号已有会话。公网部署用 `--behind-proxy` / `--secure-cookies` 配合 HTTPS 反向代理，说明见 README「Web 版」和 PLAT.md「Web」。
+
 ## 测试与检查
 
 ```powershell
 ..\.venv\Scripts\python.exe -m pytest
 ..\.venv\Scripts\pyside6-qmllint.exe (Get-ChildItem qml -Recurse -Filter *.qml).FullName
 ```
+
+Web 版目前没有单元测试和自动化 UI 脚本（已记入 AGENTS.md 第 5 节待补清单）；验证时启动 `web_server.py` 后用真实浏览器逐项检查，已有的手工验证记录见 PLAT.md「验证状态」。

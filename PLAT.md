@@ -1,6 +1,6 @@
 # 平台说明与约束
 
-使用说明见 [README.md](README.md)，架构见 [ARCH.md](ARCH.md)。平台相关的源码在 `ctod/platform/<windows|ios|android>/` 和 `qml/platform/windows/`，测试在 `tests/platform/`（目录见 ARCH.md「目录结构」）。CToD 在 Windows 上开发和打包；代码按 Android / iOS 可移植的方式编写（约定见 [AGENTS.md](AGENTS.md) 第 3 节）。
+使用说明见 [README.md](README.md)，架构见 [ARCH.md](ARCH.md)。平台相关的源码在 `ctod/platform/<windows|ios|android|web>/` 和 `qml/platform/windows/`，测试在 `tests/platform/`（目录见 ARCH.md「目录结构」）。CToD 在 Windows 上开发和打包；代码按 Android / iOS 可移植的方式编写（约定见 [AGENTS.md](AGENTS.md) 第 3 节）；浏览器版的服务端和前端在 `ctod/platform/web/`、`web/`，入口为 `web_server.py`，说明见下面的「Web」。
 
 ## 跨平台约定
 
@@ -239,6 +239,16 @@ adb install -r CToD-*-arm64-v8a-debug.apk                        # 已经打过�
 
 详见官方文档 <https://doc.qt.io/qtforpython-6/deployment/deployment-pyside6-android-deploy.html>。
 
+## Web
+
+- 入口 `web_server.py`：默认只监听 `127.0.0.1:8080`（`--host` / `--port` / `--data-dir`），用 Python 标准库 `http.server.HTTPServer` 单线程顺序处理请求，并在同一进程里创建 `QCoreApplication` 驱动 `TodoListModel` 等 Qt 对象（不进入 `exec()`）。没有使用 QtHttpServer：实测 PySide6 6.10 的绑定不能按预期调用 `bind(host, port)`、回调拿不到路径参数、返回 `QHttpServerResponse` 报转换错误，所以 HTTP 层改用标准库实现；服务端代码在 `ctod/platform/web/`，前端静态文件在 `web/`，目录见 ARCH.md。
+- 服务端模块：`api.py` 提供 `/api/v1/*` 接口和静态文件服务；`accounts.py` 管理账号、会话、登录限速和每用户设置；`contexts.py` 为每个账号创建独立的 `TodoRepository` / `TodoListModel` / `ImageStore`，加载时和每分钟请求检查时执行 `roll_repeats()` + `carry_over()`；`serialize.py` 生成界面所需 DTO；`import_data.py` 导入桌面数据 zip；`amap_client.py` 调用高德 Web 服务；`translations.py` 合并 `.ts` 和 `web/i18n-web.json`。前端全部是原生 ES 模块（`web/js/`），不需要 Node.js 或构建步骤。
+- 认证与安全：密码用 PBKDF2-HMAC-SHA256（200000 次迭代、16 字节随机盐）保存；会话 token 只在服务端保存 SHA-256，浏览器使用 `ctod_session` Cookie（HttpOnly、SameSite=Lax，HTTPS 时加 `Secure`），也支持 `Authorization: Bearer` 和 `POST /api/v1/auth/token` 供将来的原生客户端使用；会话默认 30 天。所有修改类请求要求 `X-Requested-With: CToD`，并在带 `Origin` 时要求与 `Host` 同源；登录失败按来源 IP 和 IP+用户名分别限速（5 分钟内最多 10 次失败）；响应带 CSP、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: same-origin`。
+- 反向代理：只有加 `--behind-proxy` 才信任 `X-Forwarded-For` / `X-Forwarded-Proto`（代理提供 HTTPS 时 Cookie 自动带 `Secure`）；`--secure-cookies` 强制 Cookie 带 `Secure`。默认不信任转发头，避免客户端伪造 IP。公网部署必须放在 HTTPS 反向代理后面；浏览器的 geolocation、剪贴板 API 也要求 HTTPS 或 `localhost`。
+- 每用户数据与导入：`<数据目录>/users/<id>/` 下是独立的 `todos.db`、`images/`、`pasted/`，结构与 App 数据目录相同。导入通过 `POST /api/v1/import/desktop` 上传 zip，校验路径（拒绝 `..`、绝对路径、盘符、符号链接）、条目数和大小、`todos.db` 的 SQLite 完整性与 `todos` 表，只提取数据库实际引用的图片；替换账号目录后重新加载用户上下文，失败时回滚。限制：请求体 300 MB、zip 256 MB、解压后 1 GB、最多 50000 个条目。
+- 功能范围与限制：支持当前 App 的主要功能（日期视图、日记、地址列表、详细信息页、备注编辑、高德地图选点/导航、垃圾箱、复制、长按拖动、测试模式、中英文、快捷键 Ctrl+M/A/D/T/E）；**不实现**系统提醒/推送通知（闹钟字段可编辑和显示，但不推送）、系统托盘、窗口大小记忆、离线缓存和 Service Worker。服务单线程顺序处理请求，前端每 15 秒轮询版本刷新，适合个人或小团队自用；同一任务并发修改时最后保存的生效。
+- 验证方式：用 `python web_server.py --host 127.0.0.1 --port 18081 --data-dir <临时目录>` 启动测试服务，用系统 Edge 无头模式通过 CDP（Chrome DevTools Protocol）驱动真实浏览器逐项点击、输入、截图核对；记录见下面「验证状态」的 Web 条目。
+
 ## 验证状态
 
 - 列表行只在单击标题行时展开/折叠、展开的备注可选中复制（`qml/common/TodoDelegate.qml` 的 `onTitleLine`、`notesText`、`copyNotes`）已在 Windows 真实窗口里用模拟鼠标/按键验证过（中英文界面，截图核对）：单击备注、单击最下面的时间行都不折叠；鼠标拖动选中备注文字，Ctrl+C 复制的就是选中的文字；右键弹出“复制 / 全部复制”且选区保留，“全部复制”得到完整的纯文字备注（内嵌图片的占位符已去掉）；备注里的链接单击照常打开且不折叠；单击标题行折叠、再单击展开；从标题行左滑打开左滑按钮、长按标题行拿起这一行。手机上的长按弹出菜单、触摸拖选文字，以及从备注区域开始的滑动/滚动手感**未验证**。
@@ -264,3 +274,4 @@ adb install -r CToD-*-arm64-v8a-debug.apk                        # 已经打过�
 - 去掉列表行的“今天/之前/未来”标签后已在 Windows 真实窗口里验证过：行上不再有该标签；往日已完成的任务仍锁定（昨天完成的任务 locked，今天完成的不 locked）。
 - 日期视图取消按时间排序后已在 Windows 真实窗口里验证过：当天的任务按手工顺序（创建顺序）排列，与开始时间无关；长按拖动可以调整顺序并保存；改了开始/结束时间后位置不变，左边的时间列显示新的时间（截图核对）。
 - 已在 Redmi K50（HyperOS / Android 14）真机上验证过的功能（历史记录，之后不再逐项重复点验）：启动、增删改查、地图选点（拖动 + 右侧 ＋/－ 缩放、搜索框右侧的“搜索”按钮、顶部一行避开系统状态栏）与定位、导航图标打开高德 App、提醒（闹钟准时响铃 + 全屏提醒界面）、日记（新建时打开开关、行首显示笔记本图标且点不动、筛选“仅日记”、日历上的蓝色小点）、地址条目/地址视图（菜单切换到地址视图、行首是大头针且行内只剩导航图标、地址视图里 “+” 新建时不显示类型开关、位置输入框直接出现、“位置”开关不显示、保存后只出现在地址视图；已存在的地址条目再编辑时同样不显示类型开关和“位置”开关；普通任务里打开“地址”后类型开关立刻消失、位置输入框直接出现）、列表与日期视图上方的完成度（“已完成 1 / 13”、百分比和进度条）、详细信息页在输入法弹出时能上下滑动且正在输入的输入框会自动滚到键盘上方、菜单里选过的项目再次打开时不再带灰色高亮、备注中插入图片（选择器多选后插入并保存）。尚未验证：返回键、全屏提醒在锁屏上的自动弹出（依赖 MIUI 的“后台弹出界面”权限）。如果地图空白，先检查生成工程的 `libs` 中是否包含 `geoservices` 插件。
+- Web 版（`web_server.py` + `ctod/platform/web/` + `web/`）已在 Windows 上用 Python 3.9 + PySide6 6.10.3 启动测试服务（`127.0.0.1:18081`），用系统 Edge 无头模式通过 CDP 驱动真实浏览器逐项点击、输入并截图核对（不是 Qt WebEngine）：认证（登录错误提示、会话 Cookie、退出 / 重新登录、修改密码错误留在对话框并提示 / 成功、多用户数据隔离）、主界面（日历 42 格、农历 / 节日 / 节气、中文周一起始与英文周日起始、隐藏日历 / 隐藏已完成并记忆、完成度、行按备注默认展开、单击标题切换并记住、时间列、创建 / 完成 / 修改时间、状态图标、测试模式 5 连点、左滑操作、长按拖动排序、隐藏已完成约 0.7 秒消失、自动顺延的今天副本 09:00 和昨天的垃圾箱图标 / “已顺延” / 仅复制和删除）、详细信息页（新建 / 编辑、标题必填、日记 / 地址类型切换后永久隐藏、日期日历内联展开与过去日期禁用、长按日历日期新建、时间默认下一整点 +1 小时及过去时间 / 结束早于开始 / 闹钟已过 / 短重复已过校验、重复编辑器每 2 天保存并显示、位置输入与地图选点、只读锁定详情）、备注（链接对话框自动补 `https://`、数字 / 图标弹窗、图片上传插入、Enter 换行、Tab 4 空格、Ctrl+Z 撤销、右键“复制 / 全部复制”、图片全屏查看器双击缩放与 Esc 关闭）、地址列表导航箭头和高德导航 URL 坐标转换、日记列表日期与倒序、复制窗口过去日期禁用、垃圾箱恢复 / 清空、桌面数据导入（有效 zip 替换数据；无效 zip 显示中文“导入失败：不是有效的 zip 文件”）、中英文切换（含 Web 专用词条与改密 / 导入对话框）、快捷键 Ctrl+M/A/D/T/E 与 Esc、放弃更改确认、桌面 1100×800 和窄屏 420×850 布局截图。**未验证 / 未实现**：系统提醒 / 推送通知（本版不实现）、真实手机浏览器（仅无头 Edge 窄屏模拟）、Safari / Firefox、HTTPS 反向代理实际部署、浏览器粘贴图片、Ctrl+单击打开备注链接和链接删除、带 Key 的高德搜索 / 逆地理成功路径及定位失败分支、`python web_server.py user add` / `user passwd` 的交互式密码输入（只验证了 `user list`）、`pagehide` 自动保存、并发修改行为；Web 版还没有单元测试和自动化 UI 脚本（已记入 AGENTS.md 第 5 节）。

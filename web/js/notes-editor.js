@@ -1,0 +1,584 @@
+import {
+  OBJECT, parseFormat, dumpFormat, runsToJs, runsToPy, segments,
+  setLinkRuns, formatAt, linkRangeAt, normalizeUrl,
+} from "./notes.js";
+
+function nodeLength(node) {
+  if (node.nodeType === 3) return node.data.length;
+  if (node.nodeType === 1) {
+    if (node.tagName === "IMG" || node.tagName === "BR") return 1;
+    let total = 0;
+    for (const child of node.childNodes) total += nodeLength(child);
+    return total;
+  }
+  return 0;
+}
+
+function serializeDom(root) {
+  const textParts = [];
+  const images = [];
+  const runs = [];
+  let length = 0;
+
+  function appendText(value) {
+    if (!value) return;
+    textParts.push(value);
+    length += value.length;
+  }
+
+  function visit(element, isRoot = false) {
+    const children = [...element.childNodes];
+    children.forEach((child, index) => {
+      if (child.nodeType === 3) {
+        appendText(child.data.replace(/\u00a0/g, " "));
+        return;
+      }
+      if (child.nodeType !== 1) return;
+      const tag = child.tagName;
+      if (tag === "BR") {
+        // Browsers leave a trailing <br> in an empty editable; ignore that filler.
+        if (isRoot && index === children.length - 1) return;
+        appendText("\n");
+        return;
+      }
+      if (tag === "IMG") {
+        images.push(child.dataset.src || child.getAttribute("src") || "");
+        appendText(OBJECT);
+        return;
+      }
+      if (tag === "A") {
+        const start = length;
+        for (const grand of child.childNodes) {
+          if (grand.nodeType === 3) {
+            appendText(grand.data.replace(/\u00a0/g, " "));
+          } else if (grand.nodeType === 1) {
+            const grandTag = grand.tagName;
+            if (grandTag === "IMG") {
+              images.push(grand.dataset.src || grand.getAttribute("src") || "");
+              appendText(OBJECT);
+            } else if (grandTag === "BR") {
+              appendText("\n");
+            } else {
+              visit(grand, false);
+            }
+          }
+        }
+        const end = length;
+        const href = child.dataset.href || child.getAttribute("data-href") || "";
+        if (end > start && href) runs.push({ start, end, href });
+        return;
+      }
+      if (tag === "DIV" || tag === "P" || tag === "LI") {
+        if (length > 0 && !textParts.join("").endsWith("\n")) appendText("\n");
+        visit(child, false);
+        return;
+      }
+      visit(child, false);
+    });
+  }
+  visit(root, true);
+  const notes = textParts.join("");
+  return { notes, images, runs: normalizeRuns(runs, notes.length) };
+}
+
+function normalizeRuns(runs, textLength) {
+  const clamped = runs
+    .map(run => ({
+      start: Math.max(0, Math.min(textLength, run.start)),
+      end: Math.max(0, Math.min(textLength, run.end)),
+      href: run.href,
+    }))
+    .filter(run => run.end > run.start && run.href);
+  clamped.sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged = [];
+  for (const run of clamped) {
+    const last = merged[merged.length - 1];
+    if (last && last.end === run.start && last.href === run.href) last.end = run.end;
+    else merged.push({ ...run });
+  }
+  return merged;
+}
+
+function buildDom(root, notes, images, runs) {
+  while (root.firstChild) root.removeChild(root.firstChild);
+  const fragment = document.createDocumentFragment();
+  let imageIndex = 0;
+  for (const seg of segments(notes, runs)) {
+    const part = notes.slice(seg.start, seg.end);
+    const pieces = part.split(OBJECT);
+    pieces.forEach((piece, index) => {
+      if (piece) {
+        if (seg.href) {
+          const a = document.createElement("a");
+          a.className = "notes-link";
+          a.dataset.href = seg.href;
+          a.textContent = piece;
+          fragment.appendChild(a);
+        } else {
+          fragment.appendChild(document.createTextNode(piece));
+        }
+      }
+      if (index < pieces.length - 1) {
+        const src = images[imageIndex++];
+        if (src) {
+          const img = document.createElement("img");
+          img.className = "notes-editor-image";
+          img.src = src;
+          img.dataset.src = src;
+          img.alt = "";
+          img.draggable = false;
+          img.contentEditable = "false";
+          fragment.appendChild(img);
+        }
+      }
+    });
+  }
+  root.appendChild(fragment);
+}
+
+function offsetOfPoint(root, node, offset) {
+  if (node === root) {
+    let pos = 0;
+    for (let i = 0; i < offset && i < root.childNodes.length; i++) {
+      pos += nodeLength(root.childNodes[i]);
+    }
+    return pos;
+  }
+  let pos = 0;
+  let found = null;
+  function visit(element) {
+    for (const child of element.childNodes) {
+      if (found !== null) return;
+      if (child === node) {
+        if (child.nodeType === 3) {
+          found = pos + Math.min(offset, child.data.length);
+        } else if (child.nodeType === 1) {
+          if (child.tagName === "IMG" || child.tagName === "BR") {
+            found = pos + (offset > 0 ? 1 : 0);
+          } else {
+            let p = pos;
+            for (let i = 0; i < offset && i < child.childNodes.length; i++) {
+              p += nodeLength(child.childNodes[i]);
+            }
+            found = p;
+          }
+        } else {
+          found = pos;
+        }
+        return;
+      }
+      if (child.nodeType === 3) {
+        pos += child.data.length;
+      } else if (child.nodeType === 1) {
+        if (child.tagName === "IMG" || child.tagName === "BR") {
+          pos += 1;
+        } else {
+          visit(child);
+          if (found !== null) return;
+        }
+      }
+    }
+  }
+  visit(root);
+  return found === null ? 0 : found;
+}
+
+function collectLeaves(root) {
+  const leaves = [];
+  let pos = 0;
+  function walk(element) {
+    for (const child of element.childNodes) {
+      if (child.nodeType === 3) {
+        const len = child.data.length;
+        leaves.push({ type: "text", node: child, start: pos, end: pos + len });
+        pos += len;
+      } else if (child.nodeType === 1) {
+        if (child.tagName === "IMG" || child.tagName === "BR") {
+          leaves.push({ type: "atom", node: child, start: pos, end: pos + 1 });
+          pos += 1;
+        } else {
+          walk(child);
+        }
+      }
+    }
+  }
+  walk(root);
+  return { leaves, total: pos };
+}
+
+function setSelectionOffsets(root, start, end) {
+  const { leaves, total } = collectLeaves(root);
+  const selection = window.getSelection();
+  if (!selection) return;
+  const boundary = (offset, preferEnd) => {
+    if (leaves.length === 0) return { node: root, offset: 0 };
+    if (offset <= 0) {
+      const first = leaves[0];
+      if (first.type === "text") return { node: first.node, offset: 0 };
+      const parent = first.node.parentNode;
+      return { node: parent, offset: Array.prototype.indexOf.call(parent.childNodes, first.node) };
+    }
+    if (offset >= total) {
+      const last = leaves[leaves.length - 1];
+      if (last.type === "text") return { node: last.node, offset: last.node.data.length };
+      const parent = last.node.parentNode;
+      return { node: parent, offset: Array.prototype.indexOf.call(parent.childNodes, last.node) + 1 };
+    }
+    for (const leaf of leaves) {
+      if (offset < leaf.start || offset > leaf.end) continue;
+      if (leaf.type === "text") {
+        if (offset > leaf.start && offset < leaf.end) {
+          return { node: leaf.node, offset: offset - leaf.start };
+        }
+        if (offset === leaf.start) return { node: leaf.node, offset: 0 };
+        if (offset === leaf.end) return { node: leaf.node, offset: leaf.node.data.length };
+      } else {
+        const parent = leaf.node.parentNode;
+        const index = Array.prototype.indexOf.call(parent.childNodes, leaf.node);
+        if (offset === leaf.start) return { node: parent, offset: index };
+        if (offset === leaf.end) return { node: parent, offset: index + 1 };
+      }
+    }
+    const last = leaves[leaves.length - 1];
+    if (last.type === "text") return { node: last.node, offset: last.node.data.length };
+    const parent = last.node.parentNode;
+    return { node: parent, offset: Array.prototype.indexOf.call(parent.childNodes, last.node) + 1 };
+  };
+  const a = boundary(start, false);
+  const b = boundary(end, true);
+  try {
+    const range = document.createRange();
+    range.setStart(a.node, a.offset);
+    range.setEnd(b.node, b.offset);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  } catch {
+    // Selection restore is best-effort.
+  }
+}
+
+export class NotesEditor {
+  constructor(container, options = {}) {
+    this.root = container;
+    this.options = options;
+    this.root.classList.add("notes-editor");
+    this.root.contentEditable = "true";
+    this.root.spellcheck = false;
+    this.root.setAttribute("role", "textbox");
+    this.root.setAttribute("aria-multiline", "true");
+    if (options.placeholder) this.root.dataset.placeholder = options.placeholder;
+    this.notes = "";
+    this.images = [];
+    this.runs = [];
+    this.history = [];
+    this.historyIndex = -1;
+    this.composing = false;
+    this._attach();
+  }
+
+  _attach() {
+    const root = this.root;
+    root.addEventListener("input", () => {
+      if (this.composing) return;
+      this._syncFromDom();
+      this._recordHistory(true);
+      this._notify();
+    });
+    root.addEventListener("compositionstart", () => { this.composing = true; });
+    root.addEventListener("compositionend", () => {
+      this.composing = false;
+      this._syncFromDom();
+      this._recordHistory(true);
+      this._notify();
+    });
+    root.addEventListener("keydown", event => {
+      if (this.composing) return;
+      const mod = event.ctrlKey || event.metaKey;
+      if (mod && !event.altKey && event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        if (event.shiftKey) this.redo();
+        else this.undo();
+        return;
+      }
+      if (mod && !event.altKey && event.key.toLowerCase() === "y") {
+        event.preventDefault();
+        this.redo();
+        return;
+      }
+      if (event.key === "Enter" && !mod && !event.altKey) {
+        event.preventDefault();
+        this.insertText("\n");
+        return;
+      }
+      if (event.key === "Tab" && !mod && !event.altKey) {
+        event.preventDefault();
+        this.insertText("    ");
+      }
+    });
+    root.addEventListener("paste", event => {
+      const clipboard = event.clipboardData;
+      if (!clipboard) return;
+      const imageFiles = [];
+      if (clipboard.items) {
+        for (const item of clipboard.items) {
+          if (item.kind === "file" && item.type.startsWith("image/")) {
+            const file = item.getAsFile();
+            if (file) imageFiles.push(file);
+          }
+        }
+      }
+      if (imageFiles.length && this.options.onPasteImages) {
+        event.preventDefault();
+        const offsets = this.selectionOffsets() || { start: this.notes.length, end: this.notes.length };
+        this.options.onPasteImages(imageFiles, offsets);
+        return;
+      }
+      const text = clipboard.getData("text/plain");
+      if (text) {
+        event.preventDefault();
+        this.insertText(text);
+      }
+    });
+    root.addEventListener("click", event => {
+      const target = event.target;
+      if (target && target.tagName === "IMG") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (this.options.onImageClick) this.options.onImageClick(target.dataset.src || target.src);
+        return;
+      }
+      const anchor = target && target.closest ? target.closest("a.notes-link") : null;
+      if (anchor && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        event.stopPropagation();
+        const href = anchor.dataset.href || anchor.getAttribute("data-href") || "";
+        if (href && this.options.onOpenLink) this.options.onOpenLink(href);
+      }
+    });
+  }
+
+  _syncFromDom() {
+    const data = serializeDom(this.root);
+    this.notes = data.notes;
+    this.images = data.images;
+    this.runs = data.runs;
+  }
+
+  _renderDom(selection = null) {
+    buildDom(this.root, this.notes, this.images, this.runs);
+    if (selection) setSelectionOffsets(this.root, selection.start, selection.end);
+  }
+
+  _notify() {
+    if (this.options.onChange) this.options.onChange(this.getContent());
+  }
+
+  _snapshot(selection) {
+    return {
+      notes: this.notes,
+      images: [...this.images],
+      runs: this.runs.map(run => ({ ...run })),
+      start: selection ? selection.start : null,
+      end: selection ? selection.end : null,
+    };
+  }
+
+  _sameState(a, b) {
+    return a.notes === b.notes && JSON.stringify(a.images) === JSON.stringify(b.images)
+      && JSON.stringify(a.runs) === JSON.stringify(b.runs);
+  }
+
+  _resetHistory() {
+    const sel = this.selectionOffsets();
+    this.history = [this._snapshot(sel)];
+    this.historyIndex = 0;
+    this._lastTyping = 0;
+  }
+
+  _recordHistory(typing) {
+    const sel = this.selectionOffsets();
+    const snapshot = this._snapshot(sel);
+    const current = this.history[this.historyIndex];
+    const now = Date.now();
+    if (current && this._sameState(current, snapshot)) {
+      current.start = snapshot.start;
+      current.end = snapshot.end;
+      return;
+    }
+    if (typing && current && this.historyIndex >= 0 && now - this._lastTyping < 700) {
+      this.history[this.historyIndex] = snapshot;
+      this.history.length = this.historyIndex + 1;
+    } else {
+      this.history = this.history.slice(0, this.historyIndex + 1);
+      this.history.push(snapshot);
+      if (this.history.length > 120) this.history.shift();
+      this.historyIndex = this.history.length - 1;
+    }
+    this._lastTyping = typing ? now : 0;
+  }
+
+  _restoreSnapshot(snapshot) {
+    this.notes = snapshot.notes;
+    this.images = [...snapshot.images];
+    this.runs = snapshot.runs.map(run => ({ ...run }));
+    const sel = snapshot.start !== null && snapshot.end !== null
+      ? { start: snapshot.start, end: snapshot.end } : null;
+    this._renderDom(sel);
+    this._notify();
+  }
+
+  load(notes, images, format) {
+    this.notes = notes || "";
+    this.images = [...(images || [])];
+    this.runs = runsToJs(this.notes, parseFormat(format));
+    this._renderDom();
+    this._resetHistory();
+  }
+
+  getContent() {
+    this._syncFromDom();
+    return {
+      notes: this.notes,
+      images: [...this.images],
+      format: dumpFormat(runsToPy(this.notes, this.runs)),
+    };
+  }
+
+  sync() {
+    return this.getContent();
+  }
+
+  focus() {
+    this.root.focus();
+  }
+
+  hasFocus() {
+    return document.activeElement === this.root || this.root.contains(document.activeElement);
+  }
+
+  selectionOffsets() {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return null;
+    const range = selection.getRangeAt(0);
+    if (!this.root.contains(range.startContainer) || !this.root.contains(range.endContainer)) {
+      return null;
+    }
+    const start = offsetOfPoint(this.root, range.startContainer, range.startOffset);
+    const end = offsetOfPoint(this.root, range.endContainer, range.endOffset);
+    return { start: Math.min(start, end), end: Math.max(start, end) };
+  }
+
+  selectionOrEnd() {
+    const offsets = this.selectionOffsets();
+    if (offsets) return offsets;
+    return { start: this.notes.length, end: this.notes.length };
+  }
+
+  _currentRange() {
+    const selection = window.getSelection();
+    if (selection && selection.rangeCount > 0) {
+      const range = selection.getRangeAt(0);
+      if (this.root.contains(range.startContainer) && this.root.contains(range.endContainer)) {
+        return range;
+      }
+    }
+    const range = document.createRange();
+    range.selectNodeContents(this.root);
+    range.collapse(false);
+    return range;
+  }
+
+  _insertNodesAtSelection(nodes) {
+    this.root.focus();
+    for (const node of nodes) {
+      const selection = window.getSelection();
+      let range;
+      if (selection && selection.rangeCount > 0) {
+        const candidate = selection.getRangeAt(0);
+        if (this.root.contains(candidate.startContainer) && this.root.contains(candidate.endContainer)) {
+          range = candidate;
+        }
+      }
+      if (!range) {
+        range = document.createRange();
+        range.selectNodeContents(this.root);
+        range.collapse(false);
+      }
+      range.deleteContents();
+      range.insertNode(node);
+      const after = document.createRange();
+      if (node.nodeType === 3) after.setStart(node, node.data.length);
+      else after.setStartAfter(node);
+      after.collapse(true);
+      if (selection) {
+        selection.removeAllRanges();
+        selection.addRange(after);
+      }
+    }
+  }
+
+  insertText(text) {
+    if (!text) return;
+    this._insertNodesAtSelection([document.createTextNode(text)]);
+    this._syncFromDom();
+    this._recordHistory(false);
+    this._notify();
+  }
+
+  insertImagesAt(offsets, urls) {
+    if (!urls || urls.length === 0) return;
+    this.root.focus();
+    if (offsets) setSelectionOffsets(this.root, offsets.start, offsets.end);
+    const nodes = urls.map(url => {
+      const img = document.createElement("img");
+      img.className = "notes-editor-image";
+      img.src = url;
+      img.dataset.src = url;
+      img.alt = "";
+      img.draggable = false;
+      img.contentEditable = "false";
+      return img;
+    });
+    this._insertNodesAtSelection(nodes);
+    this._syncFromDom();
+    this._recordHistory(false);
+    this._notify();
+  }
+
+  insertImages(urls) {
+    const offsets = this.hasFocus() ? this.selectionOrEnd() : null;
+    this.insertImagesAt(offsets, urls);
+  }
+
+  formatAtSelection() {
+    this._syncFromDom();
+    const offsets = this.selectionOrEnd();
+    return { ...formatAt(this.runs, offsets.start), selectionStart: offsets.start, selectionEnd: offsets.end };
+  }
+
+  linkAtOffset(pos) {
+    return linkRangeAt(this.runs, pos);
+  }
+
+  setLink(start, end, href) {
+    this._syncFromDom();
+    const next = setLinkRuns(this.runs, start, end, href ? normalizeUrl(href) : "");
+    this.runs = next;
+    this._renderDom({ start: end, end });
+    this._recordHistory(false);
+    this._notify();
+    this.root.focus();
+  }
+
+  undo() {
+    if (this.historyIndex <= 0) return;
+    this.historyIndex -= 1;
+    this._restoreSnapshot(this.history[this.historyIndex]);
+  }
+
+  redo() {
+    if (this.historyIndex >= this.history.length - 1) return;
+    this.historyIndex += 1;
+    this._restoreSnapshot(this.history[this.historyIndex]);
+  }
+}
