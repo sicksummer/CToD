@@ -361,7 +361,7 @@ export class MainView {
               showToast(t("Password changed"));
             } catch (err) {
               if (err.code === "invalid_credentials") showToast(t("Current password is wrong"));
-              else if (err.code === "invalid_password") showToast(t("Password must be at least 8 characters"));
+              else if (err.code === "invalid_password") showToast(t("Password must not be empty"));
               else showToast(err.detail || err.code);
             }
             return false;

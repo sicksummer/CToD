@@ -25,10 +25,8 @@ def validate_username(username: str) -> str:
 
 
 def validate_password(password: str) -> str:
-    if password is None or len(password) < 8:
-        raise ValueError("password must be at least 8 characters")
-    if len(password) > 256:
-        raise ValueError("password is too long")
+    if not password:
+        raise ValueError("password must not be empty")
     return password
 
 
