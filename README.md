@@ -145,6 +145,7 @@ CToD 是一个用 PySide6 + QtQuick/QML 编写的待办事项应用，界面参�
 - 高德 Key：在 “••• → 高德地图 Key…” 中按账号设置，保存在服务端；没有 Key 时地图仍可拖动选点、显示高德图块（浏览器直接加载），搜索和地址查询需要 Key。导航在浏览器中打开高德地图网页版。
 - 公网使用：不要把服务直接暴露在 HTTP 公网上。放在 HTTPS 反向代理（如 Nginx / Caddy）后面，并加 `--behind-proxy`（信任代理的 `X-Forwarded-For` / `X-Forwarded-Proto`，HTTPS 时 Cookie 自动带 `Secure`）或 `--secure-cookies`。浏览器的定位功能需要 HTTPS 或 `localhost`。
 - 实时性：服务端在每个请求时按分钟检查自动顺延和重复任务；前端每 15 秒检查一次版本，其他设备或标签页的改动会自动刷新到界面。没有实时协同编辑，同一任务同时修改时最后保存的生效。
+- 更新部署：改完 Web 代码后，在仓库根目录的 Git Bash 中运行 `./deploy.sh web`：脚本用 `ssh`/`scp`/`tar` 把 `web_server.py`、`ctod/__init__.py`、`ctod/common/`、`ctod/platform/__init__.py`、`ctod/platform/web/`、`web/`、`i18n/ctod_zh_CN.ts`、`res/wawaj.png` 上传到服务器的 `<WEB_DIR>/app`（整体替换，`venv/` 和 `data/` 不动），然后执行 `sudo systemctl restart <WEB_SERVICE>`。连接参数写在仓库根目录的 `.deploy.local`（不提交）里：`WEB_HOST=<服务器 IP>`、`WEB_USER=<用户名>`，可选 `WEB_SSH_PORT`（默认 22）、`WEB_DIR`（默认 `ctod-web`，相对于远程用户主目录；也可以写绝对路径）、`WEB_SERVICE`（默认 `ctod-web`）；也可以用 `--web-host`、`--web-user`、`--web-ssh-port`、`--web-dir`、`--web-service` 覆盖。目标名还可以写成 `pi` 或 `raspberrypi`，`--dry-run` 只打印将同步的文件。本机需要 `ssh`、`scp`、`tar`（Git Bash 自带）；建议配置 SSH 密钥登录，`sudo` 需要密码时会在终端提示输入（给该服务配置 sudo 免密规则后可以完全非交互）。
 
 ### 部署到 Linux / 树莓派（无桌面）
 
@@ -186,7 +187,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now ctod-web
 ```
 
-之后在局域网中用浏览器访问 `http://<树莓派 IP>:8080/`。时区要设成本地时区（如上面的 `Asia/Shanghai`），否则“今天”、自动顺延和重复任务会按 UTC 计算。
+之后在局域网中用浏览器访问 `http://<树莓派 IP>:8080/`。时区要设成本地时区（如上面的 `Asia/Shanghai`），否则“今天”、自动顺延和重复任务会按 UTC 计算。以后更新 Web 代码：在仓库根目录的 Git Bash 中执行 `./deploy.sh web`（先在 `.deploy.local` 里设置 `WEB_HOST` 和 `WEB_USER`，见上面的“更新部署”）。
 
 ## 语言
 

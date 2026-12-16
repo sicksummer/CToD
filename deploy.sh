@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Build CToD for Windows, Android or iOS with the matching pyside6 deploy tool.
+# Build CToD for Windows, Android or iOS with the matching pyside6 deploy tool, or deploy the
+# browser version (web_server.py + web/) to a Linux / Raspberry Pi host over ssh.
 #
-# Usage: ./deploy.sh [windows|android|ios] [options]
+# Usage: ./deploy.sh [windows|android|ios|web] [options]
 #   The target may also be given as -t/--target and defaults to windows.
 #
 # Windows (pyside6-deploy; run from Git Bash on Windows):
@@ -26,11 +27,23 @@
 #   --wheel-shiboken=PATH    shiboken6 iOS wheel (or set WHEEL_SHIBOKEN)
 #   --no-rubicon             do not fetch rubicon-objc for the iOS notifications
 #
+# Web (deploy to a Linux / Raspberry Pi host over ssh; replaces <dir>/app and restarts the service):
+#   --web-host HOST          ssh host (or set WEB_HOST; required)
+#   --web-user USER          ssh user (or set WEB_USER; required)
+#   --web-ssh-port PORT      ssh port (default 22; or set WEB_SSH_PORT)
+#   --web-dir DIR            server folder holding app/, venv/ and data/ (default ctod-web under the ssh user's
+#                            home; relative paths are under the remote home; or set WEB_DIR)
+#   --web-service NAME       systemd service to restart (default ctod-web; or set WEB_SERVICE)
+#   The remote app folder is replaced as a whole (the data folder and venv are left alone); sudo is
+#   used for `systemctl restart`, so an ssh key and a passwordless sudo rule for that service make
+#   the deploy non-interactive. Put WEB_HOST/WEB_USER in .deploy.local to avoid passing them.
+#
 # Common:
-#   --skip-tests             do not run pytest before building
-#   --dry-run                print what would be deployed without building (android, ios)
+#   --skip-tests             do not run pytest before building (windows, android, ios)
+#   --dry-run                print what would be deployed without building (android, ios, web)
 #   -h, --help               show this help
-# Env: PYTHON, WHEEL_PYSIDE, WHEEL_SHIBOKEN, ARCH, TEAM_ID, BUNDLE_ID, ADB, WSL_DISTRO, WSL_VENV
+# Env: PYTHON, WHEEL_PYSIDE, WHEEL_SHIBOKEN, ARCH, TEAM_ID, BUNDLE_ID, ADB, WSL_DISTRO, WSL_VENV,
+#      WEB_HOST, WEB_USER, WEB_SSH_PORT, WEB_DIR, WEB_SERVICE
 # ./.deploy.local (not committed) is sourced first for machine-local settings.
 set -euo pipefail
 
@@ -85,10 +98,16 @@ BUNDLE_SET=0
 RUBICON=1
 RUBICON_SET=0
 DELEGATED_TO_WSL=0
+WEB_HOST="${WEB_HOST:-}"
+WEB_USER="${WEB_USER:-}"
+WEB_SSH_PORT="${WEB_SSH_PORT:-22}"
+WEB_DIR="${WEB_DIR:-ctod-web}"
+WEB_SERVICE="${WEB_SERVICE:-ctod-web}"
+WEB_OPT_SET=0
 RAW_ARGS=("$@")
 
-# Machine-local settings (adb, WSL distro, wheel paths) belong in .deploy.local, which is not
-# committed: the same file is readable from Windows and from WSL.
+# Machine-local settings (adb, WSL distro, wheel paths, web host/user) belong in .deploy.local,
+# which is not committed: the same file is readable from Windows and from WSL.
 if [[ -f .deploy.local ]]; then
     . ./.deploy.local
 fi
@@ -98,6 +117,7 @@ while [[ $# -gt 0 ]]; do
         windows|desktop|win) TARGET=windows ;;
         android) TARGET=android ;;
         ios) TARGET=ios ;;
+        web|pi|raspberrypi) TARGET=web ;;
         -t|--target) need_value "$1" "${2:-}"; TARGET="$2"; shift ;;
         --target=*) TARGET="${1#*=}" ;;
         --dist) WIN_MODE=standalone; WIN_MODE_SET=1 ;;
@@ -120,6 +140,16 @@ while [[ $# -gt 0 ]]; do
         --bundle-id) need_value "$1" "${2:-}"; BUNDLE_ID="$2"; BUNDLE_SET=1; shift ;;
         --bundle-id=*) BUNDLE_ID="${1#*=}"; BUNDLE_SET=1 ;;
         --no-rubicon) RUBICON=0; RUBICON_SET=1 ;;
+        --web-host) need_value "$1" "${2:-}"; WEB_HOST="$2"; WEB_OPT_SET=1; shift ;;
+        --web-host=*) WEB_HOST="${1#*=}"; WEB_OPT_SET=1 ;;
+        --web-user) need_value "$1" "${2:-}"; WEB_USER="$2"; WEB_OPT_SET=1; shift ;;
+        --web-user=*) WEB_USER="${1#*=}"; WEB_OPT_SET=1 ;;
+        --web-ssh-port) need_value "$1" "${2:-}"; WEB_SSH_PORT="$2"; WEB_OPT_SET=1; shift ;;
+        --web-ssh-port=*) WEB_SSH_PORT="${1#*=}"; WEB_OPT_SET=1 ;;
+        --web-dir) need_value "$1" "${2:-}"; WEB_DIR="$2"; WEB_OPT_SET=1; shift ;;
+        --web-dir=*) WEB_DIR="${1#*=}"; WEB_OPT_SET=1 ;;
+        --web-service) need_value "$1" "${2:-}"; WEB_SERVICE="$2"; WEB_OPT_SET=1; shift ;;
+        --web-service=*) WEB_SERVICE="${1#*=}"; WEB_OPT_SET=1 ;;
         --dry-run) DRY_RUN=1 ;;
         --skip-tests) SKIP_TESTS=1; SKIP_TESTS_SET=1 ;;
         --delegated) DELEGATED_TO_WSL=1 ;;   # internal: this run was handed over by WSL delegation
@@ -131,8 +161,8 @@ done
 
 case "$TARGET" in
     windows|desktop|win) TARGET=windows ;;
-    android|ios) ;;
-    *) die "Unknown target '$TARGET' (use windows, android or ios)" ;;
+    android|ios|web) ;;
+    *) die "Unknown target '$TARGET' (use windows, android, ios or web)" ;;
 esac
 
 # Reject options that belong to another target instead of silently ignoring them.
@@ -144,7 +174,8 @@ if [[ "$TARGET" == windows ]]; then
     [[ "$TEAM_SET" -eq 0 ]] || die "--team-id: only for the ios target"
     [[ "$BUNDLE_SET" -eq 0 ]] || die "--bundle-id: only for the ios target"
     [[ "$RUBICON_SET" -eq 0 ]] || die "--no-rubicon: only for the ios target"
-    [[ "$DRY_RUN" -eq 0 ]] || die "--dry-run: only for the android and ios targets"
+    [[ "$WEB_OPT_SET" -eq 0 ]] || die "--web-*: only for the web target"
+    [[ "$DRY_RUN" -eq 0 ]] || die "--dry-run: only for the android, ios and web targets"
     [[ -z "$WHEEL_PYSIDE$WHEEL_SHIBOKEN" ]] || die "--wheel-pyside/--wheel-shiboken: only for android and ios"
 elif [[ "$TARGET" == android ]]; then
     [[ "$WIN_MODE_SET" -eq 0 ]] || die "--dist/--onefile: only for the windows target"
@@ -152,6 +183,15 @@ elif [[ "$TARGET" == android ]]; then
     [[ "$TEAM_SET" -eq 0 ]] || die "--team-id: only for the ios target"
     [[ "$BUNDLE_SET" -eq 0 ]] || die "--bundle-id: only for the ios target"
     [[ "$RUBICON_SET" -eq 0 ]] || die "--no-rubicon: only for the ios target"
+    [[ "$WEB_OPT_SET" -eq 0 ]] || die "--web-*: only for the web target"
+elif [[ "$TARGET" == ios ]]; then
+    [[ "$WIN_MODE_SET" -eq 0 ]] || die "--dist/--onefile: only for the windows target"
+    [[ "$CONSOLE_SET" -eq 0 ]] || die "--console: only for the windows target"
+    [[ "$ANDROID_MODE_SET" -eq 0 ]] || die "--release/--debug: only for the android target"
+    [[ "$ARCH_SET" -eq 0 ]] || die "--arch: only for the android target"
+    [[ "$KEEP_SET" -eq 0 ]] || die "--keep-deployment-files: only for the android target"
+    [[ "$INSTALL_SET" -eq 0 && "$ADB_SET" -eq 0 ]] || die "--install/--adb: only for the android target"
+    [[ "$WEB_OPT_SET" -eq 0 ]] || die "--web-*: only for the web target"
 else
     [[ "$WIN_MODE_SET" -eq 0 ]] || die "--dist/--onefile: only for the windows target"
     [[ "$CONSOLE_SET" -eq 0 ]] || die "--console: only for the windows target"
@@ -159,6 +199,9 @@ else
     [[ "$ARCH_SET" -eq 0 ]] || die "--arch: only for the android target"
     [[ "$KEEP_SET" -eq 0 ]] || die "--keep-deployment-files: only for the android target"
     [[ "$INSTALL_SET" -eq 0 && "$ADB_SET" -eq 0 ]] || die "--install/--adb: only for the android target"
+    [[ "$TEAM_SET" -eq 0 ]] || die "--team-id: only for the ios target"
+    [[ "$BUNDLE_SET" -eq 0 ]] || die "--bundle-id: only for the ios target"
+    [[ "$RUBICON_SET" -eq 0 ]] || die "--no-rubicon: only for the ios target"
 fi
 
 # pyside6-android-deploy only runs on Linux or macOS. Running ./deploy.sh android from Windows
@@ -861,8 +904,91 @@ pyside6-ios-deploy cannot do these steps, so repeat them after every run:
 EOF
 }
 
+deploy_web() {
+    if [[ -z "$WEB_HOST" ]]; then
+        die "web target needs a host: pass --web-host HOST or set WEB_HOST (for example in .deploy.local)"
+    fi
+    if [[ -z "$WEB_USER" ]]; then
+        die "web target needs a user: pass --web-user USER or set WEB_USER (for example in .deploy.local)"
+    fi
+    case "$WEB_SSH_PORT" in
+        ''|*[!0-9]*) die "Invalid ssh port '$WEB_SSH_PORT'" ;;
+    esac
+    [[ "$WEB_SERVICE" =~ ^[A-Za-z0-9_.@-]+$ ]] || die "Invalid service name '$WEB_SERVICE'"
+    [[ "$WEB_DIR" =~ ^[A-Za-z0-9_./~-]+$ ]] || die "Invalid web directory '$WEB_DIR' (letters, digits and _ . / ~ - only)"
+
+    local tool path
+    for tool in ssh scp tar; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            die "$tool not found; install the OpenSSH client and tar"
+        fi
+    done
+    local -a files=(web_server.py ctod/__init__.py ctod/common ctod/platform/__init__.py ctod/platform/web
+        web i18n/ctod_zh_CN.ts res/wawaj.png)
+    for path in "${files[@]}"; do
+        [[ -e "$path" ]] || die "Missing $path (run deploy.sh from the project folder)"
+    done
+
+    local remote_base
+    case "$WEB_DIR" in
+        "~") remote_base='$HOME' ;;
+        "~/"*) remote_base="\$HOME/${WEB_DIR#\~/}" ;;
+        /*) remote_base="$WEB_DIR" ;;
+        *) remote_base="\$HOME/$WEB_DIR" ;;
+    esac
+
+    echo "Host:       $WEB_USER@$WEB_HOST (ssh port $WEB_SSH_PORT)"
+    echo "Server dir: $WEB_DIR (app, venv, data)"
+    echo "Service:    $WEB_SERVICE"
+    echo "Version:    $VERSION"
+
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "==> Would replace $WEB_DIR/app on $WEB_USER@$WEB_HOST with:"
+        printf '    %s\n' "${files[@]}"
+        echo "    and restart the $WEB_SERVICE service"
+        exit 0
+    fi
+
+    local archive remote_archive
+    archive="$(mktemp "${TMPDIR:-/tmp}/ctod-web.XXXXXX")" || die "mktemp failed"
+    echo "==> Packing web files"
+    if ! tar -czf "$archive" --exclude='__pycache__' --exclude='*.pyc' --exclude='*.pyo' "${files[@]}"; then
+        rm -f "$archive"
+        die "tar failed"
+    fi
+    remote_archive="/tmp/ctod-web-deploy-$$.tar.gz"
+    echo "==> Uploading to $WEB_USER@$WEB_HOST"
+    if ! scp -q -P "$WEB_SSH_PORT" "$archive" "$WEB_USER@$WEB_HOST:$remote_archive"; then
+        rm -f "$archive"
+        die "scp failed"
+    fi
+    rm -f "$archive"
+
+    # Replace app/ in one go: unpack into app.new, move the old app to app.old, swap, and put the
+    # old app back if the swap fails. The venv/ and data/ folders next to app/ are left untouched.
+    # -tt gives sudo a terminal so it can ask for a password when the rule is not NOPASSWD.
+    local remote_cmd
+    remote_cmd="set -e; \
+rm -rf \"$remote_base/app.new\"; \
+mkdir -p \"$remote_base/app.new\"; \
+tar -xzf '$remote_archive' -C \"$remote_base/app.new\"; \
+rm -f '$remote_archive'; \
+if [ -d \"$remote_base/app\" ]; then rm -rf \"$remote_base/app.old\"; mv \"$remote_base/app\" \"$remote_base/app.old\"; fi; \
+if ! mv \"$remote_base/app.new\" \"$remote_base/app\"; then if [ -d \"$remote_base/app.old\" ]; then mv \"$remote_base/app.old\" \"$remote_base/app\"; fi; exit 1; fi; \
+rm -rf \"$remote_base/app.old\"; \
+sudo systemctl restart '$WEB_SERVICE'; \
+systemctl is-active --quiet '$WEB_SERVICE'; \
+echo '==> Service $WEB_SERVICE restarted'"
+    echo "==> Installing and restarting $WEB_SERVICE"
+    if ! ssh -tt -p "$WEB_SSH_PORT" "$WEB_USER@$WEB_HOST" "$remote_cmd"; then
+        die "remote install failed (check sudo for 'systemctl restart $WEB_SERVICE')"
+    fi
+    echo "==> Done: $WEB_USER@$WEB_HOST:$WEB_DIR/app"
+}
+
 case "$TARGET" in
     windows) deploy_windows ;;
     android) deploy_android ;;
     ios) deploy_ios ;;
+    web) deploy_web ;;
 esac
