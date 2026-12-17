@@ -33,6 +33,7 @@ function parseCopiedHtml(html) {
   };
   const imageSrc = raw => {
     if (!raw) return "";
+    if (/^data:image\//i.test(raw)) return raw;
     let url;
     try {
       url = new URL(raw, window.location.href);
@@ -424,7 +425,11 @@ export class NotesEditor {
         const parsed = parseCopiedHtml(html);
         if (parsed && (parsed.images.length > 0 || parsed.runs.length > 0)) {
           event.preventDefault();
-          this.insertContentAt(offsets, parsed);
+          if (parsed.images.some(src => src.startsWith("data:")) && this.options.onPasteContent) {
+            this.options.onPasteContent(parsed, offsets);
+          } else {
+            this.insertContentAt(offsets, parsed);
+          }
           return;
         }
       }

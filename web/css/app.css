@@ -1582,6 +1582,11 @@ input, textarea {
   z-index: 2;
 }
 
+.popover.image-viewer-menu {
+  z-index: 550;
+  min-width: 140px;
+}
+
 /* ---------- map picker ---------- */
 
 .map-search-wrap {

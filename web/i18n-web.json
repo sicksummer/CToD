@@ -35,7 +35,10 @@
     "The database in the archive is invalid": "The database in the archive is invalid",
     "The archive is too large": "The archive is too large",
     "The archive contains unsafe paths": "The archive contains unsafe paths",
-    "Import failed": "Import failed"
+    "Import failed": "Import failed",
+    "Image copied": "Image copied",
+    "Could not copy the image": "Could not copy the image",
+    "Could not paste the image": "Could not paste the image"
   },
   "zh_CN": {
     "Sign in with the account created by the administrator": "使用管理员创建的账号登录",
@@ -73,6 +76,9 @@
     "The database in the archive is invalid": "压缩包里的数据库无效",
     "The archive is too large": "压缩包太大",
     "The archive contains unsafe paths": "压缩包包含不安全的路径",
-    "Import failed": "导入失败"
+    "Import failed": "导入失败",
+    "Image copied": "图片已复制",
+    "Could not copy the image": "无法复制图片",
+    "Could not paste the image": "无法粘贴图片"
   }
 }

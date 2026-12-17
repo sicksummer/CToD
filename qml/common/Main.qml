@@ -495,6 +495,13 @@ ApplicationWindow {
                     }
                 }
             }
+
+            // Right click on the image: "Copy" puts the image on the clipboard.
+            TapHandler {
+                objectName: "imageViewerRightClick"
+                acceptedButtons: Qt.RightButton
+                onTapped: imageMenu.popup()
+            }
         }
 
         RoundButton {
@@ -508,6 +515,16 @@ ApplicationWindow {
             font.pixelSize: 16
             Material.background: "#80FFFFFF"
             onClicked: imageViewer.close()
+        }
+    }
+
+    Menu {
+        id: imageMenu
+        objectName: "imageMenu"
+        MenuItem {
+            objectName: "copyImageItem"
+            text: qsTr("Copy")
+            onTriggered: if (root.imagePaster) root.imagePaster.copyImage(imageViewer.source)
         }
     }
 }

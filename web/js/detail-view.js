@@ -18,6 +18,21 @@ const NUMBER_EMOJIS = ["0\uFE0F\u20E3", "1\uFE0F\u20E3", "2\uFE0F\u20E3", "3\uFE
 const ICON_EMOJIS = ["📌", "✅", "🆚", "❌", "❗", "❓", "❎", "🔁",
   "⏸️", "⭕", "🆕", "🔴", "🟢", "🟡", "⚫", "🕐"];
 
+function dataUrlToBlob(dataUrl) {
+  const comma = dataUrl.indexOf(",");
+  if (comma < 0) throw new Error("invalid data URL");
+  const head = dataUrl.slice(0, comma);
+  const body = dataUrl.slice(comma + 1);
+  const type = (head.match(/^data:([^;,]+)/) || [])[1] || "image/png";
+  if (/;base64/i.test(head)) {
+    const binary = atob(body);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type });
+  }
+  return new Blob([decodeURIComponent(body)], { type });
+}
+
 function repeatEveryText(unit, every) {
   if (unit === "year") return t("Every year");
   if (unit === "hour") return t("Every %1 hours", every);
@@ -797,6 +812,39 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
           editor.insertImagesAt(offsets, urls);
           updateSaveButton();
         }
+      },
+      // HTML copied from the image viewer on plain HTTP embeds the image as a data URL: upload
+      // those images first, then insert the notes with the uploaded URLs.
+      onPasteContent: async (content, offsets) => {
+        for (let i = content.images.length - 1; i >= 0; i--) {
+          const src = content.images[i];
+          if (!src.startsWith("data:")) continue;
+          try {
+            const blob = dataUrlToBlob(src);
+            const type = blob.type || "image/png";
+            const file = new File([blob], "pasted." + (type.split("/")[1] || "png"), { type });
+            const result = await store.uploadImage(file);
+            content.images[i] = result.url;
+          } catch (err) {
+            showToast(err.detail || err.code || t("Could not paste the image"));
+            content.images.splice(i, 1);
+            const positions = [];
+            for (let p = 0; p < content.notes.length; p++) {
+              if (content.notes[p] === "\uFFFC") positions.push(p);
+            }
+            const pos = positions[i];
+            if (pos !== undefined) {
+              content.notes = content.notes.slice(0, pos) + content.notes.slice(pos + 1);
+              content.runs = (content.runs || []).map(run => ({
+                start: run.start > pos ? run.start - 1 : run.start,
+                end: run.end > pos ? run.end - 1 : run.end,
+                href: run.href,
+              })).filter(run => run.end > run.start);
+            }
+          }
+        }
+        editor.insertContentAt(offsets, content);
+        updateSaveButton();
       },
       onImageClick: url => showImageViewer(url),
       onOpenLink: href => window.open(href, "_blank", "noopener"),

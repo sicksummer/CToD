@@ -4,8 +4,8 @@ import uuid
 from pathlib import Path
 from typing import List
 
-from PySide6.QtCore import QObject, QUrl, Slot
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import QMimeData, QObject, QUrl, Slot
+from PySide6.QtGui import QGuiApplication, QImage
 
 from .images import IMAGE_SUFFIXES
 
@@ -52,3 +52,21 @@ class ImagePaster(QObject):
         if not image.save(str(path), "PNG"):
             return []
         return [QUrl.fromLocalFile(str(path)).toString()]
+
+    @Slot(str, result=bool)
+    def copyImage(self, url) -> bool:
+        """Copy the image at url (e.g. an attachment file URL) to the clipboard: as image data
+        and as the file URL, so it can be pasted into other apps or into another todo's notes."""
+        clipboard = self._get_clipboard()
+        if clipboard is None:
+            return False
+        text = str(url or "")
+        path = QUrl(text).toLocalFile() if text.startswith("file:") else text
+        image = QImage(path)
+        if image.isNull():
+            return False
+        mime = QMimeData()
+        mime.setImageData(image)
+        mime.setUrls([QUrl.fromLocalFile(path)])
+        clipboard.setMimeData(mime)
+        return True

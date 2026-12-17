@@ -146,8 +146,8 @@ function positionPopover(popover, anchorRect, options) {
   }
   if (left + width > window.innerWidth - margin) left = window.innerWidth - width - margin;
   if (left < margin) left = margin;
-  if (top + height > window.innerHeight - margin && anchorRect) {
-    const above = anchorRect.top - height - 4;
+  if (top + height > window.innerHeight - margin) {
+    const above = anchorRect ? anchorRect.top - height - 4 : -1;
     if (above >= margin) top = above;
     else top = Math.max(margin, window.innerHeight - height - margin);
   }
