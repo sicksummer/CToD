@@ -635,10 +635,10 @@ export class MainView {
         onImageClick: url => showImageViewer(url),
         onLinkClick: href => openNoteLink(href),
       }));
+      // Right-clicking notes shows no menu (the browser's default one included).
       notesEl.addEventListener("contextmenu", event => {
         event.preventDefault();
         event.stopPropagation();
-        this._openNotesMenu(todo, notesEl, event.clientX, event.clientY);
       });
       let notePress = null;
       notesEl.addEventListener("pointerdown", event => {

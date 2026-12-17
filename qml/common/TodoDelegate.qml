@@ -631,9 +631,9 @@ SwipeDelegate {
                     }
                 }
 
-                // Read-only, but the text can be selected and copied (Ctrl+C; right click or long
-                // press: Copy / Copy all). It takes its own presses, so clicking it does not hide it,
-                // and the row is swiped or dragged by its title line.
+                // Read-only, but the text can be selected and copied (Ctrl+C; long press on touch
+                // screens: Copy / Copy all). It takes its own presses, so clicking it does not hide
+                // it, and the row is swiped or dragged by its title line.
                 TextEdit {
                     id: notesText
                     objectName: "notesText"
@@ -672,10 +672,6 @@ SwipeDelegate {
 
                     HoverHandler {
                         cursorShape: notesText.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
-                    }
-                    TapHandler {
-                        acceptedButtons: Qt.RightButton
-                        onTapped: function(eventPoint) { notesMenu.popup(notesText, eventPoint.position) }
                     }
                     TapHandler {
                         acceptedDevices: PointerDevice.TouchScreen
