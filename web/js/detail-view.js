@@ -877,9 +877,16 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
   });
   linkButton.addEventListener("click", () => {
     if (!editor || state.readOnly) return;
-    const offsets = editor.selectionOrEnd();
+    const fmt = editor.formatAtSelection();
+    const hasSelection = fmt.selectionEnd > fmt.selectionStart;
+    const editing = hasSelection && Boolean(fmt.href)
+      && fmt.selectionStart >= fmt.linkStart && fmt.selectionEnd <= fmt.linkEnd;
+    const offsets = editing
+      ? { start: fmt.linkStart, end: fmt.linkEnd }
+      : editor.selectionOrEnd();
     const urlInput = h("input", {
       type: "text", class: "text-input", placeholder: "https://",
+      value: editing ? fmt.href : "",
       autocomplete: "off", spellcheck: false,
     });
     const buttons = [
@@ -890,7 +897,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
       },
     ];
     const dialog = openDialog({
-      title: t("Add link"),
+      title: editing ? t("Edit link") : t("Add link"),
       className: "form-dialog link-dialog",
       content: [urlInput],
       buttons,

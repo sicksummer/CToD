@@ -1268,25 +1268,36 @@ Page {
         }
     }
 
-    // Adds a link icon at the notes cursor (or replaces the selected text): the range is taken
-    // when it opens, since the notes lose their selection meanwhile.
+    // Adds a link icon at the notes cursor (or replaces the selected text). Selecting a link
+    // icon and pressing the link button edits that link instead. The range is taken when the
+    // dialog opens: the notes lose their selection meanwhile.
     Dialog {
         id: linkDialog
         objectName: "linkDialog"
         property int start: 0
         property int end: 0
+        property bool editLink: false
         anchors.centerIn: parent
         width: Math.max(240, Math.min(page.width - 32, 400))
         modal: true
-        title: qsTr("Add link")
+        title: editLink ? qsTr("Edit link") : qsTr("Add link")
         onOpened: urlField.forceActiveFocus()
         onAccepted: page.insertNotesLink(start, end, urlField.text)
 
         function openFor() {
             const hasSelection = notesArea.selectionEnd > notesArea.selectionStart
-            start = hasSelection ? notesArea.selectionStart : notesArea.cursorPosition
-            end = hasSelection ? notesArea.selectionEnd : notesArea.cursorPosition
-            urlField.text = ""
+            const f = page.cursorFormat
+            editLink = hasSelection && f.href !== ""
+                && notesArea.selectionStart >= f.linkStart && notesArea.selectionEnd <= f.linkEnd
+            if (editLink) {
+                start = f.linkStart
+                end = f.linkEnd
+                urlField.text = f.href
+            } else {
+                start = hasSelection ? notesArea.selectionStart : notesArea.cursorPosition
+                end = hasSelection ? notesArea.selectionEnd : notesArea.cursorPosition
+                urlField.text = ""
+            }
             open()
         }
 

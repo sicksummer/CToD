@@ -515,32 +515,37 @@
         <translation>图片</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1281"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1283"/>
         <source>Add link</source>
         <translation>添加链接</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1308"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1283"/>
+        <source>Edit link</source>
+        <translation>编辑链接</translation>
+    </message>
+    <message>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1319"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1314"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1325"/>
         <source>OK</source>
         <translation>确定</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1331"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1342"/>
         <source>Discard changes?</source>
         <translation>放弃更改？</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1336"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1347"/>
         <source>Keep editing</source>
         <translation>继续编辑</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1342"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1353"/>
         <source>Discard</source>
         <translation>放弃</translation>
     </message>
