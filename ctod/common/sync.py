@@ -1,0 +1,488 @@
+"""Log in to a CToD server account and keep the local todos in sync with it."""
+
+import json
+import logging
+import urllib.parse
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from PySide6.QtCore import (
+    Property,
+    QByteArray,
+    QObject,
+    QSettings,
+    QTimer,
+    QUrl,
+    Signal,
+    Slot,
+)
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+
+from .model import TodoListModel
+from .storage import TodoRepository
+from .sync_merge import image_kind, referenced_images, row_hash
+
+log = logging.getLogger(__name__)
+
+HOST_SETTING = "sync/host"
+PORT_SETTING = "sync/port"
+USER_SETTING = "sync/username"
+TOKEN_SETTING = "sync/token"
+DEFAULT_PORT = "8080"
+
+
+def build_base_url(host: str, port: str) -> str:
+    """The server address: http://host:port, or the given http/https URL with the port field."""
+    host = (host or "").strip().rstrip("/")
+    port = str(port or "").strip()
+    if not host:
+        return ""
+    if host.lower().startswith(("http://", "https://")):
+        parsed = urllib.parse.urlsplit(host)
+        scheme = parsed.scheme.lower()
+        hostname = parsed.hostname or ""
+        if not hostname:
+            return ""
+        if ":" in hostname and not hostname.startswith("["):
+            hostname = f"[{hostname}]"
+        final_port = port or (str(parsed.port) if parsed.port else ("443" if scheme == "https" else "80"))
+        return f"{scheme}://{hostname}:{final_port}"
+    if not port or not port.isdigit() or not 1 <= int(port) <= 65535:
+        return ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    return f"http://{host}:{int(port)}"
+
+
+class SyncService(QObject):
+    """The login dialog and automatic two-way sync with a CToD web server account."""
+
+    stateChanged = Signal()
+    loginSucceeded = Signal()
+    loginFailed = Signal(str)
+    syncFinished = Signal(bool)
+
+    def __init__(self, repo: TodoRepository, model: TodoListModel, data_dir: Path,
+                 settings: QSettings, parent=None):
+        super().__init__(parent)
+        self._repo = repo
+        self._model = model
+        self._data_dir = Path(data_dir)
+        self._images_dir = self._data_dir / "images"
+        self._baseline_path = self._data_dir / "sync_baseline.json"
+        self._settings = settings
+        self._network = QNetworkAccessManager(self)
+        self._host = str(settings.value(HOST_SETTING, "") or "")
+        saved_port = str(settings.value(PORT_SETTING, "") or "")
+        self._port = saved_port or (DEFAULT_PORT if self._host else "")
+        self._username = str(settings.value(USER_SETTING, "") or "")
+        self._token = str(settings.value(TOKEN_SETTING, "") or "")
+        self._base_url = build_base_url(self._host, self._port)
+        self._logged_in = bool(self._token and self._base_url)
+        self._connecting = False
+        self._syncing = False
+        self._applying = False
+        self._sync_pending = False
+        self._last_error = ""
+        self._last_sync = ""
+        self._reply: Optional[QNetworkReply] = None
+        self._handler = None
+
+        self._debounce = QTimer(self)
+        self._debounce.setSingleShot(True)
+        self._debounce.setInterval(800)
+        self._debounce.timeout.connect(self.syncNow)
+        self._poll = QTimer(self)
+        self._poll.setInterval(15 * 1000)
+        self._poll.timeout.connect(self._poll_sync)
+        self._poll.start()
+        for signal in (model.rowsInserted, model.rowsRemoved, model.rowsMoved,
+                       model.dataChanged, model.modelReset):
+            signal.connect(self._schedule_sync)
+        # Resume the session saved before the last exit (the token is kept until logging out).
+        QTimer.singleShot(0, self, self._resume)
+
+    # --- properties for QML ---
+
+    def _get_host(self) -> str:
+        return self._host
+
+    def _get_port(self) -> str:
+        return self._port
+
+    def _get_username(self) -> str:
+        return self._username
+
+    def _get_logged_in(self) -> bool:
+        return self._logged_in
+
+    def _get_connecting(self) -> bool:
+        return self._connecting
+
+    def _get_syncing(self) -> bool:
+        return self._syncing
+
+    def _get_last_error(self) -> str:
+        return self._last_error
+
+    def _get_last_sync(self) -> str:
+        return self._last_sync
+
+    host = Property(str, _get_host, notify=stateChanged)
+    port = Property(str, _get_port, notify=stateChanged)
+    username = Property(str, _get_username, notify=stateChanged)
+    loggedIn = Property(bool, _get_logged_in, notify=stateChanged)
+    connecting = Property(bool, _get_connecting, notify=stateChanged)
+    syncing = Property(bool, _get_syncing, notify=stateChanged)
+    lastError = Property(str, _get_last_error, notify=stateChanged)
+    lastSync = Property(str, _get_last_sync, notify=stateChanged)
+
+    # --- login / logout ---
+
+    @Slot(str, str, str, str)
+    def login(self, host: str, port: str, username: str, password: str) -> None:
+        host = str(host or "").strip()
+        port = str(port or "").strip()
+        username = str(username or "").strip()
+        password = str(password or "")
+        # Save what was entered (never the password), even if connecting or validating fails.
+        self._host, self._port, self._username = host, port, username
+        self._settings.setValue(HOST_SETTING, host)
+        self._settings.setValue(PORT_SETTING, port)
+        self._settings.setValue(USER_SETTING, username)
+        self._settings.sync()
+        base = build_base_url(host, port)
+        if not host or not port or not username or not password or not base:
+            self._fail_login("invalid_input")
+            return
+        self._base_url = base
+        self._connecting = True
+        self._last_error = ""
+        self.stateChanged.emit()
+        self._request("POST", "/api/v1/auth/token",
+                      body={"username": username, "password": password},
+                      token="", handler=self._on_login_reply)
+
+    def _on_login_reply(self, status: int, data: bytes, error: str) -> None:
+        self._connecting = False
+        if error or status == 0:
+            self._fail_login("network")
+            return
+        if status == 401:
+            self._fail_login("invalid_credentials")
+            return
+        if status == 429:
+            self._fail_login("too_many_attempts")
+            return
+        if status != 200:
+            self._fail_login("server_error")
+            return
+        payload = self._json(data)
+        token = str((payload or {}).get("token") or "")
+        if not token:
+            self._fail_login("server_error")
+            return
+        self._token = token
+        self._settings.setValue(TOKEN_SETTING, token)
+        self._settings.sync()
+        self._logged_in = True
+        self._last_error = ""
+        self.stateChanged.emit()
+        self.loginSucceeded.emit()
+        self.syncNow()
+
+    def _fail_login(self, code: str) -> None:
+        self._connecting = False
+        self._last_error = code
+        self.stateChanged.emit()
+        self.loginFailed.emit(code)
+
+    def shutdown(self) -> None:
+        """Stops the sync timers and the request in flight when the app exits."""
+        self._poll.stop()
+        self._debounce.stop()
+        self._logged_in = False
+        self._syncing = False
+        self._connecting = False
+        self._cancel_request()
+
+    @Slot()
+    def logout(self) -> None:
+        token = self._token
+        self._cancel_request()
+        self._debounce.stop()
+        self._token = ""
+        self._settings.setValue(TOKEN_SETTING, "")
+        self._settings.sync()
+        self._logged_in = False
+        self._connecting = False
+        self._syncing = False
+        self._sync_pending = False
+        self._last_error = ""
+        self.stateChanged.emit()
+        if token and self._base_url:
+            # Tell the server the session is gone; the local logout does not wait for it.
+            request = self._build_request("POST", "/api/v1/auth/logout", token=token,
+                                          content_type="application/json")
+            reply = self._network.post(request, QByteArray(b"{}"))
+            reply.finished.connect(reply.deleteLater)
+
+    # --- syncing ---
+
+    def _resume(self) -> None:
+        if self._logged_in:
+            self.syncNow()
+
+    def _poll_sync(self) -> None:
+        if self._logged_in and not self._connecting and not self._syncing:
+            self.syncNow()
+
+    def _schedule_sync(self, *_args) -> None:
+        if not self._logged_in or self._applying:
+            return
+        if self._syncing:
+            self._sync_pending = True
+            return
+        if not self._connecting:
+            self._debounce.start()
+
+    @Slot()
+    def syncNow(self) -> None:
+        if not self._logged_in or not self._token or not self._base_url:
+            return
+        if self._connecting:
+            return
+        if self._syncing:
+            self._sync_pending = True
+            return
+        self._debounce.stop()
+        self._syncing = True
+        self._last_error = ""
+        self.stateChanged.emit()
+        try:
+            rows = self._repo.export_rows()
+        except Exception:
+            log.exception("sync: cannot read local rows")
+            self._finish_sync(False, "local_error")
+            return
+        self._request("POST", "/api/v1/sync",
+                      body={"rows": rows, "baseline": self._load_baseline()},
+                      handler=self._on_sync_reply)
+
+    def _on_sync_reply(self, status: int, data: bytes, error: str) -> None:
+        if not self._logged_in:
+            return
+        if error or status == 0:
+            self._finish_sync(False, "network")
+            return
+        if status == 401:
+            self._clear_session("unauthorized")
+            self._finish_sync(False, "unauthorized")
+            return
+        if status != 200:
+            self._finish_sync(False, "server_error")
+            return
+        payload = self._json(data)
+        rows = (payload or {}).get("rows")
+        if not isinstance(rows, list):
+            self._finish_sync(False, "server_error")
+            return
+        missing = (payload or {}).get("missingImages") or []
+        if not isinstance(missing, list):
+            missing = []
+        self._upload_images([str(name) for name in missing], 0,
+                            lambda: self._download_images_from(
+                                sorted(referenced_images(rows)), 0,
+                                lambda: self._apply_sync(rows)))
+
+    def _upload_images(self, names: List[str], index: int, done) -> None:
+        if not self._logged_in:
+            return
+        while index < len(names):
+            name = names[index]
+            index += 1
+            if not image_kind(name) or "/" in name or "\\" in name:
+                continue
+            path = self._images_dir / name
+            try:
+                if not path.is_file():
+                    continue
+                raw = path.read_bytes()
+            except OSError:
+                continue
+            self._request("PUT", "/api/v1/sync/images/" + urllib.parse.quote(name),
+                          raw=raw, content_type="application/octet-stream",
+                          handler=lambda s, d, e, ni=index: self._upload_images(names, ni, done))
+            return
+        done()
+
+    def _save_image(self, name: str, status: int, data: bytes, error: str,
+                    names: List[str], index: int, done) -> None:
+        if not self._logged_in:
+            return
+        if not error and status == 200 and data:
+            try:
+                self._images_dir.mkdir(parents=True, exist_ok=True)
+                (self._images_dir / name).write_bytes(data)
+            except OSError:
+                log.exception("sync: cannot save image %s", name)
+        self._download_images_from(names, index, done)
+
+    def _download_images_from(self, names: List[str], index: int, done) -> None:
+        if not self._logged_in:
+            return
+        while index < len(names):
+            name = names[index]
+            index += 1
+            if not image_kind(name):
+                continue
+            if (self._images_dir / name).is_file():
+                continue
+            self._request("GET", "/api/v1/images/" + urllib.parse.quote(name),
+                          handler=lambda s, d, e, ni=index, n=name: self._save_image(n, s, d, e, names, ni, done))
+            return
+        done()
+
+    def _apply_sync(self, rows: List[dict]) -> None:
+        if not self._logged_in:
+            return
+        try:
+            self._applying = True
+            self._repo.replace_sync_rows(rows)
+            self._model.reload()
+        except Exception:
+            log.exception("sync: cannot apply the server rows")
+            self._applying = False
+            self._finish_sync(False, "local_error")
+            return
+        self._applying = False
+        self._save_baseline(rows)
+        self._last_sync = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self._finish_sync(True, "")
+
+    def _finish_sync(self, ok: bool, code: str) -> None:
+        self._syncing = False
+        self._last_error = code
+        self.stateChanged.emit()
+        self.syncFinished.emit(ok)
+        if self._sync_pending:
+            self._sync_pending = False
+            if ok:
+                QTimer.singleShot(0, self, self.syncNow)
+
+    def _clear_session(self, code: str) -> None:
+        self._token = ""
+        self._settings.setValue(TOKEN_SETTING, "")
+        self._settings.sync()
+        self._logged_in = False
+        self._last_error = code
+
+    # --- baseline ---
+
+    def _target_key(self) -> str:
+        return f"{self._username}@{self._host}:{self._port}"
+
+    def _load_baseline(self) -> Dict[str, str]:
+        try:
+            data = json.loads(self._baseline_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(data, dict) or data.get("target") != self._target_key():
+            return {}
+        hashes = data.get("hashes")
+        if not isinstance(hashes, dict):
+            return {}
+        return {str(key): value for key, value in hashes.items() if isinstance(value, str)}
+
+    def _save_baseline(self, rows: List[dict]) -> None:
+        hashes = {}
+        for row in rows:
+            try:
+                hashes[str(row["id"])] = row_hash(row)
+            except (KeyError, TypeError, ValueError):
+                continue
+        try:
+            self._data_dir.mkdir(parents=True, exist_ok=True)
+            temp = self._baseline_path.with_suffix(".tmp")
+            temp.write_text(json.dumps({"target": self._target_key(), "hashes": hashes}),
+                            encoding="utf-8")
+            temp.replace(self._baseline_path)
+        except OSError:
+            log.exception("sync: cannot write the baseline")
+
+    # --- HTTP ---
+
+    def _cancel_request(self) -> None:
+        reply = self._reply
+        self._reply = None
+        self._handler = None
+        if reply is not None:
+            reply.abort()
+            reply.deleteLater()
+
+    def _json(self, data: bytes) -> Optional[dict]:
+        try:
+            value = json.loads(bytes(data).decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return None
+        return value if isinstance(value, dict) else None
+
+    def _build_request(self, method: str, path: str, body=None, raw: Optional[bytes] = None,
+                       token: Optional[str] = None, content_type: str = "") -> QNetworkRequest:
+        request = QNetworkRequest(QUrl(self._base_url + path))
+        request.setTransferTimeout(15000)
+        request.setAttribute(QNetworkRequest.Attribute.Http2AllowedAttribute, False)
+        request.setRawHeader(b"X-Requested-With", b"CToD")
+        request.setRawHeader(b"Accept", b"application/json")
+        use_token = self._token if token is None else token
+        if use_token:
+            request.setRawHeader(b"Authorization", b"Bearer " + use_token.encode("utf-8"))
+        if body is not None:
+            request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader,
+                              "application/json; charset=utf-8")
+        elif raw is not None:
+            request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader,
+                              content_type or "application/octet-stream")
+        return request
+
+    def _request(self, method: str, path: str, body=None, raw: Optional[bytes] = None,
+                 token: Optional[str] = None, content_type: str = "", handler=None) -> None:
+        if self._reply is not None:
+            # Only one request at a time; drop a stale one before starting a new operation.
+            self._cancel_request()
+        request = self._build_request(method, path, body, raw, token, content_type)
+        if body is not None:
+            payload = QByteArray(json.dumps(body, ensure_ascii=False).encode("utf-8"))
+        else:
+            payload = QByteArray(raw or b"")
+        if method == "GET":
+            reply = self._network.get(request)
+        elif method == "POST":
+            reply = self._network.post(request, payload)
+        elif method == "PUT":
+            reply = self._network.put(request, payload)
+        elif method == "DELETE":
+            reply = self._network.deleteResource(request)
+        else:
+            reply = self._network.sendCustomRequest(request, method.encode("ascii"), payload)
+        self._reply = reply
+        self._handler = handler
+        reply.finished.connect(lambda r=reply: self._on_reply(r))
+
+    def _on_reply(self, reply: QNetworkReply) -> None:
+        if reply is not self._reply:
+            reply.deleteLater()
+            return
+        handler = self._handler
+        self._reply = None
+        self._handler = None
+        status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+        status = int(status) if status is not None else 0
+        data = bytes(reply.readAll())
+        error = ""
+        if reply.error() != QNetworkReply.NetworkError.NoError and status == 0:
+            error = "network"
+        reply.deleteLater()
+        if handler is not None:
+            handler(status, data, error)

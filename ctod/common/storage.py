@@ -6,6 +6,7 @@ from datetime import date, datetime
 from typing import List, Optional, Sequence, Tuple
 
 from .note_links import migrate_links
+from .sync_merge import SYNC_FIELDS, coerce_row
 
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
@@ -261,6 +262,52 @@ class TodoRepository:
             f"SELECT {_COLUMNS} FROM todos WHERE deleted_at IS NULL ORDER BY sort_index, id"
         ).fetchall()
         return [self._to_todo(r) for r in rows]
+
+    def export_rows(self) -> List[dict]:
+        """Every row (including the trash) as sync row dicts, ordered by id."""
+        rows = self._conn.execute(f"SELECT {_COLUMNS} FROM todos ORDER BY id").fetchall()
+        out: List[dict] = []
+        for row in rows:
+            data = {name: row[name] for name in SYNC_FIELDS if name != "images"}
+            data["id"] = row["id"]
+            data["images"] = json.loads(row["images"] or "[]")
+            for name in ("done", "urgent", "repeat", "carried", "diary", "address"):
+                data[name] = bool(row[name])
+            data["expanded"] = None if row["expanded"] is None else bool(row["expanded"])
+            out.append(coerce_row(data))
+        return out
+
+    def next_id_hint(self) -> int:
+        """An id above every present row and every id the database has already handed out."""
+        max_id = self._conn.execute("SELECT COALESCE(MAX(id), 0) FROM todos").fetchone()[0]
+        try:
+            seq = self._conn.execute(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'todos'").fetchone()
+            seq = seq[0] if seq is not None else 0
+        except sqlite3.OperationalError:
+            seq = 0
+        return max(int(max_id), int(seq or 0)) + 1
+
+    def replace_sync_rows(self, rows: Sequence[dict]) -> None:
+        """Replace every row (including the trash) with the given sync rows."""
+        normalized = [coerce_row(row) for row in rows]
+        columns = ("id",) + SYNC_FIELDS
+        placeholders = ", ".join("?" for _ in columns)
+        insert = f"INSERT INTO todos ({', '.join(columns)}) VALUES ({placeholders})"
+        with self._conn:
+            self._conn.execute("DELETE FROM todos")
+            for row in normalized:
+                values = [row["id"]]
+                for name in SYNC_FIELDS:
+                    value = row[name]
+                    if name == "images":
+                        value = json.dumps(value)
+                    elif name in ("done", "urgent", "repeat", "carried", "diary", "address"):
+                        value = 1 if value else 0
+                    elif name == "expanded":
+                        value = None if value is None else 1 if value else 0
+                    values.append(value)
+                self._conn.execute(insert, values)
 
     def list_deleted(self) -> List[Todo]:
         """Todos in the trash, most recently deleted first."""

@@ -17,6 +17,7 @@ from ctod.common.lunar import LunarCalendar
 from ctod.common.model import TodoFilterModel, TodoListModel, TrashModel
 from ctod.common.notes import NotesEditor
 from ctod.common.reminders import ReminderScheduler
+from ctod.common.sync import SyncService
 from ctod.common.storage import TodoRepository
 from ctod.common.view_state import ViewState
 from ctod.platform import create_notifier, reverse_geocoder
@@ -137,6 +138,9 @@ def main() -> int:
     repeat_timer.timeout.connect(new_day)
     repeat_timer.start()
     reminders.sync_all()
+    # Login and automatic sync with a CToD server account; the address, port, username and
+    # session token are remembered until logging out (the password is never saved).
+    sync_service = SyncService(repo, model, Path(db_path).parent, QSettings())
 
     engine = QQmlApplicationEngine()
     languages.set_engine(engine)
@@ -153,7 +157,7 @@ def main() -> int:
          "languageManager": languages,
          "locationService": location, "imagePaster": image_paster, "notesEditor": notes_editor,
          "imagePicker": image_picker,
-         "amapService": amap, "lunarCalendar": lunar, "trayEnabled": tray,
+         "amapService": amap, "syncService": sync_service, "lunarCalendar": lunar, "trayEnabled": tray,
          "appInfo": {"version": __version__, "author": __author__}, **window_size}
     )
     engine.load(APP_DIR / "qml" / "common" / "Main.qml")
@@ -168,6 +172,7 @@ def main() -> int:
     # Destroy the QML scene while the models its bindings use still exist.
     languages.set_engine(None)
     del engine
+    sync_service.shutdown()
     repo.close()
     return exit_code
 

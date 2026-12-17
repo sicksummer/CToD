@@ -25,6 +25,8 @@ ApplicationWindow {
     property var imagePicker: null
     // AMap services (search, address lookup, navigation links, coordinate conversion).
     property var amapService: null
+    // Login and automatic sync with a CToD server account (SyncService).
+    property var syncService: null
     // Deleted todos (TrashModel).
     property var trashModel: null
     // Chinese lunar dates for the date view (LunarCalendar).
@@ -233,6 +235,7 @@ ApplicationWindow {
             viewState: root.viewState
             languageManager: root.languageManager
             amapService: root.amapService
+            syncService: root.syncService
             lunarCalendar: root.lunarCalendar
             notesEditor: root.notesEditor
             appInfo: root.appInfo

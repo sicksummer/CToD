@@ -234,6 +234,13 @@ class TodoListModel(QAbstractListModel):
             signal.connect(self.dueDaysChanged)
             signal.connect(self._bump_revision)
 
+    def reload(self) -> None:
+        """Read every todo from the repository again (after a sync replaced the rows)."""
+        self.beginResetModel()
+        self._items = self._repo.list()
+        self.endResetModel()
+        self.trashChanged.emit()
+
     def _get_test_mode(self) -> bool:
         return self._test_mode
 

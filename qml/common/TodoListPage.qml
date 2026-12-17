@@ -28,6 +28,8 @@ Page {
     property var amapService: null
     // Notes clipboard (copying notes with their images; see ctod/common/notes.py).
     property var notesEditor: null
+    // Login and automatic sync with a CToD server account (SyncService); null without it.
+    property var syncService: null
     // Chinese lunar dates in the date view (LunarCalendar); optional.
     property var lunarCalendar: null
     // "address" / "diary": the address or diary list is shown instead of the date view.
@@ -233,6 +235,11 @@ Page {
                             }
                         }
                     }
+                }
+                MenuItem {
+                    objectName: "loginItem"
+                    text: qsTr("Login…")
+                    onTriggered: loginDialog.openDialog()
                 }
                 MenuItem {
                     objectName: "aboutItem"
@@ -627,6 +634,12 @@ Page {
     LinkCopyDialog {
         id: linkCopyDialog
         notesEditor: page.notesEditor
+    }
+
+    LoginDialog {
+        id: loginDialog
+        objectName: "loginDialog"
+        syncService: page.syncService
     }
 
     // About: version and author. Tapping the version 5 times in a row turns on test mode (see

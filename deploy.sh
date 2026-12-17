@@ -409,7 +409,9 @@ app["android.add_src"] = "ctod/platform/android/java"
 app["android.entrypoint"] = "org.ctod.ctod.CtodActivity"
 
 permissions = [p.strip() for p in app.get("android.permissions", "").split(",") if p.strip()]
-for extra in ("android.permission.POST_NOTIFICATIONS",
+for extra in ("android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.POST_NOTIFICATIONS",
               "android.permission.SCHEDULE_EXACT_ALARM",
               "android.permission.USE_EXACT_ALARM",
               # the reminder rings from a media-playback foreground service
@@ -507,6 +509,9 @@ changed = False
 # The keyboard resizes the window instead of shifting it up (adjustPan would move the page header
 # under the status bar when a field near the bottom gets the focus).
 activity = re.compile(r'<activity[^>]*android:name="org\.ctod\.ctod\.CtodActivity"[^>]*>')
+# The app logs in to a CToD server by IP and port, usually over plain HTTP on the local network;
+# Android blocks cleartext traffic unless the application allows it.
+application = re.compile(r"<application\b[^>]*>")
 
 
 def fix_activity(match):
@@ -518,11 +523,21 @@ def fix_activity(match):
     return tag.rstrip()[:-1].rstrip() + ' android:windowSoftInputMode="adjustResize">'
 
 
+def fix_application(match):
+    tag = match.group(0)
+    if "usesCleartextTraffic" in tag:
+        return tag
+    if tag.rstrip().endswith("/>"):
+        return tag.rstrip()[:-2].rstrip() + ' android:usesCleartextTraffic="true" />'
+    return tag.rstrip()[:-1].rstrip() + ' android:usesCleartextTraffic="true">'
+
+
 for name in ("AndroidManifest.xml", "src/main/AndroidManifest.xml"):
     path = root / name
     original = path.read_text(encoding="utf-8")
     text = existing.sub("", original)
     text = activity.sub(fix_activity, text)
+    text = application.sub(fix_application, text, count=1)
     if components not in text:
         index = text.rfind("</application>")
         if index < 0:

@@ -17,6 +17,7 @@ from PySide6.QtGui import QImageReader
 
 from ctod import __author__, __version__
 from ctod.common.lunar import day_label, full_text
+from ctod.common.sync_merge import coerce_row, image_kind, merge_rows, referenced_images
 
 from . import amap_client
 from .accounts import SESSION_TTL_SECONDS, Accounts, LoginThrottle
@@ -275,6 +276,11 @@ class WebApp:
         if not user:
             raise ApiError(401, "unauthorized", "login required")
         ctx = self.contexts.get(user)
+        if path == "/api/v1/sync" and method == "POST":
+            return self._sync(req, ctx)
+        match = re.fullmatch(r"/api/v1/sync/images/(.+)", path)
+        if match and method == "PUT":
+            return self._sync_upload_image(req, ctx, urllib.parse.unquote(match.group(1)))
         if path == "/api/v1/auth/logout":
             return self._logout(req, token)
         if path == "/api/v1/auth/me" and method == "GET":
@@ -467,6 +473,51 @@ class WebApp:
             **self._clock(ctx),
         })
         return json_response(state)
+
+    # --- sync ---
+
+    def _sync(self, req: Request, ctx: UserContext) -> Response:
+        """Merge an app's rows (and its last-synced baseline hashes) into the account."""
+        data = self._json_body(req, limit=20 * 1024 * 1024)
+        baseline = data.get("baseline") or {}
+        rows = data.get("rows")
+        if not isinstance(baseline, dict) or not isinstance(rows, list):
+            raise ApiError(400, "invalid_sync", "baseline and rows are required")
+        try:
+            local_rows = [coerce_row(row) for row in rows]
+        except (TypeError, ValueError) as exc:
+            raise ApiError(400, "invalid_data", str(exc))
+        for row in local_rows:
+            if any(not _safe_name(name) or not image_kind(name) for name in row["images"]):
+                raise ApiError(400, "invalid_images", "invalid image name")
+        merged = merge_rows(local_rows, ctx.repo.export_rows(), baseline,
+                            ctx.repo.next_id_hint())
+        ctx.repo.replace_sync_rows(merged)
+        ctx.reload()
+        rows_out = ctx.repo.export_rows()
+        missing = sorted(name for name in referenced_images(rows_out)
+                         if not (ctx.images_dir / name).is_file())
+        ctx.touch()
+        return json_response({"rows": rows_out, "missingImages": missing,
+                              "revision": ctx.revision})
+
+    def _sync_upload_image(self, req: Request, ctx: UserContext, name: str) -> Response:
+        if not _safe_name(name) or not image_kind(name):
+            raise ApiError(400, "invalid_images", "invalid image name")
+        if len(req.body) == 0:
+            raise ApiError(400, "empty_image")
+        if len(req.body) > IMAGE_LIMIT:
+            raise ApiError(413, "too_large", "image is too large")
+        if self._image_suffix(req.body) is None:
+            raise ApiError(400, "unsupported_image", "unsupported or invalid image")
+        target = ctx.images_dir / name
+        try:
+            if not target.exists():
+                target.write_bytes(req.body)
+        except OSError as exc:
+            raise ApiError(500, "upload_failed", str(exc))
+        ctx.touch()
+        return json_response({"ok": True})
 
     # --- todos ---
 
