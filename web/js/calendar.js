@@ -226,6 +226,9 @@ export class Calendar {
     root.style.setProperty("--cell-size", cellSize.toFixed(2) + "px");
     root.style.setProperty("--cell-height", cellHeight.toFixed(2) + "px");
     root.style.setProperty("--circle-size", circleSize.toFixed(2) + "px");
+    // With lunar dates the number sits near the top of the circle (like the app), so the date
+    // number and the lunar text both stay inside the selected blue background.
+    root.style.setProperty("--day-height", (lunar ? Math.round(cellSize * 0.60) : cellSize).toFixed(2) + "px");
     root.style.setProperty("--day-font", Math.round(cellSize * 0.42) + "px");
     root.style.setProperty("--lunar-font", Math.max(8, Math.round(cellSize * 0.26)) + "px");
     root.style.setProperty("--week-font", Math.max(11, Math.round(cellSize * 0.31)) + "px");

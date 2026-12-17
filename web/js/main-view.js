@@ -86,12 +86,11 @@ export class MainView {
   }
 
   _build() {
-    this.testTag = h("div", { class: "test-mode-tag", text: t("Test mode") });
     this.backButton = h("button", { type: "button", class: "round-icon-button", text: "✕", "aria-label": "Back" });
     this.topbarTitle = h("div", { class: "topbar-title" });
     this.moreButton = h("button", { type: "button", class: "more-button", text: "•••" });
     const topbar = h("header", { class: "topbar" },
-      this.testTag, this.backButton, this.topbarTitle, this.moreButton);
+      this.backButton, this.topbarTitle, this.moreButton);
     this.backButton.addEventListener("click", () => this.goBack());
     this.moreButton.addEventListener("click", () => this.openMainMenu());
 
@@ -170,7 +169,7 @@ export class MainView {
   _handleDayHold(date) {
     store.state.selectedDate = date;
     store.emit({ kind: "date" });
-    if (date >= store.state.today || store.state.testMode) {
+    if (date >= store.state.today) {
       this.callbacks.onOpenDetail(-1, { defaultDate: date, defaultAddress: false, defaultDiary: false });
     }
   }
@@ -191,10 +190,6 @@ export class MainView {
   }
 
   openMainMenu() {
-    const state = store.state;
-    const setLanguage = code => {
-      store.updateSettings({ language: code }).catch(err => showToast(err.detail || err.code));
-    };
     openPopover(this.moreButton, {
       align: "right",
       items: [
@@ -202,14 +197,8 @@ export class MainView {
         { text: t("Diary list"), onClick: () => { store.state.subList = "diary"; store.emit({ kind: "sublist" }); } },
         { text: t("Trash"), onClick: () => this.callbacks.onOpenTrash() },
         { text: t("AMap key…"), onClick: () => this.openAmapDialog() },
-        { header: t("Language") },
-        { text: t("Follow system"), checked: state.languageSetting === "auto", onClick: () => setLanguage("auto") },
-        { text: "简体中文", checked: state.languageSetting === "zh_CN", onClick: () => setLanguage("zh_CN") },
-        { text: "English", checked: state.languageSetting === "en", onClick: () => setLanguage("en") },
         { text: t("About"), onClick: () => this.openAboutDialog() },
         { separator: true },
-        { text: t("Import desktop data"), onClick: () => this.openImportDialog() },
-        { text: t("Change password"), onClick: () => this.openPasswordDialog() },
         { text: t("Log out"), danger: true, onClick: () => this.callbacks.onLogout() },
       ],
     });
@@ -255,119 +244,12 @@ export class MainView {
   }
 
   openAboutDialog() {
-    let taps = 0;
-    let resetTimer = null;
-    const versionLabel = h("div", { class: "about-line clickable", text: t("Version %1", store.state.appInfo.version || "") });
+    const versionLabel = h("div", { class: "about-line", text: t("Version %1", store.state.appInfo.version || "") });
     const authorLabel = h("div", { class: "about-line", text: t("Author: %1", store.state.appInfo.author || "") });
-    const testLabel = h("div", {
-      class: "about-test-mode",
-      text: t("Test mode is on until the app restarts: tasks can be added on earlier days, and completed tasks there can be edited or reopened."),
-    });
-    testLabel.style.display = store.state.testMode ? "" : "none";
-    versionLabel.addEventListener("click", async () => {
-      if (resetTimer) clearTimeout(resetTimer);
-      resetTimer = setTimeout(() => { taps = 0; }, 1500);
-      if (store.state.testMode) return;
-      taps += 1;
-      if (taps < 5) return;
-      taps = 0;
-      try {
-        await store.setTestMode(true);
-        testLabel.style.display = "";
-      } catch (err) {
-        showToast(err.detail || err.code);
-      }
-    });
     openDialog({
       title: "CToD",
-      content: [versionLabel, authorLabel, testLabel],
+      content: [versionLabel, authorLabel],
       buttons: [{ text: t("OK"), kind: "flat" }],
-    });
-  }
-
-  openImportDialog() {
-    const fileInput = h("input", { type: "file", accept: ".zip,application/zip", class: "file-input" });
-    const hint = h("div", {
-      class: "dialog-hint",
-      text: t("Zip todos.db and the images folder from the CToD data directory (on Windows: %APPDATA%\\CToD\\CToD) and choose the zip file here. Importing replaces all data of the current account."),
-    });
-    openDialog({
-      title: t("Import desktop data"),
-      className: "form-dialog",
-      content: [hint, fileInput],
-      buttons: [
-        { text: t("Cancel"), kind: "flat" },
-        {
-          text: t("Import and replace"), kind: "flat", danger: true, name: "import", keepOpen: true,
-          onClick: async dialog => {
-            if (!fileInput.files || fileInput.files.length === 0) {
-              showToast(t("Choose a zip file first"));
-              return false;
-            }
-            const ok = await confirmDialog({
-              title: t("Import desktop data"),
-              message: t("Replace all data of the current account with the uploaded archive? This cannot be undone."),
-              confirmText: t("Import and replace"),
-              cancelText: t("Cancel"),
-              danger: true,
-            });
-            if (!ok) return false;
-            const button = dialog.buttonEls.import;
-            button.disabled = true;
-            try {
-              await store.importDesktop(fileInput.files[0]);
-              dialog.close();
-              showToast(t("Import complete"));
-            } catch (err) {
-              button.disabled = false;
-              const sources = {
-                invalid_zip: "Not a valid zip file",
-                no_database: "The archive contains no todos.db",
-                invalid_database: "The database in the archive is invalid",
-                too_large: "The archive is too large",
-                unsafe_path: "The archive contains unsafe paths",
-                import_failed: "Import failed",
-              };
-              const reason = sources[err.code] ? t(sources[err.code]) : (err.detail || err.code || "");
-              showToast(t("Import failed: %1", reason));
-            }
-            return false;
-          },
-        },
-      ],
-    });
-  }
-
-  openPasswordDialog() {
-    const currentInput = h("input", { type: "password", class: "text-input", placeholder: t("Current password"), autocomplete: "current-password" });
-    const newInput = h("input", { type: "password", class: "text-input", placeholder: t("New password"), autocomplete: "new-password" });
-    const repeatInput = h("input", { type: "password", class: "text-input", placeholder: t("Repeat new password"), autocomplete: "new-password" });
-    openDialog({
-      title: t("Change password"),
-      className: "form-dialog",
-      content: [currentInput, newInput, repeatInput],
-      buttons: [
-        { text: t("Cancel"), kind: "flat" },
-        {
-          text: t("Save"), kind: "flat", name: "save",
-          onClick: async dialog => {
-            if (newInput.value !== repeatInput.value) {
-              showToast(t("The new passwords do not match"));
-              return false;
-            }
-            try {
-              await store.changePassword(currentInput.value, newInput.value);
-              dialog.close();
-              showToast(t("Password changed"));
-            } catch (err) {
-              if (err.code === "invalid_credentials") showToast(t("Current password is wrong"));
-              else if (err.code === "invalid_password") showToast(t("Password must not be empty"));
-              else showToast(err.detail || err.code);
-            }
-            return false;
-          },
-        },
-      ],
     });
   }
 
@@ -944,7 +826,7 @@ export class MainView {
         store.diaryTodos().map(todo => this._buildRow(todo, "diary", this.diaryList)));
     }
     const showFab = state.subList !== ""
-      || state.selectedDate >= state.today || state.testMode;
+      || state.selectedDate >= state.today;
     this.fab.style.display = showFab ? "" : "none";
   }
 
@@ -1029,8 +911,6 @@ export class MainView {
     if (this._drag) return;
     const state = store.state;
     const sub = state.subList;
-    this.testTag.style.display = state.testMode && sub === "" ? "" : "none";
-    this.testTag.textContent = t("Test mode");
     this.backButton.style.display = sub ? "" : "none";
     this.topbarTitle.style.display = sub ? "" : "none";
     this.topbarTitle.textContent = sub === "diary" ? t("Diary list") : t("Address list");

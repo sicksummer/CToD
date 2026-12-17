@@ -106,7 +106,6 @@ async function enterApp() {
 async function doLogout() {
   if (activeTrash) { activeTrash.close(); activeTrash = null; }
   await store.logout();
-  await loadLanguage("auto").catch(() => {});
   showLogin();
 }
 
@@ -186,13 +185,12 @@ document.addEventListener("visibilitychange", () => {
 setUnauthorizedHandler(async () => {
   if (!store.state) return;
   store.state = null;
-  await loadLanguage("auto").catch(() => {});
   showLogin();
 });
 
 async function boot() {
   try {
-    await loadLanguage("auto");
+    await loadLanguage();
   } catch (err) {
     console.warn("cannot load translations", err);
   }

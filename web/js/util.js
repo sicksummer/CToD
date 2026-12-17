@@ -1,4 +1,4 @@
-import { locale, language } from "./i18n.js";
+import { locale } from "./i18n.js";
 import { iconSvg } from "./icons.js";
 
 export function pad2(n) {
@@ -81,7 +81,7 @@ export function weekdayShortNames() {
 }
 
 export function firstDayOfWeek() {
-  return language() === "zh_CN" ? 1 : 0;
+  return 0;
 }
 
 export function formatLongDate(iso) {

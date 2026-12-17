@@ -79,23 +79,12 @@ export function uploadImage(blob, type) {
   });
 }
 
-export function importArchive(blob) {
-  return request("POST", "/api/v1/import/desktop", {
-    raw: blob,
-    headers: { "Content-Type": "application/zip" },
-  });
-}
-
 export function apiLogin(username, password) {
   return request("POST", "/api/v1/auth/login", { body: { username, password }, auth: false });
 }
 
 export function apiLogout() {
   return request("POST", "/api/v1/auth/logout", { body: {} });
-}
-
-export function apiChangePassword(currentPassword, newPassword) {
-  return request("POST", "/api/v1/auth/password", { body: { currentPassword, newPassword } });
 }
 
 export function apiI18n(lang) {

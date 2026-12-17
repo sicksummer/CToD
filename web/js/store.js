@@ -1,8 +1,6 @@
 import {
-  apiGet, apiPost, apiPut, apiPatch, apiDelete, apiLogin, apiLogout, apiChangePassword,
-  importArchive, uploadImage,
+  apiGet, apiPost, apiPut, apiPatch, apiDelete, apiLogin, apiLogout, uploadImage,
 } from "./api.js";
-import { loadLanguage } from "./i18n.js";
 
 const SERVER_TIME_FORMAT = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)$/;
 
@@ -73,7 +71,6 @@ export class Store {
     this.state = {
       user: data.user,
       settings,
-      testMode: Boolean(data.testMode),
       appInfo: data.appInfo || {},
       todos: data.todos || [],
       trash: data.trash || [],
@@ -85,7 +82,6 @@ export class Store {
       subList: "",
       calendarShown: settings.calendarShown !== false,
       showCompleted: settings.showCompleted !== false,
-      languageSetting: settings.language || "auto",
     };
     this.clockBase = null;
     this.syncClock(data.serverNow, data.today);
@@ -100,7 +96,6 @@ export class Store {
   async loadBootstrap() {
     const data = await apiGet("/api/v1/bootstrap");
     this.applyBootstrap(data);
-    await loadLanguage(this.state.languageSetting);
     this.emit({ kind: "bootstrap" });
     return data;
   }
@@ -220,13 +215,6 @@ export class Store {
     await this.refresh();
   }
 
-  async setTestMode(on) {
-    const data = await apiPost("/api/v1/test-mode", { on: Boolean(on) });
-    this.state.testMode = Boolean(data.testMode);
-    await this.refresh();
-    this.emit({ kind: "test-mode" });
-  }
-
   async updateSettings(partial) {
     const data = await apiPatch("/api/v1/settings", partial);
     this.state.settings = data.settings;
@@ -236,10 +224,6 @@ export class Store {
     }
     if (Object.prototype.hasOwnProperty.call(partial, "showCompleted")) {
       this.state.showCompleted = Boolean(data.settings.showCompleted);
-    }
-    if (Object.prototype.hasOwnProperty.call(partial, "language")) {
-      this.state.languageSetting = data.settings.language || "auto";
-      await loadLanguage(this.state.languageSetting);
     }
     this.emit({ kind: "settings" });
     return data.settings;
@@ -257,17 +241,6 @@ export class Store {
     }
   }
 
-  async changePassword(currentPassword, newPassword) {
-    await apiChangePassword(currentPassword, newPassword);
-  }
-
-  async importDesktop(file) {
-    const data = await importArchive(file);
-    this.applyBootstrap(data);
-    await loadLanguage(this.state.languageSetting);
-    this.emit({ kind: "bootstrap" });
-  }
-
   async uploadImage(file) {
     return uploadImage(file, file.type);
   }
@@ -280,7 +253,7 @@ export class Store {
   locked(todo) {
     if (!todo) return false;
     if (todo.carried) return true;
-    return Boolean(!this.state.testMode && todo.done && todo.dueDate && todo.dueDate < this.state.today);
+    return Boolean(todo.done && todo.dueDate && todo.dueDate < this.state.today);
   }
 
   dueDays() {

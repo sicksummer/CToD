@@ -157,16 +157,6 @@ input, textarea {
   white-space: nowrap;
 }
 
-.test-mode-tag {
-  background: var(--orange);
-  color: white;
-  border-radius: 6px;
-  padding: 3px 8px;
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
 .more-button {
   margin-left: auto;
   padding: 6px 10px;
@@ -344,6 +334,7 @@ input, textarea {
   flex-direction: column;
   align-items: center;
   position: relative;
+  z-index: 1;
   padding-top: 1px;
   cursor: pointer;
 }
@@ -376,7 +367,7 @@ input, textarea {
 .cal-day-number {
   position: relative;
   z-index: 1;
-  height: var(--cell-size, 38px);
+  height: var(--day-height, var(--cell-size, 38px));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1410,21 +1401,6 @@ input, textarea {
 .about-line {
   font-size: 15px;
   padding: 4px 0;
-}
-
-.about-line.clickable {
-  cursor: pointer;
-}
-
-.about-test-mode {
-  color: var(--orange);
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-.file-input {
-  font-size: 14px;
-  max-width: 100%;
 }
 
 /* ---------- popover ---------- */

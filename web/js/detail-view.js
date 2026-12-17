@@ -257,13 +257,12 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     const data = currentData();
     const now = store.serverNowParts();
     const initial = state.initialData || data;
-    const testMode = Boolean(store.state.testMode);
-    const dateInvalid = !testMode && !state.diary && state.hasDate
+    const dateInvalid = !state.diary && state.hasDate
       && data.dueDate !== initial.dueDate && data.dueDate < now.date;
     const endBeforeStart = state.hasSpan
       && state.endHour * 60 + state.endMinute < state.startHour * 60 + state.startMinute;
     const spanChanged = key => data[key] !== initial[key] || data.dueDate !== initial.dueDate;
-    const spanInvalid = !testMode && state.hasSpan
+    const spanInvalid = state.hasSpan
       && ((spanChanged("startTime") && isDateTimeBefore(state.selectedDate, formatClock(state.startHour, state.startMinute)))
         || (spanChanged("endTime") && isDateTimeBefore(state.selectedDate, formatClock(state.endHour, state.endMinute))));
     const alarmPassed = state.hasTime
@@ -526,7 +525,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     }
     dateCalendarHost.style.display = "";
     const today = store.serverNowParts().date;
-    const minimumDay = store.state.testMode || state.diary ? "" : today;
+    const minimumDay = state.diary ? "" : today;
     if (!dateCalendar) {
       dateCalendar = new Calendar(dateCalendarHost, {
         selectedDate: state.selectedDate,

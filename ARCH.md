@@ -43,11 +43,10 @@ CToD/
 │       ├── __init__.py           # is_android()、create_notifier()（按平台选提醒实现）、reverse_geocoder()；common 只通过这里使用平台代码
 │       ├── web/                  # Web 版服务端（浏览器访问，见 PLAT.md「Web」）
 │       │   ├── server.py         # 标准库 HTTPServer 封装、静态文件与 API 分发、CSP 等安全响应头
-│       │   ├── api.py            # /api/v1/* 路由：认证、bootstrap、todos、trash、settings、images、lunar、amap、i18n、import，以及供 App 登录同步的 POST /api/v1/sync 和 PUT /api/v1/sync/images/<文件名>（Bearer token、CSRF 头、合并行并返回缺失图片）
+│       │   ├── api.py            # /api/v1/* 路由：认证、bootstrap、todos、trash、settings、images、lunar、amap、i18n，以及供 App 登录同步的 POST /api/v1/sync 和 PUT /api/v1/sync/images/<文件名>（Bearer token、CSRF 头、合并行并返回缺失图片）；没有测试模式、用户自助改密和导入桌面数据的接口
 │       │   ├── accounts.py       # 账号（PBKDF2-HMAC-SHA256 200000 次）、会话（哈希 token、Cookie / Bearer）、登录限速、每用户设置
 │       │   ├── contexts.py       # UserContext（每用户 TodoRepository / TodoListModel / ImageStore / pasted）和 ContextManager（按分钟 tick）
 │       │   ├── serialize.py      # 任务 / 垃圾箱 / 状态 DTO（含 locked、expanded、startTime 等派生字段和图片 URL）
-│       │   ├── import_data.py    # 桌面数据 zip 校验与替换（todos.db + 引用的 images；路径 / 大小 / 完整性检查）
 │       │   ├── amap_client.py    # 服务端调用高德 Web 服务（搜索、逆地理、链接构造）
 │       │   └── translations.py   # 合并 i18n/ctod_zh_CN.ts 与 web/i18n-web.json，供 /api/v1/i18n/<lang>
 │       ├── windows/              # Windows
@@ -119,7 +118,7 @@ CToD/
 - 从任务中移除图片、在垃圾箱中“全部清除”时，对应的图片文件会一并删除（删除到垃圾箱时保留）。
 - 粘贴的截图类图片先保存为数据目录下 `pasted/` 中的 PNG，保存任务时复制到 `images/`；`pasted/` 在每次启动时清空。
 - 日期视图的显示选项（是否显示日历 `view/calendarShown`、是否显示当天已完成的任务 `view/showCompleted`）保存在 QSettings（`ctod/common/view_state.py` 的 `ViewState`，Windows 上在注册表 `HKCU\Software\CToD\CToD\view`），`main.py` 启动时用保存的值初始化日期视图的筛选（`dayFilter.showCompleted`）。
-- **Web 版数据**：`web_server.py` 默认使用 `QStandardPaths.AppDataLocation/server`（Windows 为 `%APPDATA%\CToD\CToD\server`），可用 `--data-dir` 指定。`accounts.db` 保存 `users`（用户名、PBKDF2-HMAC-SHA256 200000 次迭代的密码哈希与盐）、`sessions`（只保存会话 token 的 SHA-256 和到期时间，默认 30 天）和 `user_settings`（`calendar_shown`、`show_completed`、`language`、`amap_key`、`amap_secret`）。每个账号在 `users/<id>/` 下有独立的 `todos.db`、`images/`、`pasted/`，目录结构及数据库格式与 App 数据目录相同（复用 `TodoRepository`、`ImageStore`）。`UserContext` 打开时先 `roll_repeats()` 再 `carry_over()`，`ContextManager` 在每个 API 请求时按分钟检查所有已加载用户；数据或派生状态变化会递增 `revision`，前端每 15 秒轮询 `/api/v1/revision` 并在页面重新可见时刷新。浏览器上传的图片先写入该用户的 `pasted/`，保存任务时转存到 `images/`；超过 24 小时的临时文件在加载用户时清理。
+- **Web 版数据**：`web_server.py` 默认使用 `QStandardPaths.AppDataLocation/server`（Windows 为 `%APPDATA%\CToD\CToD\server`），可用 `--data-dir` 指定。`accounts.db` 保存 `users`（用户名、PBKDF2-HMAC-SHA256 200000 次迭代的密码哈希与盐）、`sessions`（只保存会话 token 的 SHA-256 和到期时间，默认 30 天）和 `user_settings`（`calendar_shown`、`show_completed`、`amap_key`、`amap_secret`；旧数据库里遗留的 `language` 列不再读取）。每个账号在 `users/<id>/` 下有独立的 `todos.db`、`images/`、`pasted/`，目录结构及数据库格式与 App 数据目录相同（复用 `TodoRepository`、`ImageStore`）。`UserContext` 打开时先 `roll_repeats()` 再 `carry_over()`，`ContextManager` 在每个 API 请求时按分钟检查所有已加载用户；浏览器端操作通过接口立即写入服务端，数据或派生状态变化会递增 `revision`；服务端不主动推送，前端每 15 秒轮询 `/api/v1/revision` 并在页面重新可见时刷新，App 端登录后启动、本机变化防抖和每 15 秒同步。浏览器上传的图片先写入该用户的 `pasted/`，保存任务时转存到 `images/`；超过 24 小时的临时文件在加载用户时清理。
 
 ## 地图服务（高德地图）
 
@@ -152,7 +151,7 @@ CToD/
 
 `tests/common/test_i18n.py` 会检查 .ts 中是否还有未翻译的条目，以及 `translations_rc.py` 是否与 .qm 一致。新增语言时，在 `ctod/common/i18n.py` 的 `LANGUAGES` 里加一项，创建对应的 `i18n/ctod_<code>.ts`，并把 `.qm` 加进 `translations.qrc`。
 
-Web 版另外使用 `web/i18n-web.json` 保存 Web 专用词条（登录、账号、导入、错误提示等；键为英文原文，包含 `en` 和 `zh_CN` 两套，`%1` 等占位符与 `t()` 共用）。`web_server.py` 启动时把 `i18n/ctod_zh_CN.ts` 和 `web/i18n-web.json` 合并，通过 `GET /api/v1/i18n/<lang>` 提供给前端；修改 `web/i18n-web.json` 后需要重启服务。前端语言由账号设置 `language` 决定（`auto` 时跟随浏览器语言），中英文以外的语言回落为英文。
+Web 版另外使用 `web/i18n-web.json` 保存 Web 专用词条（登录、账号、错误提示等；键为英文原文，`%1` 等占位符与 `t()` 共用）。`web_server.py` 启动时把 `i18n/ctod_zh_CN.ts` 和 `web/i18n-web.json` 合并，通过 `GET /api/v1/i18n/<lang>` 提供给前端；修改 `web/i18n-web.json` 后需要重启服务。Web 前端固定使用英文（只加载 `/api/v1/i18n/en`），不再提供语言设置，账号设置里也不再保存语言（`web/i18n-web.json` 中残留的中文词条前端不会使用）。
 
 ## 开发环境
 

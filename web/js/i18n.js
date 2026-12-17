@@ -1,39 +1,25 @@
 import { apiI18n } from "./api.js";
 
-let currentLang = "en";
+const LANG = "en";
 let messages = {};
-const listeners = [];
+let loaded = false;
+let loading = null;
 
-export function effectiveLanguage(setting) {
-  if (setting === "zh_CN" || setting === "en") return setting;
-  const languages = (navigator.languages && navigator.languages.length)
-    ? navigator.languages : [navigator.language || "en"];
-  for (const lang of languages) {
-    if (/^zh/i.test(lang)) return "zh_CN";
+export async function loadLanguage() {
+  if (loaded) return LANG;
+  if (!loading) {
+    loading = apiI18n(LANG).then(data => {
+      messages = data && typeof data === "object" ? data : {};
+      loaded = true;
+      document.documentElement.lang = "en";
+    }).finally(() => { loading = null; });
   }
-  return "en";
-}
-
-export async function loadLanguage(setting) {
-  const lang = effectiveLanguage(setting);
-  if (lang !== currentLang || Object.keys(messages).length === 0) {
-    const data = await apiI18n(lang);
-    messages = data && typeof data === "object" ? data : {};
-    currentLang = lang;
-    document.documentElement.lang = lang === "zh_CN" ? "zh-CN" : "en";
-    listeners.forEach(fn => {
-      try { fn(lang); } catch (err) { console.error(err); }
-    });
-  }
-  return lang;
-}
-
-export function language() {
-  return currentLang;
+  await loading;
+  return LANG;
 }
 
 export function locale() {
-  return currentLang === "zh_CN" ? "zh-CN" : "en-US";
+  return "en-US";
 }
 
 export function t(source, ...args) {

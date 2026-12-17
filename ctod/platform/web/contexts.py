@@ -85,15 +85,6 @@ class UserContext:
     def settings(self) -> Dict:
         return self.accounts.get_settings(self.user_id)
 
-    @property
-    def test_mode(self) -> bool:
-        return bool(self.model.testMode)
-
-    def set_test_mode(self, on: bool) -> bool:
-        self.model.testMode = bool(on)
-        self.touch()
-        return self.test_mode
-
     def image_path(self, name: str) -> Path:
         return self.images_dir / name
 

@@ -112,7 +112,6 @@ class Accounts:
                 user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
                 calendar_shown INTEGER NOT NULL DEFAULT 1,
                 show_completed INTEGER NOT NULL DEFAULT 1,
-                language TEXT NOT NULL DEFAULT 'auto',
                 amap_key TEXT NOT NULL DEFAULT '',
                 amap_secret TEXT NOT NULL DEFAULT ''
             );
@@ -279,7 +278,6 @@ class Accounts:
         return {
             "calendarShown": bool(row["calendar_shown"]),
             "showCompleted": bool(row["show_completed"]),
-            "language": row["language"] or "auto",
             "amapKey": row["amap_key"] or "",
             "amapSecret": row["amap_secret"] or "",
         }
@@ -292,11 +290,6 @@ class Accounts:
             updates["calendar_shown"] = 1 if bool(data["calendarShown"]) else 0
         if "showCompleted" in data:
             updates["show_completed"] = 1 if bool(data["showCompleted"]) else 0
-        if "language" in data:
-            language = data["language"]
-            if language not in ("auto", "zh_CN", "en"):
-                raise ValueError("unsupported language")
-            updates["language"] = language
         if "amapKey" in data:
             if not isinstance(data["amapKey"], str):
                 raise ValueError("amapKey must be a string")

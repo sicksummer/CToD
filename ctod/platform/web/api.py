@@ -22,7 +22,6 @@ from ctod.common.sync_merge import coerce_row, image_kind, merge_rows, reference
 from . import amap_client
 from .accounts import SESSION_TTL_SECONDS, Accounts, LoginThrottle
 from .contexts import ContextManager, UserContext
-from .import_data import ImportFailure, replace_user_data
 from .serialize import detail_dto, state_dto, trash_dto
 
 log = logging.getLogger(__name__)
@@ -284,9 +283,7 @@ class WebApp:
         if path == "/api/v1/auth/logout":
             return self._logout(req, token)
         if path == "/api/v1/auth/me" and method == "GET":
-            return json_response({"user": user, "testMode": ctx.test_mode})
-        if path == "/api/v1/auth/password":
-            return self._change_password(req, user, token)
+            return json_response({"user": user})
         if path == "/api/v1/bootstrap" and method == "GET":
             return self._bootstrap(req, user, ctx)
         if path == "/api/v1/todos":
@@ -337,14 +334,9 @@ class WebApp:
             if method != "POST":
                 raise ApiError(405, "method_not_allowed")
             return self._restore_todo(req, ctx, int(match.group(1)))
-        if path == "/api/v1/test-mode" and method == "POST":
-            data = self._json_body(req)
-            mode = ctx.set_test_mode(bool(data.get("on")))
-            return json_response({"testMode": mode, "revision": ctx.revision})
         if path == "/api/v1/settings":
             if method == "GET":
                 return json_response({"settings": self.accounts.get_settings(user["id"]),
-                                      "testMode": ctx.test_mode,
                                       "amapEnabled": self._amap_enabled(ctx)})
             if method == "PATCH":
                 data = self._json_body(req)
@@ -390,8 +382,6 @@ class WebApp:
             except ValueError:
                 raise ApiError(400, "invalid_argument")
             return json_response({"url": url})
-        if path == "/api/v1/import/desktop" and method == "POST":
-            return self._import_desktop(req, user, ctx)
         raise ApiError(404, "not_found")
 
     # --- auth ---
@@ -437,19 +427,6 @@ class WebApp:
         return json_response({"ok": True},
                              cookies=[self._session_cookie(req, "", 0)])
 
-    def _change_password(self, req: Request, user: Dict, token: Optional[str]) -> Response:
-        data = self._json_body(req)
-        current = str(data.get("currentPassword") or "")
-        new = str(data.get("newPassword") or "")
-        if self.accounts.authenticate(user["username"], current) is None:
-            raise ApiError(400, "invalid_credentials", "current password is wrong")
-        try:
-            self.accounts.set_password(user["username"], new)
-        except ValueError as exc:
-            raise ApiError(400, "invalid_password", str(exc))
-        self.accounts.revoke_user_sessions(user["id"], keep_token=token)
-        return json_response({"ok": True})
-
     # --- state ---
 
     @staticmethod
@@ -468,7 +445,6 @@ class WebApp:
         state.update({
             "user": user,
             "settings": self.accounts.get_settings(user["id"]),
-            "testMode": ctx.test_mode,
             "appInfo": {"version": __version__, "author": __author__},
             **self._clock(ctx),
         })
@@ -723,27 +699,6 @@ class WebApp:
         if lang not in self.translations:
             raise ApiError(404, "not_found")
         return json_response(self.translations[lang])
-
-    # --- import ---
-
-    def _import_desktop(self, req: Request, user: Dict, ctx: UserContext) -> Response:
-        content_type = req.header("content-type").split(";")[0].strip().lower()
-        if content_type not in ("application/zip", "application/x-zip-compressed",
-                                "application/octet-stream"):
-            raise ApiError(415, "unsupported_media_type", "expected a zip upload")
-        try:
-            replace_user_data(ctx, req.body)
-        except ImportFailure as exc:
-            raise ApiError(400, exc.code, exc.detail)
-        state = state_dto(ctx, include_trash=True)
-        state.update({
-            "user": user,
-            "settings": self.accounts.get_settings(user["id"]),
-            "testMode": ctx.test_mode,
-            "appInfo": {"version": __version__, "author": __author__},
-            **self._clock(ctx),
-        })
-        return json_response(state)
 
 
 class ApiError(Exception):
