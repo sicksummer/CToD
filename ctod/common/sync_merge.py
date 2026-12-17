@@ -19,7 +19,7 @@ SYNC_FIELDS = (
     "images", "repeat", "done_date", "deleted_at", "priority", "missed_days", "carried",
     "last_alarm", "done_at", "reopened_at", "repeat_unit", "repeat_every", "repeat_from",
     "repeat_at", "diary", "address", "sort_index", "start_time", "end_time", "modified_at",
-    "expanded", "notes_format",
+    "expanded", "notes_format", "copied_from",
 )
 _BOOL_FIELDS = ("done", "urgent", "repeat", "carried", "diary", "address")
 _OPTIONAL_STR_FIELDS = (
@@ -44,6 +44,16 @@ def coerce_row(raw) -> Dict:
         images = []
     if not isinstance(images, list) or not all(isinstance(name, str) for name in images):
         raise ValueError("invalid images")
+    copied_from = raw.get("copied_from")
+    if copied_from in (None, ""):
+        copied_from = None
+    else:
+        try:
+            copied_from = int(copied_from)
+        except (TypeError, ValueError):
+            raise ValueError("invalid copied_from")
+        if copied_from <= 0:
+            raise ValueError("invalid copied_from")
     row = {
         "id": row_id,
         "title": str(raw.get("title") or ""),
@@ -58,6 +68,7 @@ def coerce_row(raw) -> Dict:
         "sort_index": int(raw.get("sort_index") or 0),
         "notes_format": str(raw.get("notes_format") or ""),
         "expanded": None if raw.get("expanded") is None else bool(raw.get("expanded")),
+        "copied_from": copied_from,
     }
     for name in _BOOL_FIELDS:
         row[name] = bool(raw.get(name))
@@ -70,7 +81,9 @@ def coerce_row(raw) -> Dict:
 def row_hash(row: Dict) -> str:
     """Stable hash of a row's synced content (the id is the baseline key, not part of it)."""
     normalized = coerce_row(row)
-    payload = {name: normalized[name] for name in SYNC_FIELDS}
+    # copied_from is left out while it is unset, so baselines saved before it existed stay valid.
+    payload = {name: normalized[name] for name in SYNC_FIELDS
+               if not (name == "copied_from" and normalized[name] is None)}
     data = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
@@ -86,6 +99,112 @@ def referenced_images(rows: Iterable[Dict]) -> Set[str]:
     return names
 
 
+def _copy_key(row: Dict):
+    """The rollover that generated this row (source id, due date), or None for a normal todo."""
+    source = row.get("copied_from")
+    if source is None:
+        return None
+    return int(source), row.get("due_date") or ""
+
+
+def _copy_content(row: Dict):
+    images = row.get("images") or []
+    fields = tuple(row[name] for name in SYNC_FIELDS if name not in ("images", "sort_index"))
+    return fields, len(images)
+
+
+def _activity(row: Dict) -> str:
+    stamps = [row[name] for name in ("modified_at", "done_at", "reopened_at", "deleted_at")
+              if row.get(name)]
+    return max(stamps) if stamps else ""
+
+
+def _source_activity(row: Dict, rows: Dict[int, Dict]) -> str:
+    source_id = row.get("copied_from")
+    source = rows.get(int(source_id)) if source_id is not None else None
+    return _activity(source) if source is not None else ""
+
+
+def _source_signature(row: Dict):
+    """The fields that show two source rows are the same todo (ignoring the rollover's changes)."""
+    fields = ("title", "notes", "created_at", "due_date", "due_time", "location", "done",
+              "done_date", "diary", "address")
+    return tuple(row[name] for name in fields), tuple(row.get("images") or [])
+
+
+def _same_source(local_row: Dict, server_row: Dict, local: Dict[int, Dict],
+                 server: Dict[int, Dict], base: Dict[int, str]) -> bool:
+    """Whether the copies both sides made come from the same todo rather than two unrelated
+    todos that happened to get the same id while they were never synced."""
+    source_id = local_row.get("copied_from")
+    if source_id is None:
+        return False
+    if int(source_id) in base:
+        return True
+    local_source, server_source = local.get(int(source_id)), server.get(int(source_id))
+    if local_source is not None and server_source is not None:
+        return _source_signature(local_source) == _source_signature(server_source)
+    if local_source is None and server_source is None:
+        return True
+    return _copy_content(local_row) == _copy_content(server_row)
+
+
+def _pick_copy(local_row: Dict, server_row: Dict, local: Dict[int, Dict],
+               server: Dict[int, Dict]) -> Dict:
+    """Which side's content to keep when both sides carried the same todo over."""
+    if _copy_content(local_row) == _copy_content(server_row):
+        return server_row
+    local_activity, server_activity = _activity(local_row), _activity(server_row)
+    if local_activity != server_activity:
+        return local_row if local_activity > server_activity else server_row
+    if local_activity:
+        return server_row
+    local_source, server_source = _source_activity(local_row, local), _source_activity(server_row, server)
+    if local_source != server_source:
+        return local_row if local_source > server_source else server_row
+    return server_row
+
+
+def _collapse_generated_copies(local: Dict[int, Dict], server: Dict[int, Dict],
+                               base: Dict[int, str]) -> None:
+    """Collapse the copies both sides made at day rollover (carry_over, repeat history copies).
+
+    Both sides run carry_over / roll_repeats independently, so each may have made its own copy
+    of the same todo for the same day, possibly with different ids (or different image file
+    names / sort positions). They are the same event: keep one row at the server's id.
+    """
+    local_groups: Dict[tuple, List[Dict]] = {}
+    for row in local.values():
+        key = _copy_key(row)
+        if key is not None:
+            local_groups.setdefault(key, []).append(row)
+    server_groups: Dict[tuple, List[Dict]] = {}
+    for row in server.values():
+        key = _copy_key(row)
+        if key is not None:
+            server_groups.setdefault(key, []).append(row)
+    for key, local_rows in local_groups.items():
+        server_rows = server_groups.get(key)
+        if not server_rows:
+            continue
+        server_row = min(server_rows, key=lambda row: row["id"])
+        local_row = min(local_rows, key=lambda row: row["id"])
+        if not _same_source(local_row, server_row, local, server, base):
+            continue
+        chosen = _pick_copy(local_row, server_row, local, server)
+        canonical = coerce_row({**chosen, "id": server_row["id"]})
+        server_id = canonical["id"]
+        for row in server_rows:
+            if row["id"] != server_id:
+                server.pop(row["id"], None)
+        for row in local_rows:
+            if row["id"] != server_id:
+                local.pop(row["id"], None)
+        server[server_id] = canonical
+        if server_id not in local or any(row["id"] == server_id for row in local_rows):
+            local[server_id] = canonical
+
+
 def merge_rows(local_rows: Sequence[Dict], server_rows: Sequence[Dict],
                baseline: Dict, next_id_hint: int = 1) -> List[Dict]:
     """Merge local app rows into server rows.
@@ -95,12 +214,14 @@ def merge_rows(local_rows: Sequence[Dict], server_rows: Sequence[Dict],
     """
     local = {row["id"]: coerce_row(row) for row in local_rows}
     server = {row["id"]: coerce_row(row) for row in server_rows}
+    all_ids = set(local) | set(server)
     base: Dict[int, str] = {}
     for key, value in (baseline or {}).items():
         try:
             base[int(key)] = str(value)
         except (TypeError, ValueError):
             continue
+    _collapse_generated_copies(local, server, base)
     conflicts: List[Dict] = []
     result: List[Dict] = []
     for row_id in sorted(set(local) | set(server)):
@@ -135,9 +256,7 @@ def merge_rows(local_rows: Sequence[Dict], server_rows: Sequence[Dict],
                 pass  # deleted in the app, unchanged on the server
             else:
                 result.append(server_row)  # a new (or changed) server row
-    next_id = max([int(next_id_hint or 1)]
-                  + [row["id"] + 1 for row in local.values()]
-                  + [row["id"] + 1 for row in server.values()])
+    next_id = max([int(next_id_hint or 1)] + [row_id + 1 for row_id in all_ids])
     for row in conflicts:
         copy = dict(row)
         copy["id"] = next_id

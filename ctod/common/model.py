@@ -907,10 +907,11 @@ class TodoListModel(QAbstractListModel):
             if item.repeat:
                 repeat = dict(repeat=True, repeat_unit=item.repeat_unit, repeat_every=item.repeat_every,
                               repeat_from=f"{period_anchor(item)} 00:00")
+            root = item.copied_from if item.copied_from is not None else item.id
             copy = self.add(item.title, notes, due_date=today_text, due_time=item.due_time,
                             urgent=item.urgent, location=item.location, images=names,
                             priority=item.priority, missed_days=item.missed_days,
-                            notes_format=notes_format, **repeat)
+                            notes_format=notes_format, copied_from=root, **repeat)
             if copy is None:
                 self._delete_images(names)
                 continue
@@ -940,6 +941,7 @@ class TodoListModel(QAbstractListModel):
                         diary=item.diary, address=item.address,
                         notes_format=drop_format_markers(align_notes(item.notes, len(item.images)),
                                                          item.notes_format, failed),
+                        copied_from=item.copied_from if item.copied_from is not None else item.id,
                         # The day keeps its time slot (also without a chosen time).
                         start_time=start_time(item), end_time=item.end_time or start_time(item))
         if copy is None:
