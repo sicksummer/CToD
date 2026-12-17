@@ -49,6 +49,12 @@ Page {
             ? notesEditor.formatAt(notesArea.textDocument, notesArea.selectionStart, notesArea.selectionEnd)
             : { href: "", linkStart: 0, linkEnd: 0 }
     }
+    // Whether the notes cursor is right after a link, where typing must not continue the link.
+    readonly property bool notesAtLinkEnd: notesLoaded
+        && notesArea.selectionStart === notesArea.selectionEnd
+        && cursorFormat.href !== ""
+        && cursorFormat.linkEnd === notesArea.cursorPosition
+        && cursorFormat.linkStart < cursorFormat.linkEnd
     // Where "+" inserts images: the notes cursor if the notes have focus, else the end.
     property int imageInsertPosition: -1
     // The todo's day: today for new todos (or the day picked in the date view); changed in the
@@ -875,6 +881,21 @@ Page {
                                 // Windows: Tab types 4 spaces (replacing the selection), not a tab.
                                 page.insertNotesText("    ")
                                 event.accepted = true
+                            } else if (page.notesAtLinkEnd && !notesArea.readOnly
+                                       && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+                                // Typing (space, Enter, letters...) right after a link is inserted
+                                // unlinked instead of letting Qt continue the link format.
+                                let text = ""
+                                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                                    text = "\n"
+                                else if (event.text.length > 0 && event.text.charCodeAt(0) >= 32)
+                                    text = event.text
+                                if (text !== "") {
+                                    page.notesEditor.insertPlainText(notesArea.textDocument,
+                                                                     notesArea.cursorPosition, text)
+                                    notesArea.cursorPosition += text.length
+                                    event.accepted = true
+                                }
                             }
                         }
 

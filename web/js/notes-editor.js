@@ -362,12 +362,26 @@ export class NotesEditor {
       this._recordHistory(true);
       this._notify();
     });
-    root.addEventListener("compositionstart", () => { this.composing = true; });
+    root.addEventListener("compositionstart", () => {
+      const anchor = this._linkAtCaretEnd();
+      this._compositionLink = anchor ? { anchor, length: anchor.textContent.length } : null;
+      this.composing = true;
+    });
     root.addEventListener("compositionend", () => {
       this.composing = false;
+      this._leaveCompositionLink();
       this._syncFromDom();
       this._recordHistory(true);
       this._notify();
+    });
+    root.addEventListener("beforeinput", event => {
+      if (this.composing) return;
+      const type = event.inputType || "";
+      if (type !== "insertText" && type !== "insertParagraph" && type !== "insertLineBreak") return;
+      const text = type === "insertText" ? (event.data || "") : "\n";
+      if (!text) return;
+      event.preventDefault();
+      this.insertText(text, true);
     });
     root.addEventListener("keydown", event => {
       if (this.composing) return;
@@ -476,6 +490,114 @@ export class NotesEditor {
     this.notes = data.notes;
     this.images = data.images;
     this.runs = data.runs;
+  }
+
+  // The link element the collapsed caret is at the very end of (null when elsewhere).
+  _linkAtCaretEnd() {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return null;
+    const range = selection.getRangeAt(0);
+    if (!range.collapsed || !this.root.contains(range.startContainer)) return null;
+    let node = range.startContainer;
+    if (node.nodeType === 3) {
+      if (range.startOffset < node.data.length) return null;
+    } else if (node.nodeType !== 1) {
+      return null;
+    }
+    let cur = node;
+    let anchor = null;
+    while (cur && cur !== this.root) {
+      if (cur.nodeType === 1 && cur.classList && cur.classList.contains("notes-link")) {
+        anchor = cur;
+        break;
+      }
+      cur = cur.parentNode;
+    }
+    if (!anchor) {
+      // A caret directly between children of an element, right after a link (where the browser
+      // would otherwise continue typing inside the link).
+      const isLink = el => el && el.nodeType === 1 && el.classList && el.classList.contains("notes-link");
+      if (node.nodeType === 1 && range.startOffset > 0) {
+        const prev = node.childNodes[range.startOffset - 1];
+        if (isLink(prev)) return prev;
+      }
+      if (node.nodeType === 3 && range.startOffset === 0) {
+        let prev = node.previousSibling;
+        while (prev && prev.nodeType === 3 && prev.data.length === 0) prev = prev.previousSibling;
+        if (isLink(prev)) return prev;
+      }
+      return null;
+    }
+    // Nothing may follow the caret inside the link. When the caret sits directly in an element,
+    // its offset must be at the end of that element's children.
+    if (node.nodeType === 1) {
+      if (node === anchor) {
+        if (range.startOffset < node.childNodes.length) return null;
+      } else if (range.startOffset < node.childNodes.length) {
+        return null;
+      }
+    }
+    let after = node;
+    while (after && after !== anchor) {
+      const parent = after.parentNode;
+      if (!parent) return null;
+      const index = Array.prototype.indexOf.call(parent.childNodes, after);
+      for (let i = index + 1; i < parent.childNodes.length; i++) return null;
+      after = parent;
+    }
+    return after === anchor ? anchor : null;
+  }
+
+  _caretAfter(node) {
+    const parent = node.parentNode;
+    if (!parent) return false;
+    // Put the caret inside a text node after the link: a caret merely placed between the link
+    // element and the next element makes the browser insert into the link again.
+    let next = node.nextSibling;
+    if (!next || next.nodeType !== 3) {
+      next = document.createTextNode("");
+      parent.insertBefore(next, node.nextSibling);
+    }
+    const range = document.createRange();
+    range.setStart(next, 0);
+    range.collapse(true);
+    const selection = window.getSelection();
+    if (!selection) return false;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return true;
+  }
+
+  // Moves the caret out after the link when it is at the end of one, so that text typed next
+  // stays outside the link.
+  _leaveLinkAtCaret() {
+    const anchor = this._linkAtCaretEnd();
+    if (!anchor) return false;
+    return this._caretAfter(anchor);
+  }
+
+  // Text composed by an IME at the end of a link cannot have its caret moved mid-composition;
+  // move whatever was added out of the link once composition ends.
+  _leaveCompositionLink() {
+    const pending = this._compositionLink;
+    this._compositionLink = null;
+    if (!pending || !pending.anchor.isConnected) return;
+    const anchor = pending.anchor;
+    const full = anchor.textContent;
+    if (full.length <= pending.length) return;
+    if ([...anchor.childNodes].some(child => child.nodeType !== 3)) return;
+    const added = full.slice(pending.length);
+    anchor.textContent = full.slice(0, pending.length);
+    const text = document.createTextNode(added);
+    anchor.parentNode.insertBefore(text, anchor.nextSibling);
+    const range = document.createRange();
+    range.setStart(text, text.data.length);
+    range.collapse(true);
+    const selection = window.getSelection();
+    if (selection) {
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
   }
 
   _renderDom(selection = null) {
@@ -659,6 +781,7 @@ export class NotesEditor {
 
   _insertNodesAtSelection(nodes) {
     this.root.focus();
+    this._leaveLinkAtCaret();
     for (const node of nodes) {
       const selection = window.getSelection();
       let range;
@@ -686,11 +809,54 @@ export class NotesEditor {
     }
   }
 
-  insertText(text) {
+  insertText(text, typing = false) {
     if (!text) return;
-    this._insertNodesAtSelection([document.createTextNode(text)]);
+    this.root.focus();
+    this._leaveLinkAtCaret();
+    const selection = window.getSelection();
+    let range = null;
+    if (selection && selection.rangeCount > 0) {
+      const candidate = selection.getRangeAt(0);
+      if (this.root.contains(candidate.startContainer) && this.root.contains(candidate.endContainer)) {
+        range = candidate;
+      }
+    }
+    if (!range) {
+      range = document.createRange();
+      range.selectNodeContents(this.root);
+      range.collapse(false);
+    }
+    const placeCaret = (node, offset) => {
+      if (!selection) return;
+      const after = document.createRange();
+      after.setStart(node, offset);
+      after.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(after);
+    };
+    if (range.collapsed && range.startContainer.nodeType === 3) {
+      const node = range.startContainer;
+      node.insertData(range.startOffset, text);
+      placeCaret(node, range.startOffset + text.length);
+    } else if (range.collapsed && range.startContainer.nodeType === 1) {
+      const parent = range.startContainer;
+      const next = parent.childNodes[range.startOffset];
+      if (next && next.nodeType === 3) {
+        next.insertData(0, text);
+        placeCaret(next, text.length);
+      } else {
+        const node = document.createTextNode(text);
+        parent.insertBefore(node, next || null);
+        placeCaret(node, node.data.length);
+      }
+    } else {
+      range.deleteContents();
+      const node = document.createTextNode(text);
+      range.insertNode(node);
+      placeCaret(node, node.data.length);
+    }
     this._syncFromDom();
-    this._recordHistory(false);
+    this._recordHistory(typing);
     this._notify();
   }
 
@@ -731,12 +897,19 @@ export class NotesEditor {
 
   setLink(start, end, href) {
     this._syncFromDom();
+    if (href) {
+      // Only the visible selected text is linked: surrounding spaces / line breaks are left out.
+      while (start < end && /\s/.test(this.notes[start])) start += 1;
+      while (end > start && /\s/.test(this.notes[end - 1])) end -= 1;
+      if (end <= start) return;
+    }
     const next = setLinkRuns(this.runs, start, end, href ? normalizeUrl(href) : "");
     this.runs = next;
     this._renderDom({ start: end, end });
     this._recordHistory(false);
     this._notify();
     this.root.focus();
+    if (href) this._leaveLinkAtCaret();
   }
 
   undo() {

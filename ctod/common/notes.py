@@ -12,6 +12,7 @@ saved while notes had text sizes ([start, end, size, href]) still load; their si
 import bisect
 import html
 import json
+from contextlib import contextmanager
 from functools import lru_cache
 from typing import Iterable, List, Sequence, Tuple, Union
 
@@ -333,12 +334,14 @@ def _insert_content(cursor: QTextCursor, document: QTextDocument, notes: str,
 def set_content(document: QTextDocument, notes: str, images: List[str], fmt: str = "") -> None:
     """Fill the document with the notes text, their inline images and their links."""
     notes = align_notes(notes, len(images))
-    undo = document.isUndoRedoEnabled()
-    document.setUndoRedoEnabled(False)  # loading is not an edit
-    document.clear()
-    cursor = QTextCursor(document)
-    _insert_content(cursor, document, notes, images, fmt)
-    document.setUndoRedoEnabled(undo)
+    with _editing_links():
+        undo = document.isUndoRedoEnabled()
+        document.setUndoRedoEnabled(False)  # loading is not an edit
+        document.clear()
+        cursor = QTextCursor(document)
+        _insert_content(cursor, document, notes, images, fmt)
+        document.setUndoRedoEnabled(undo)
+        _remember_document_links(document)
 
 
 def fix_text_formats(document: QTextDocument) -> None:
@@ -479,15 +482,162 @@ def format_at(document: QTextDocument, start: int, end: int) -> dict:
     return {"href": href, "linkStart": link_start, "linkEnd": link_end}
 
 
+# The last clean (notes, link runs) read for each notes document (keyed by its C++ address), so
+# that links Qt copied onto text typed next to a link can be trimmed back.
+_LINK_STATES = {}
+# Edits made by this module (loading, links, pasting) trigger the editor's textChanged while the
+# document is half changed; link normalization must leave those documents alone.
+_LINK_EDIT_DEPTH = 0
+
+
+@contextmanager
+def _editing_links():
+    global _LINK_EDIT_DEPTH
+    _LINK_EDIT_DEPTH += 1
+    try:
+        yield
+    finally:
+        _LINK_EDIT_DEPTH -= 1
+
+
+def _document_key(document: QTextDocument) -> int:
+    return shiboken6.getCppPointer(document)[0]
+
+
+def _remember_links(document: QTextDocument, notes: str, runs: Sequence[Run]) -> None:
+    key = _document_key(document)
+    _LINK_STATES.pop(key, None)
+    _LINK_STATES[key] = (notes, list(runs))
+    while len(_LINK_STATES) > 64:
+        _LINK_STATES.pop(next(iter(_LINK_STATES)))
+
+
+def _remember_document_links(document: QTextDocument) -> None:
+    notes, _images, runs = _read(document)
+    _remember_links(document, notes, runs)
+
+
+def _merge_runs(runs: Iterable[Run]) -> List[Run]:
+    merged: List[Run] = []
+    for start, end, href in sorted(runs, key=lambda run: (run[0], run[1])):
+        if end <= start or not href:
+            continue
+        if merged and merged[-1][1] == start and merged[-1][2] == href:
+            merged[-1] = (merged[-1][0], end, href)
+        else:
+            merged.append((start, end, href))
+    return merged
+
+
+def _common_edit(old: str, new: str) -> Tuple[int, int, int]:
+    """(prefix, end of the change in old, end of the change in new) between two texts."""
+    old_length, new_length = len(old), len(new)
+    prefix = 0
+    limit = min(old_length, new_length)
+    while prefix < limit and old[prefix] == new[prefix]:
+        prefix += 1
+    suffix = 0
+    max_suffix = limit - prefix
+    while suffix < max_suffix and old[old_length - 1 - suffix] == new[new_length - 1 - suffix]:
+        suffix += 1
+    return prefix, old_length - suffix, new_length - suffix
+
+
+def _mapped_runs(runs: Sequence[Run], old_length: int, new_length: int,
+                 prefix: int, old_end: int, new_end: int) -> List[Run]:
+    """The link runs after old[prefix:old_end] became new[prefix:new_end]. Text typed at a link
+    edge is left out of the link; text typed inside one stays in it."""
+    delta = new_length - old_length
+    mapped: List[Run] = []
+    for start, end, href in runs:
+        if end <= prefix:
+            mapped.append((start, end, href))
+        elif start >= old_end:
+            mapped.append((start + delta, end + delta, href))
+        else:
+            if start < prefix:
+                mapped.append((start, min(end, prefix), href))
+            if old_end < end:
+                mapped.append((max(start, old_end) + delta, end + delta, href))
+            if start < prefix and old_end < end and new_end > prefix:
+                mapped.append((prefix, new_end, href))
+    return _merge_runs(mapped)
+
+
+def _clear_extra_links(document: QTextDocument, raw: Sequence[Run], expected: Sequence[Run]) -> None:
+    """Clear link formatting from the parts of raw runs that are not in an expected run."""
+    gaps: List[Tuple[int, int]] = []
+    for start, end, href in raw:
+        pos = start
+        for exp_start, exp_end, exp_href in expected:
+            if exp_end <= pos:
+                continue
+            if exp_start >= end:
+                break
+            if exp_href != href:
+                continue
+            if exp_start > pos:
+                gaps.append((pos, min(exp_start, end)))
+            pos = max(pos, exp_end)
+            if pos >= end:
+                break
+        if pos < end:
+            gaps.append((pos, end))
+    if not gaps:
+        return
+    cursor = QTextCursor(document)
+    cursor.joinPreviousEditBlock()
+    for gap_start, gap_end in gaps:
+        for start, end, fmt in list(_fragments(document, gap_start, gap_end)):
+            _set_link(fmt, "")
+            cursor.setPosition(start)
+            cursor.setPosition(end, QTextCursor.KeepAnchor)
+            cursor.setCharFormat(fmt)
+    cursor.endEditBlock()
+
+
+def _normalize_links(document: QTextDocument) -> None:
+    """Undo link formatting that Qt copied onto text typed next to a link, keeping links added
+    inside a link and formatting-only changes (link edits, undo / redo)."""
+    if _LINK_EDIT_DEPTH:
+        return
+    raw_notes, _images, raw_runs = _read(document)
+    key = _document_key(document)
+    previous = _LINK_STATES.get(key)
+    if previous is None:
+        _remember_links(document, raw_notes, raw_runs)
+        return
+    old_notes, old_runs = previous
+    if raw_notes == old_notes:
+        if raw_runs != old_runs:
+            _remember_links(document, raw_notes, raw_runs)
+        return
+    prefix, old_end, new_end = _common_edit(old_notes, raw_notes)
+    expected = _mapped_runs(old_runs, len(old_notes), len(raw_notes), prefix, old_end, new_end)
+    _clear_extra_links(document, raw_runs, expected)
+    _remember_document_links(document)
+
+
 def set_link(document: QTextDocument, start: int, end: int, href: str) -> None:
     """Link the selected text to href ("" removes the link); without a selection, the link at
-    the cursor."""
+    the cursor. Surrounding whitespace is left out of a new link."""
     if end <= start:
         start, end, current = link_range(document, start)
         if not current:
             return
     href = normalize_url(href)
-    _change_formats(document, start, end, lambda fmt: _set_link(fmt, href))
+    if href:
+        start = max(0, min(start, document.characterCount() - 1))
+        end = max(start, min(end, document.characterCount() - 1))
+        while start < end and document.characterAt(start).isspace():
+            start += 1
+        while end > start and document.characterAt(end - 1).isspace():
+            end -= 1
+        if end <= start:
+            return
+    with _editing_links():
+        _change_formats(document, start, end, lambda fmt: _set_link(fmt, href))
+        _remember_document_links(document)
 
 
 def image_at(document: QTextDocument, x: float, y: float) -> str:
@@ -560,28 +710,34 @@ class NotesEditor(QObject):
             return False
         document = _text_document(quick_document)
         notes = align_notes(notes, len(images))
-        cursor = QTextCursor(document)
-        last = document.characterCount() - 1
-        cursor.setPosition(max(0, min(start, last)))
-        cursor.setPosition(max(0, min(max(start, end), last)), QTextCursor.KeepAnchor)
-        cursor.beginEditBlock()
-        cursor.removeSelectedText()
-        _insert_content(cursor, document, notes, images, fmt)
-        cursor.endEditBlock()
+        with _editing_links():
+            cursor = QTextCursor(document)
+            last = document.characterCount() - 1
+            cursor.setPosition(max(0, min(start, last)))
+            cursor.setPosition(max(0, min(max(start, end), last)), QTextCursor.KeepAnchor)
+            cursor.beginEditBlock()
+            cursor.removeSelectedText()
+            _insert_content(cursor, document, notes, images, fmt)
+            cursor.endEditBlock()
+            _remember_document_links(document)
         return True
 
     @Slot(QObject, result="QVariantMap")
     def content(self, quick_document) -> dict:
-        """Notes and images of the editor; also repairs the format of text typed after images."""
+        """Notes and images of the editor; also repairs the format of text typed after images
+        and links."""
         document = _text_document(quick_document)
         fix_text_formats(document)
-        notes, images = content(document)
+        _normalize_links(document)
+        notes, images, _runs = _read(document)
         return {"notes": notes, "images": images}
 
     @Slot(QObject, result=str)
     def format(self, quick_document) -> str:
         """The notes format (links) of the editor's text (see content())."""
-        return content_format(_text_document(quick_document))
+        document = _text_document(quick_document)
+        _normalize_links(document)
+        return dump_format(_read(document)[2])
 
     @Slot(QObject, int, int, result="QVariantMap")
     def formatAt(self, quick_document, start, end) -> dict:
@@ -590,6 +746,19 @@ class NotesEditor(QObject):
     @Slot(QObject, int, int, str)
     def setLink(self, quick_document, start, end, href) -> None:
         set_link(_text_document(quick_document), start, end, href)
+
+    @Slot(QObject, int, str)
+    def insertPlainText(self, quick_document, start, text) -> None:
+        """Insert unlinked text at start (used for typing right after a link)."""
+        document = _text_document(quick_document)
+        with _editing_links():
+            cursor = QTextCursor(document)
+            last = document.characterCount() - 1
+            cursor.setPosition(max(0, min(start, last)))
+            cursor.beginEditBlock()
+            cursor.insertText(text, QTextCharFormat())
+            cursor.endEditBlock()
+            _remember_document_links(document)
 
     @Slot(QObject, float, float, result=str)
     def linkAt(self, quick_document, x, y) -> str:
@@ -600,15 +769,17 @@ class NotesEditor(QObject):
     def insertImages(self, quick_document, start, end, urls) -> None:
         """Insert images at `start`, replacing the text up to `end`."""
         document = _text_document(quick_document)
-        cursor = QTextCursor(document)
-        last = document.characterCount() - 1
-        cursor.setPosition(max(0, min(start, last)))
-        cursor.setPosition(max(0, min(max(start, end), last)), QTextCursor.KeepAnchor)
-        cursor.beginEditBlock()
-        cursor.removeSelectedText()
-        for url in urls or []:
-            _insert_image(cursor, document, str(url))
-        cursor.endEditBlock()
+        with _editing_links():
+            cursor = QTextCursor(document)
+            last = document.characterCount() - 1
+            cursor.setPosition(max(0, min(start, last)))
+            cursor.setPosition(max(0, min(max(start, end), last)), QTextCursor.KeepAnchor)
+            cursor.beginEditBlock()
+            cursor.removeSelectedText()
+            for url in urls or []:
+                _insert_image(cursor, document, str(url))
+            cursor.endEditBlock()
+            _remember_document_links(document)
 
     @Slot(QObject, float, float, result=str)
     def imageAt(self, quick_document, x, y) -> str:
