@@ -12,6 +12,7 @@ saved while notes had text sizes ([start, end, size, href]) still load; their si
 import bisect
 import html
 import json
+import re
 from contextlib import contextmanager
 from functools import lru_cache
 from typing import Iterable, List, Sequence, Tuple, Union
@@ -38,6 +39,15 @@ OBJECT = "\ufffc"
 MAX_WIDTH = 120
 MAX_HEIGHT = 90
 LINK_COLOR = "#007AFF"
+# Icons of links inserted at the notes cursor: a network address and other content (copied).
+LINK_NETWORK_ICON = "\U0001F6DC"
+LINK_COPY_ICON = "\U0001F517"
+_NETWORK_PREFIX_RE = re.compile(r"^(?:https?://|www\.)", re.IGNORECASE)
+_DOMAIN_RE = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+"
+    r"(?::\d{1,5})?(?:[/?#]\S*)?$"
+)
 
 # (start, end, href)
 Run = Tuple[int, int, str]
@@ -116,6 +126,33 @@ def normalize_url(text: str) -> str:
     if "://" in text or text.lower().startswith(("mailto:", "tel:")):
         return text
     return "https://" + text
+
+
+def is_network_address(text: str) -> bool:
+    """Whether text is a network address: http://, https:// or www. followed by something, or
+    a domain such as example.com / example.com/path."""
+    text = (text or "").strip()
+    if not text or any(ch.isspace() for ch in text):
+        return False
+    if _NETWORK_PREFIX_RE.match(text):
+        return True
+    return bool(_DOMAIN_RE.match(text))
+
+
+def normalize_link(text: str) -> str:
+    """The stored target of an inserted link: a network address gets https:// when it has no
+    scheme, other content is kept as typed (e.g. text or a path to copy)."""
+    text = (text or "").strip()
+    if not text:
+        return ""
+    if is_network_address(text):
+        return text if re.match(r"^https?://", text, re.IGNORECASE) else "https://" + text
+    return text
+
+
+def link_icon(text: str) -> str:
+    """The icon of an inserted link: 🛜 for a network address, 🔗 for other content."""
+    return LINK_NETWORK_ICON if is_network_address(text) else LINK_COPY_ICON
 
 
 def align_notes(notes: str, count: int) -> str:
@@ -564,7 +601,13 @@ def _mapped_runs(runs: Sequence[Run], old_length: int, new_length: int,
     return _merge_runs(mapped)
 
 
-def _clear_extra_links(document: QTextDocument, raw: Sequence[Run], expected: Sequence[Run]) -> None:
+def _document_position(notes: str, index: int) -> int:
+    """The QTextDocument position (UTF-16 code units) of a Python string index in notes."""
+    return len(notes[:index].encode("utf-16-le")) // 2
+
+
+def _clear_extra_links(document: QTextDocument, notes: str, raw: Sequence[Run],
+                       expected: Sequence[Run]) -> None:
     """Clear link formatting from the parts of raw runs that are not in an expected run."""
     gaps: List[Tuple[int, int]] = []
     for start, end, href in raw:
@@ -588,7 +631,9 @@ def _clear_extra_links(document: QTextDocument, raw: Sequence[Run], expected: Se
     cursor = QTextCursor(document)
     cursor.joinPreviousEditBlock()
     for gap_start, gap_end in gaps:
-        for start, end, fmt in list(_fragments(document, gap_start, gap_end)):
+        doc_start = _document_position(notes, gap_start)
+        doc_end = _document_position(notes, gap_end)
+        for start, end, fmt in list(_fragments(document, doc_start, doc_end)):
             _set_link(fmt, "")
             cursor.setPosition(start)
             cursor.setPosition(end, QTextCursor.KeepAnchor)
@@ -614,7 +659,7 @@ def _normalize_links(document: QTextDocument) -> None:
         return
     prefix, old_end, new_end = _common_edit(old_notes, raw_notes)
     expected = _mapped_runs(old_runs, len(old_notes), len(raw_notes), prefix, old_end, new_end)
-    _clear_extra_links(document, raw_runs, expected)
+    _clear_extra_links(document, raw_notes, raw_runs, expected)
     _remember_document_links(document)
 
 
@@ -638,6 +683,26 @@ def set_link(document: QTextDocument, start: int, end: int, href: str) -> None:
     with _editing_links():
         _change_formats(document, start, end, lambda fmt: _set_link(fmt, href))
         _remember_document_links(document)
+
+
+def insert_link(document: QTextDocument, start: int, end: int, href: str) -> str:
+    """Insert an icon link at start (replacing text up to end): 🛜 for a network address, 🔗 for
+    other content (keep it to copy). Returns the inserted icon, or "" when href is empty."""
+    href = normalize_link(href)
+    if not href:
+        return ""
+    icon = link_icon(href)
+    with _editing_links():
+        cursor = QTextCursor(document)
+        last = document.characterCount() - 1
+        cursor.setPosition(max(0, min(start, last)))
+        cursor.setPosition(max(0, min(max(start, end), last)), QTextCursor.KeepAnchor)
+        cursor.beginEditBlock()
+        cursor.removeSelectedText()
+        cursor.insertText(icon, _text_format(href))
+        cursor.endEditBlock()
+        _remember_document_links(document)
+    return icon
 
 
 def image_at(document: QTextDocument, x: float, y: float) -> str:
@@ -746,6 +811,20 @@ class NotesEditor(QObject):
     @Slot(QObject, int, int, str)
     def setLink(self, quick_document, start, end, href) -> None:
         set_link(_text_document(quick_document), start, end, href)
+
+    @Slot(QObject, int, int, str, result=str)
+    def insertLink(self, quick_document, start, end, href) -> str:
+        return insert_link(_text_document(quick_document), start, end, href)
+
+    @Slot(str, result=bool)
+    def isNetworkAddress(self, text) -> bool:
+        return is_network_address(text)
+
+    @Slot(str)
+    def copyPlainText(self, text) -> None:
+        clipboard = QGuiApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(text or "")
 
     @Slot(QObject, int, str)
     def insertPlainText(self, quick_document, start, text) -> None:

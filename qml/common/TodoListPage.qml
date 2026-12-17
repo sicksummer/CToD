@@ -278,6 +278,7 @@ Page {
             onNavigateRequested: page.navigate(row.location)
             onDeleteRequested: deleteDialog.ask(row)
             onCopyRequested: copyDialog.openFor(row)
+            onLinkCopyRequested: function(content) { linkCopyDialog.openWith(content) }
         }
     }
 
@@ -621,6 +622,11 @@ Page {
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             }
         }
+    }
+
+    LinkCopyDialog {
+        id: linkCopyDialog
+        notesEditor: page.notesEditor
     }
 
     // About: version and author. Tapping the version 5 times in a row turns on test mode (see

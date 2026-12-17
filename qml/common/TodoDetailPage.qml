@@ -218,12 +218,14 @@ Page {
         notesRevision++
     }
 
-    // Link the notes text between start and end to url ("" removes the link).
-    function setNotesLink(start, end, url) {
-        notesEditor.setLink(notesArea.textDocument, start, end, url)
+    // Insert a link icon at the notes cursor (replacing selected text): 🛜 for a network address,
+    // 🔗 for other content.
+    function insertNotesLink(start, end, url) {
+        const icon = notesEditor.insertLink(notesArea.textDocument, start, end, url)
         syncNotes()
         notesArea.forceActiveFocus()
-        notesArea.cursorPosition = end
+        if (icon !== "")
+            notesArea.cursorPosition = start + icon.length
     }
 
     // Types text (a number or an icon emoji) at the notes cursor, replacing the selection.
@@ -763,9 +765,8 @@ Page {
                         NotesToolButton {
                             id: linkButton
                             objectName: "notesLinkButton"
-                            tip: qsTr("Link (select text first; Ctrl+click a link to open it)")
-                            enabled: notesArea.selectionEnd > notesArea.selectionStart || page.cursorFormat.href !== ""
-                            checked: page.cursorFormat.href !== ""
+                            tip: qsTr("Add a link at the cursor (Ctrl+click a link to open it)")
+                            enabled: !page.readOnly
                             onClicked: linkDialog.openFor()
 
                             contentItem: Item {
@@ -773,7 +774,7 @@ Page {
                                     anchors.centerIn: parent
                                     name: "link"
                                     size: 22
-                                    color: linkButton.checked ? "#007AFF" : "#3C3C43"
+                                    color: "#3C3C43"
                                 }
                             }
                         }
@@ -912,8 +913,12 @@ Page {
                                     return
                                 }
                                 const link = page.notesEditor.linkAt(notesArea.textDocument, x, y)
-                                if (link !== "" && (page.readOnly || (notesTap.point.modifiers & Qt.ControlModifier)))
-                                    Qt.openUrlExternally(link)
+                                if (link !== "" && (page.readOnly || (notesTap.point.modifiers & Qt.ControlModifier))) {
+                                    if (page.notesEditor.isNetworkAddress(link))
+                                        Qt.openUrlExternally(link)
+                                    else
+                                        linkCopyDialog.openWith(link)
+                                }
                             }
                         }
 
@@ -1263,32 +1268,25 @@ Page {
         }
     }
 
-    // Adds, changes, opens or removes the link of the selected notes text (or the link at the
-    // cursor). The range is taken when it opens: the notes lose their selection meanwhile.
+    // Adds a link icon at the notes cursor (or replaces the selected text): the range is taken
+    // when it opens, since the notes lose their selection meanwhile.
     Dialog {
         id: linkDialog
         objectName: "linkDialog"
         property int start: 0
         property int end: 0
-        property string current: ""
         anchors.centerIn: parent
         width: Math.max(240, Math.min(page.width - 32, 400))
         modal: true
-        title: current !== "" ? qsTr("Edit link") : qsTr("Add link")
+        title: qsTr("Add link")
         onOpened: urlField.forceActiveFocus()
-        onAccepted: page.setNotesLink(start, end, urlField.text)
+        onAccepted: page.insertNotesLink(start, end, urlField.text)
 
         function openFor() {
-            const f = page.cursorFormat
-            if (notesArea.selectionEnd > notesArea.selectionStart) {
-                start = notesArea.selectionStart
-                end = notesArea.selectionEnd
-            } else {
-                start = f.linkStart
-                end = f.linkEnd
-            }
-            current = f.href
-            urlField.text = f.href
+            const hasSelection = notesArea.selectionEnd > notesArea.selectionStart
+            start = hasSelection ? notesArea.selectionStart : notesArea.cursorPosition
+            end = hasSelection ? notesArea.selectionEnd : notesArea.cursorPosition
+            urlField.text = ""
             open()
         }
 
@@ -1299,7 +1297,6 @@ Page {
                 id: urlField
                 objectName: "linkUrlField"
                 placeholderText: "https://"
-                inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
                 selectByMouse: true
                 Layout.fillWidth: true
                 onAccepted: if (text.trim() !== "") linkDialog.accept()
@@ -1307,29 +1304,6 @@ Page {
         }
 
         footer: DialogButtonBox {
-            Button {
-                objectName: "linkOpenButton"
-                visible: linkDialog.current !== ""
-                text: qsTr("Open")
-                flat: true
-                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
-                onClicked: {
-                    linkDialog.close()
-                    Qt.openUrlExternally(linkDialog.current)
-                }
-            }
-            Button {
-                objectName: "linkRemoveButton"
-                visible: linkDialog.current !== ""
-                text: qsTr("Remove")
-                flat: true
-                Material.foreground: "#FF3B30"
-                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
-                onClicked: {
-                    linkDialog.close()
-                    page.setNotesLink(linkDialog.start, linkDialog.end, "")
-                }
-            }
             Button {
                 text: qsTr("Cancel")
                 flat: true
@@ -1343,6 +1317,11 @@ Page {
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             }
         }
+    }
+
+    LinkCopyDialog {
+        id: linkCopyDialog
+        notesEditor: page.notesEditor
     }
 
     Dialog {

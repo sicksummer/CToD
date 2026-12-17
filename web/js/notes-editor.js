@@ -1,6 +1,6 @@
 import {
   OBJECT, parseFormat, dumpFormat, runsToJs, runsToPy, segments, alignNotes,
-  setLinkRuns, formatAt, linkRangeAt, normalizeUrl, plainText, notesToHtml,
+  setLinkRuns, formatAt, linkRangeAt, normalizeUrl, normalizeLink, linkIcon, plainText, notesToHtml,
 } from "./notes.js";
 import { NOTES_CLIPBOARD_MIME } from "./util.js";
 
@@ -648,8 +648,8 @@ export class NotesEditor {
     const delta = notes.length - (end - start);
     const nextRuns = [];
     for (const run of this.runs) {
-      if (run.end <= start) nextRuns.push({ ...run });
-      else if (run.start >= end) nextRuns.push({ start: run.start + delta, end: run.end + delta, href: run.href });
+      if (run.start < start) nextRuns.push({ start: run.start, end: Math.min(run.end, start), href: run.href });
+      if (run.end > end) nextRuns.push({ start: Math.max(run.start, end) + delta, end: run.end + delta, href: run.href });
     }
     for (const run of runs) {
       nextRuns.push({ start: run.start + start, end: run.end + start, href: run.href });
@@ -889,6 +889,26 @@ export class NotesEditor {
     this._syncFromDom();
     const offsets = this.selectionOrEnd();
     return { ...formatAt(this.runs, offsets.start), selectionStart: offsets.start, selectionEnd: offsets.end };
+  }
+
+  // Inserts a link icon at the offsets (replacing the text between them): a network address gets
+  // 🛜, anything else 🔗; the icon carries the link. Returns the icon.
+  insertLinkAt(offsets, href) {
+    const target = normalizeLink(href);
+    if (!target) return "";
+    const icon = linkIcon(target);
+    this.insertContentAt(offsets || this.selectionOrEnd(), {
+      notes: icon,
+      images: [],
+      runs: [{ start: 0, end: icon.length, href: target }],
+    });
+    this.root.focus();
+    this._leaveLinkAtCaret();
+    return icon;
+  }
+
+  insertLink(href) {
+    return this.insertLinkAt(this.selectionOrEnd(), href);
   }
 
   linkAtOffset(pos) {

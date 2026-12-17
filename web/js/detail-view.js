@@ -9,7 +9,7 @@ import { NotesEditor } from "./notes-editor.js";
 import { renderNotes } from "./notes.js";
 import { showImageViewer } from "./image-viewer.js";
 import {
-  openDialog, confirmDialog, openEmojiPopover, showToast, pushEsc, popEsc,
+  openDialog, confirmDialog, openEmojiPopover, showToast, pushEsc, popEsc, openNoteLink,
 } from "./dialog.js";
 import { openMapPicker } from "./map.js";
 
@@ -309,7 +309,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
   const notesCard = h("div", { class: "card notes-card" });
   const linkButton = h("button", {
     type: "button", class: "notes-tool-button",
-    title: t("Link (select text first; Ctrl+click a link to open it)"),
+    title: t("Add a link at the cursor (Ctrl+click a link to open it)"),
   }, iconEl("link", 22, "#3C3C43"));
   const numbersButton = h("button", {
     type: "button", class: "notes-tool-button", title: t("Insert a number"),
@@ -573,11 +573,6 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
   function updateToolbarState() {
     if (!editor) return;
     linkButton.disabled = state.readOnly;
-    const fmt = editor.formatAtSelection();
-    const hasSelection = fmt.selectionEnd > fmt.selectionStart;
-    linkButton.disabled = state.readOnly || !(hasSelection || fmt.href);
-    linkButton.classList.toggle("active", Boolean(fmt.href));
-    linkButton.querySelector("svg").querySelector("path").setAttribute("fill", fmt.href ? "#007AFF" : "#3C3C43");
   }
 
   function syncAll() {
@@ -847,7 +842,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
         updateSaveButton();
       },
       onImageClick: url => showImageViewer(url),
-      onOpenLink: href => window.open(href, "_blank", "noopener"),
+      onOpenLink: href => openNoteLink(href),
     });
     notesAreaHost.appendChild(editor.root);
     editor.root.addEventListener("keyup", updateToolbarState);
@@ -858,6 +853,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     const staticNotes = h("div", { class: "notes-static notes-view" });
     staticNotes.appendChild(renderNotes(state.notes.notes, state.notes.images, state.notes.format, {
       onImageClick: url => showImageViewer(url),
+      onLinkClick: href => openNoteLink(href),
     }));
     notesAreaHost.appendChild(staticNotes);
   }
@@ -881,41 +877,20 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
   });
   linkButton.addEventListener("click", () => {
     if (!editor || state.readOnly) return;
-    const fmt = editor.formatAtSelection();
-    let start;
-    let end;
-    if (fmt.selectionEnd > fmt.selectionStart) {
-      start = fmt.selectionStart;
-      end = fmt.selectionEnd;
-    } else {
-      start = fmt.linkStart;
-      end = fmt.linkEnd;
-    }
-    const current = fmt.href;
+    const offsets = editor.selectionOrEnd();
     const urlInput = h("input", {
-      type: "text", class: "text-input", placeholder: "https://", value: current,
-      inputmode: "url", autocomplete: "off", spellcheck: false,
+      type: "text", class: "text-input", placeholder: "https://",
+      autocomplete: "off", spellcheck: false,
     });
-    const buttons = [];
-    if (current) {
-      buttons.push({
-        text: t("Open"), kind: "flat",
-        onClick: () => window.open(current, "_blank", "noopener"),
-      });
-    }
-    if (current) {
-      buttons.push({
-        text: t("Remove"), kind: "flat", danger: true,
-        onClick: () => { editor.setLink(start, end, ""); updateSaveButton(); },
-      });
-    }
-    buttons.push({ text: t("Cancel"), kind: "flat" });
-    buttons.push({
-      text: t("OK"), kind: "flat", name: "ok",
-      onClick: () => { editor.setLink(start, end, urlInput.value); updateSaveButton(); },
-    });
+    const buttons = [
+      { text: t("Cancel"), kind: "flat" },
+      {
+        text: t("OK"), kind: "flat", name: "ok",
+        onClick: () => { editor.insertLinkAt(offsets, urlInput.value); updateSaveButton(); },
+      },
+    ];
     const dialog = openDialog({
-      title: current ? t("Edit link") : t("Add link"),
+      title: t("Add link"),
       className: "form-dialog link-dialog",
       content: [urlInput],
       buttons,
@@ -927,7 +902,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     urlInput.addEventListener("keydown", event => {
       if (event.key === "Enter" && urlInput.value.trim() !== "") {
         event.preventDefault();
-        editor.setLink(start, end, urlInput.value);
+        editor.insertLinkAt(offsets, urlInput.value);
         updateSaveButton();
         dialog.close();
       }

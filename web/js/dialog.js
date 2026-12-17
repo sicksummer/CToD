@@ -1,5 +1,6 @@
-import { h, clear } from "./util.js";
+import { h, clear, copyText } from "./util.js";
 import { t } from "./i18n.js";
+import { isNetworkAddress, normalizeLink } from "./notes.js";
 
 const escStack = [];
 
@@ -45,6 +46,34 @@ export function showToast(message, duration = 2600) {
     toast.classList.remove("show");
     setTimeout(() => toast.remove(), 250);
   }, duration);
+}
+
+// Shows the content of a non-network link (🔗) with a button that copies it.
+export function showLinkCopyDialog(content) {
+  const text = String(content || "");
+  openDialog({
+    title: t("Link"),
+    className: "link-copy-dialog",
+    content: [h("div", { class: "link-copy-content", text })],
+    buttons: [
+      {
+        text: t("Copy"),
+        kind: "flat",
+        name: "copy",
+        onClick: async () => {
+          const ok = await copyText(text);
+          showToast(ok ? t("Copied") : t("Could not copy"));
+        },
+      },
+      { text: t("Close"), kind: "flat" },
+    ],
+  });
+}
+
+export function openNoteLink(href) {
+  if (!href) return;
+  if (isNetworkAddress(href)) window.open(normalizeLink(href), "_blank", "noopener");
+  else showLinkCopyDialog(href);
 }
 
 export function openDialog({ title = "", content = null, buttons = [], className = "", onClose = null }) {

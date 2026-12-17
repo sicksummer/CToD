@@ -8,7 +8,7 @@ import { Calendar } from "./calendar.js";
 import { lunarService } from "./lunar.js";
 import { renderNotes, plainText, notesToHtml, runsToJs, parseFormat } from "./notes.js";
 import { showImageViewer } from "./image-viewer.js";
-import { openDialog, confirmDialog, openPopover, showToast } from "./dialog.js";
+import { openDialog, confirmDialog, openPopover, showToast, openNoteLink } from "./dialog.js";
 import { openAmapUrl } from "./maplink.js";
 
 function diaryTime(todo) {
@@ -633,6 +633,7 @@ export class MainView {
       const notesEl = h("div", { class: "notes-view" });
       notesEl.appendChild(renderNotes(todo.notes, todo.images, todo.notesFormat, {
         onImageClick: url => showImageViewer(url),
+        onLinkClick: href => openNoteLink(href),
       }));
       notesEl.addEventListener("contextmenu", event => {
         event.preventDefault();

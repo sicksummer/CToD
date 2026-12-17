@@ -126,6 +126,29 @@ export function normalizeUrl(text) {
   return "https://" + text;
 }
 
+const NETWORK_PREFIX_RE = /^(?:https?:\/\/|www\.)/i;
+const DOMAIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+(?::\d{1,5})?(?:[/?#]\S*)?$/;
+
+// A network address is http://, https:// or www. followed by something, or a domain such as
+// example.com / example.com/path. Anything else is content to show and copy.
+export function isNetworkAddress(text) {
+  text = (text || "").trim();
+  if (!text || /\s/.test(text)) return false;
+  if (NETWORK_PREFIX_RE.test(text)) return true;
+  return DOMAIN_RE.test(text);
+}
+
+export function normalizeLink(text) {
+  text = (text || "").trim();
+  if (!text) return "";
+  if (isNetworkAddress(text)) return /^https?:\/\//i.test(text) ? text : "https://" + text;
+  return text;
+}
+
+export function linkIcon(text) {
+  return isNetworkAddress(text) ? "🛜" : "🔗";
+}
+
 export function linkRangeAt(runs, pos) {
   const sorted = [...(runs || [])].sort((a, b) => a.start - b.start || a.end - b.end);
   for (let i = 0; i < sorted.length; i++) {
@@ -273,11 +296,33 @@ export function renderNotes(notes, images, format, options = {}) {
         if (seg.href) {
           const a = document.createElement("a");
           a.className = "notes-link";
-          a.href = seg.href;
-          a.target = "_blank";
-          a.rel = "noopener noreferrer";
+          a.dataset.href = seg.href;
+          const network = isNetworkAddress(seg.href);
+          if (network) {
+            a.href = normalizeLink(seg.href);
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+          } else {
+            a.setAttribute("role", "button");
+            a.tabIndex = 0;
+          }
           a.textContent = piece;
-          a.addEventListener("click", event => event.stopPropagation());
+          a.addEventListener("click", event => {
+            event.stopPropagation();
+            if (!network) event.preventDefault();
+            if (options.onLinkClick) {
+              event.preventDefault();
+              options.onLinkClick(seg.href);
+            }
+          });
+          if (!network && options.onLinkClick) {
+            a.addEventListener("keydown", event => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                options.onLinkClick(seg.href);
+              }
+            });
+          }
           fragment.appendChild(a);
         } else {
           appendLinkified(fragment, piece);

@@ -782,6 +782,13 @@ input, textarea {
   cursor: pointer;
 }
 
+.link-copy-dialog .link-copy-content {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 .row-details {
   display: flex;
   align-items: center;

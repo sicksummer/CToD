@@ -38,7 +38,9 @@
     "Import failed": "Import failed",
     "Image copied": "Image copied",
     "Could not copy the image": "Could not copy the image",
-    "Could not paste the image": "Could not paste the image"
+    "Could not paste the image": "Could not paste the image",
+    "Copied": "Copied",
+    "Could not copy": "Could not copy"
   },
   "zh_CN": {
     "Sign in with the account created by the administrator": "使用管理员创建的账号登录",
@@ -79,6 +81,8 @@
     "Import failed": "导入失败",
     "Image copied": "图片已复制",
     "Could not copy the image": "无法复制图片",
-    "Could not paste the image": "无法粘贴图片"
+    "Could not paste the image": "无法粘贴图片",
+    "Copied": "已复制",
+    "Could not copy": "无法复制"
   }
 }

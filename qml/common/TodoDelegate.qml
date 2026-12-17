@@ -150,6 +150,8 @@ SwipeDelegate {
     signal navigateRequested()
     signal deleteRequested()
     signal imageRequested(string url)
+    // A non-network link (🔗) tapped in the notes: show its content with a copy button.
+    signal linkCopyRequested(string content)
 
     component Tag: Rectangle {
         property alias text: tagLabel.text
@@ -659,10 +661,13 @@ SwipeDelegate {
                     }
                     onLinkActivated: function(link) {
                         // Inline images link to "ctod-image:<index>" (see notes_rich_text).
-                        if (link.startsWith("ctod-image:"))
+                        if (link.startsWith("ctod-image:")) {
                             delegate.imageRequested(delegate.images[parseInt(link.substring(11), 10)])
-                        else
+                        } else if (delegate.notesEditor && !delegate.notesEditor.isNetworkAddress(link)) {
+                            delegate.linkCopyRequested(link)
+                        } else {
                             Qt.openUrlExternally(link)
+                        }
                     }
 
                     HoverHandler {
