@@ -663,10 +663,8 @@ SwipeDelegate {
                         // Inline images link to "ctod-image:<index>" (see notes_rich_text).
                         if (link.startsWith("ctod-image:")) {
                             delegate.imageRequested(delegate.images[parseInt(link.substring(11), 10)])
-                        } else if (delegate.notesEditor && !delegate.notesEditor.isNetworkAddress(link)) {
-                            delegate.linkCopyRequested(link)
                         } else {
-                            Qt.openUrlExternally(link)
+                            delegate.linkCopyRequested(link)
                         }
                     }
 

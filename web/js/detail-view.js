@@ -9,7 +9,7 @@ import { NotesEditor } from "./notes-editor.js";
 import { renderNotes } from "./notes.js";
 import { showImageViewer } from "./image-viewer.js";
 import {
-  openDialog, confirmDialog, openEmojiPopover, showToast, pushEsc, popEsc, openNoteLink,
+  openDialog, confirmDialog, openEmojiPopover, showToast, pushEsc, popEsc, openNoteLink, showLinkCopyDialog,
 } from "./dialog.js";
 import { openMapPicker } from "./map.js";
 
@@ -841,7 +841,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
         updateSaveButton();
       },
       onImageClick: url => showImageViewer(url),
-      onOpenLink: href => openNoteLink(href),
+      onOpenLink: href => openNoteLink(href, { showGoto: false }),
     });
     notesAreaHost.appendChild(editor.root);
     editor.root.addEventListener("keyup", updateToolbarState);
@@ -878,14 +878,16 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     if (!editor || state.readOnly) return;
     const fmt = editor.formatAtSelection();
     const hasSelection = fmt.selectionEnd > fmt.selectionStart;
-    const editing = hasSelection && Boolean(fmt.href)
+    const onExisting = hasSelection && Boolean(fmt.href)
       && fmt.selectionStart >= fmt.linkStart && fmt.selectionEnd <= fmt.linkEnd;
-    const offsets = editing
-      ? { start: fmt.linkStart, end: fmt.linkEnd }
-      : editor.selectionOrEnd();
+    if (onExisting) {
+      showLinkCopyDialog(fmt.href, { showGoto: false });
+      return;
+    }
+    const offsets = editor.selectionOrEnd();
     const urlInput = h("input", {
       type: "text", class: "text-input", placeholder: "https://",
-      value: editing ? fmt.href : "",
+      value: "",
       autocomplete: "off", spellcheck: false,
     });
     const buttons = [
@@ -896,7 +898,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
       },
     ];
     const dialog = openDialog({
-      title: editing ? t("Edit link") : t("Add link"),
+      title: t("Add link"),
       className: "form-dialog link-dialog",
       content: [urlInput],
       buttons,

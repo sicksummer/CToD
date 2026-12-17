@@ -33,10 +33,9 @@ from PySide6.QtGui import (
 from PySide6.QtQuick import QQuickTextDocument
 
 from .note_links import (
-    LINK_COPY_ICON,
-    LINK_NETWORK_ICON,
     Run,
     dump_format,
+    goto_url,
     is_network_address,
     link_icon,
     migrate_links,
@@ -597,8 +596,8 @@ def set_link(document: QTextDocument, start: int, end: int, href: str) -> None:
 
 
 def insert_link(document: QTextDocument, start: int, end: int, href: str) -> str:
-    """Insert an icon link at start (replacing text up to end): 🛜 for a network address, 🔗 for
-    other content (keep it to copy). Returns the inserted icon, or "" when href is empty."""
+    """Insert a link icon (🔗) at start (replacing text up to end), carrying href. Returns the
+    inserted icon, or "" when href is empty."""
     href = normalize_link(href)
     if not href:
         return ""
@@ -730,6 +729,11 @@ class NotesEditor(QObject):
     @Slot(str, result=bool)
     def isNetworkAddress(self, text) -> bool:
         return is_network_address(text)
+
+    @Slot(str, result=str)
+    def gotoUrl(self, text) -> str:
+        """The URL to try when the link detail's Goto button is pressed."""
+        return goto_url(text)
 
     @Slot(str)
     def copyPlainText(self, text) -> None:

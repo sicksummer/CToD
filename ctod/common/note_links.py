@@ -4,18 +4,19 @@ Links on the notes text are kept apart from it as JSON runs [start, end, href] o
 text (Python string indices). Runs saved while notes had text sizes [start, end, size, href] still
 load; their size is ignored.
 
-Older versions linked selected text itself. Such a link is shown as its text followed by a link
-icon: a network address gets a network icon (LINK_NETWORK_ICON), other content a link icon
-(LINK_COPY_ICON); the icon alone carries the link.
+Every link is shown as the same link icon (LINK_ICON, 🔗); the icon alone carries the target
+text or address. Earlier versions used a separate network icon (LINK_NETWORK_ICON, 🛜) for
+network addresses; migrate_links converts those icons to LINK_ICON.
 """
 
 import json
 import re
 from typing import Iterable, List, Sequence, Tuple, Union
 
-# Icons of links inserted at the notes cursor: a network address and other content (copied).
+# Icons of links inserted at the notes cursor and the old network-only icon.
+LINK_ICON = "\U0001F517"
+LINK_COPY_ICON = LINK_ICON
 LINK_NETWORK_ICON = "\U0001F6DC"
-LINK_COPY_ICON = "\U0001F517"
 _NETWORK_PREFIX_RE = re.compile(r"^(?:https?://|www\.)", re.IGNORECASE)
 _DOMAIN_RE = re.compile(
     r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -87,6 +88,12 @@ def normalize_url(text: str) -> str:
     return "https://" + text
 
 
+def goto_url(text: str) -> str:
+    """The address tried when "Goto" is pressed: the text itself with https:// added when it
+    has no scheme."""
+    return normalize_url(text)
+
+
 def is_network_address(text: str) -> bool:
     """Whether text is a network address: http://, https:// or www. followed by something, or
     a domain such as example.com / example.com/path."""
@@ -99,25 +106,20 @@ def is_network_address(text: str) -> bool:
 
 
 def normalize_link(text: str) -> str:
-    """The stored target of an inserted link: a network address gets https:// when it has no
-    scheme, other content is kept as typed (e.g. text or a path to copy)."""
-    text = (text or "").strip()
-    if not text:
-        return ""
-    if is_network_address(text):
-        return text if re.match(r"^https?://", text, re.IGNORECASE) else "https://" + text
-    return text
+    """The stored target of an inserted link: the text as typed (trimmed), whether it is an
+    address or other content."""
+    return (text or "").strip()
 
 
-def link_icon(text: str) -> str:
-    """The icon of an inserted link: 🛜 for a network address, 🔗 for other content."""
-    return LINK_NETWORK_ICON if is_network_address(text) else LINK_COPY_ICON
+def link_icon(text: str = "") -> str:
+    """Every link uses the same icon (🔗)."""
+    return LINK_ICON
 
 
 def migrate_links(notes: str, fmt: str) -> Tuple[str, str]:
-    """Convert old text links into icon links: the linked text is kept and the link icon is put
-    right after it (the icon alone carries the link); runs that already are an icon link stay as
-    they are. Returns (notes, format), unchanged when there is no old text link."""
+    """Convert old text links into icon links (the linked text keeps its text and gets a 🔗 right
+    after it, which alone carries the link), and replace old 🛜 icons with 🔗. Returns
+    (notes, format), unchanged when nothing has to change."""
     notes = notes or ""
     fmt = fmt or ""
     if not notes or not fmt:
@@ -133,14 +135,17 @@ def migrate_links(notes: str, fmt: str) -> Tuple[str, str]:
             pos += len(piece)
             continue
         target = normalize_link(href)
-        icon = link_icon(target)
-        if piece == icon:
-            out.append(piece)
-            runs.append((pos, pos + 1, href))
+        if piece in (LINK_ICON, LINK_NETWORK_ICON):
+            if piece != LINK_ICON:
+                changed = True
+            out.append(LINK_ICON)
+            runs.append((pos, pos + 1, target))
             pos += 1
+            if target != href:
+                changed = True
             continue
         out.append(piece)
-        out.append(icon)
+        out.append(LINK_ICON)
         runs.append((pos + len(piece), pos + len(piece) + 1, target))
         pos += len(piece) + 1
         changed = True

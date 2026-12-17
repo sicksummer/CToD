@@ -218,14 +218,26 @@ Page {
         notesRevision++
     }
 
-    // Insert a link icon at the notes cursor (replacing selected text): 🛜 for a network address,
-    // 🔗 for other content.
+    // Insert a link icon (🔗) at the notes cursor (replacing selected text).
     function insertNotesLink(start, end, url) {
         const icon = notesEditor.insertLink(notesArea.textDocument, start, end, url)
         syncNotes()
         notesArea.forceActiveFocus()
         if (icon !== "")
             notesArea.cursorPosition = start + icon.length
+    }
+
+    // Selecting an existing link icon and pressing the link button shows its content (Copy only);
+    // otherwise the button adds a new link.
+    function openLinkTool() {
+        const hasSelection = notesArea.selectionEnd > notesArea.selectionStart
+        const f = cursorFormat
+        if (hasSelection && f.href !== ""
+                && notesArea.selectionStart >= f.linkStart && notesArea.selectionEnd <= f.linkEnd) {
+            linkCopyDialog.openWith(f.href)
+            return
+        }
+        linkDialog.openFor()
     }
 
     // Types text (a number or an icon emoji) at the notes cursor, replacing the selection.
@@ -765,9 +777,9 @@ Page {
                         NotesToolButton {
                             id: linkButton
                             objectName: "notesLinkButton"
-                            tip: qsTr("Add a link at the cursor (Ctrl+click a link to open it)")
+                            tip: qsTr("Add link")
                             enabled: !page.readOnly
-                            onClicked: linkDialog.openFor()
+                            onClicked: page.openLinkTool()
 
                             contentItem: Item {
                                 Icon {
@@ -913,12 +925,8 @@ Page {
                                     return
                                 }
                                 const link = page.notesEditor.linkAt(notesArea.textDocument, x, y)
-                                if (link !== "" && (page.readOnly || (notesTap.point.modifiers & Qt.ControlModifier))) {
-                                    if (page.notesEditor.isNetworkAddress(link))
-                                        Qt.openUrlExternally(link)
-                                    else
-                                        linkCopyDialog.openWith(link)
-                                }
+                                if (link !== "" && (page.readOnly || (notesTap.point.modifiers & Qt.ControlModifier)))
+                                    linkCopyDialog.openWith(link)
                             }
                         }
 
@@ -1268,36 +1276,25 @@ Page {
         }
     }
 
-    // Adds a link icon at the notes cursor (or replaces the selected text). Selecting a link
-    // icon and pressing the link button edits that link instead. The range is taken when the
-    // dialog opens: the notes lose their selection meanwhile.
+    // Adds a link icon (🔗) at the notes cursor (or replaces the selected text). The range is
+    // taken when the dialog opens: the notes lose their selection meanwhile.
     Dialog {
         id: linkDialog
         objectName: "linkDialog"
         property int start: 0
         property int end: 0
-        property bool editLink: false
         anchors.centerIn: parent
         width: Math.max(240, Math.min(page.width - 32, 400))
         modal: true
-        title: editLink ? qsTr("Edit link") : qsTr("Add link")
+        title: qsTr("Add link")
         onOpened: urlField.forceActiveFocus()
         onAccepted: page.insertNotesLink(start, end, urlField.text)
 
         function openFor() {
             const hasSelection = notesArea.selectionEnd > notesArea.selectionStart
-            const f = page.cursorFormat
-            editLink = hasSelection && f.href !== ""
-                && notesArea.selectionStart >= f.linkStart && notesArea.selectionEnd <= f.linkEnd
-            if (editLink) {
-                start = f.linkStart
-                end = f.linkEnd
-                urlField.text = f.href
-            } else {
-                start = hasSelection ? notesArea.selectionStart : notesArea.cursorPosition
-                end = hasSelection ? notesArea.selectionEnd : notesArea.cursorPosition
-                urlField.text = ""
-            }
+            start = hasSelection ? notesArea.selectionStart : notesArea.cursorPosition
+            end = hasSelection ? notesArea.selectionEnd : notesArea.cursorPosition
+            urlField.text = ""
             open()
         }
 
@@ -1333,6 +1330,8 @@ Page {
     LinkCopyDialog {
         id: linkCopyDialog
         notesEditor: page.notesEditor
+        // Goto is available outside editing (read-only details); editing shows Copy only.
+        showGoto: page.readOnly
     }
 
     Dialog {

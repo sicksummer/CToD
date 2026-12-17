@@ -894,8 +894,8 @@ export class NotesEditor {
     return { ...formatAt(this.runs, offsets.start), selectionStart: offsets.start, selectionEnd: offsets.end };
   }
 
-  // Inserts a link icon at the offsets (replacing the text between them): a network address gets
-  // 🛜, anything else 🔗; the icon carries the link. Returns the icon.
+  // Inserts a link icon (🔗) at the offsets (replacing the text between them); the icon carries
+  // the link. Returns the icon.
   insertLinkAt(offsets, href) {
     const target = normalizeLink(href);
     if (!target) return "";

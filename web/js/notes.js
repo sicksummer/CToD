@@ -126,11 +126,14 @@ export function normalizeUrl(text) {
   return "https://" + text;
 }
 
+export function gotoUrl(text) {
+  return normalizeUrl(text);
+}
+
 const NETWORK_PREFIX_RE = /^(?:https?:\/\/|www\.)/i;
 const DOMAIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+(?::\d{1,5})?(?:[/?#]\S*)?$/;
 
-// A network address is http://, https:// or www. followed by something, or a domain such as
-// example.com / example.com/path. Anything else is content to show and copy.
+// Kept for older callers/tests; link icons no longer depend on the address type.
 export function isNetworkAddress(text) {
   text = (text || "").trim();
   if (!text || /\s/.test(text)) return false;
@@ -139,19 +142,18 @@ export function isNetworkAddress(text) {
 }
 
 export function normalizeLink(text) {
-  text = (text || "").trim();
-  if (!text) return "";
-  if (isNetworkAddress(text)) return /^https?:\/\//i.test(text) ? text : "https://" + text;
-  return text;
+  return (text || "").trim();
 }
+
+export const LINK_ICON = "🔗";
+const OLD_LINK_ICON = "🛜";
 
 export function linkIcon(text) {
-  return isNetworkAddress(text) ? "🛜" : "🔗";
+  return LINK_ICON;
 }
 
-// Older links were put on the selected text itself. Convert them to the text followed by a link
-// icon (🛜 network address, 🔗 other content); runs that already are an icon stay as they are.
-// notes and runs use JS UTF-16 offsets (runs from runsToJs).
+// Older links were put on the selected text itself. Convert them to the text followed by a 🔗
+// icon; old 🛜 icons also become 🔗. notes and runs use JS UTF-16 offsets (runs from runsToJs).
 export function migrateLinks(notes, runs) {
   notes = notes || "";
   runs = runs || [];
@@ -168,18 +170,18 @@ export function migrateLinks(notes, runs) {
       continue;
     }
     const target = normalizeLink(seg.href);
-    const icon = linkIcon(target);
-    if (piece === icon) {
-      out.push(piece);
-      nextRuns.push({ start: pos, end: pos + icon.length, href: seg.href });
-      pos += icon.length;
+    if (piece === LINK_ICON || piece === OLD_LINK_ICON) {
+      out.push(LINK_ICON);
+      if (piece !== LINK_ICON) changed = true;
+      nextRuns.push({ start: pos, end: pos + LINK_ICON.length, href: seg.href });
+      pos += piece.length;
       continue;
     }
     out.push(piece);
-    out.push(icon);
+    out.push(LINK_ICON);
     const start = pos + piece.length;
-    nextRuns.push({ start, end: start + icon.length, href: target });
-    pos = start + icon.length;
+    nextRuns.push({ start, end: start + LINK_ICON.length, href: target });
+    pos = start + LINK_ICON.length;
     changed = true;
   }
   if (!changed) return { notes, runs };
@@ -339,25 +341,15 @@ export function renderNotes(notes, images, format, options = {}) {
           const a = document.createElement("a");
           a.className = "notes-link";
           a.dataset.href = seg.href;
-          const network = isNetworkAddress(seg.href);
-          if (network) {
-            a.href = normalizeLink(seg.href);
-            a.target = "_blank";
-            a.rel = "noopener noreferrer";
-          } else {
-            a.setAttribute("role", "button");
-            a.tabIndex = 0;
-          }
+          a.setAttribute("role", "button");
+          a.tabIndex = 0;
           a.textContent = piece;
           a.addEventListener("click", event => {
             event.stopPropagation();
-            if (!network) event.preventDefault();
-            if (options.onLinkClick) {
-              event.preventDefault();
-              options.onLinkClick(seg.href);
-            }
+            event.preventDefault();
+            if (options.onLinkClick) options.onLinkClick(seg.href);
           });
-          if (!network && options.onLinkClick) {
+          if (options.onLinkClick) {
             a.addEventListener("keydown", event => {
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();

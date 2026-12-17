@@ -634,6 +634,7 @@ Page {
     LinkCopyDialog {
         id: linkCopyDialog
         notesEditor: page.notesEditor
+        showGoto: true
     }
 
     LoginDialog {

@@ -1,6 +1,6 @@
 import { h, clear, copyText } from "./util.js";
 import { t } from "./i18n.js";
-import { isNetworkAddress, normalizeLink } from "./notes.js";
+import { gotoUrl } from "./notes.js";
 
 const escStack = [];
 
@@ -48,32 +48,45 @@ export function showToast(message, duration = 2600) {
   }, duration);
 }
 
-// Shows the content of a non-network link (🔗) with a button that copies it.
-export function showLinkCopyDialog(content) {
+// Shows the content of a link (🔗) with Copy (and optionally Goto, which tries the content as a
+// web address).
+export function showLinkCopyDialog(content, options = {}) {
   const text = String(content || "");
+  const showGoto = Boolean(options.showGoto);
+  const buttons = [
+    {
+      text: t("Copy"),
+      kind: "flat",
+      name: "copy",
+      onClick: async () => {
+        const ok = await copyText(text);
+        showToast(ok ? t("Copied") : t("Could not copy"));
+      },
+    },
+  ];
+  if (showGoto) {
+    buttons.push({
+      text: t("Goto"),
+      kind: "flat",
+      name: "goto",
+      onClick: () => {
+        const url = gotoUrl(text);
+        if (url) window.open(url, "_blank", "noopener");
+      },
+    });
+  }
+  buttons.push({ text: t("Close"), kind: "flat" });
   openDialog({
     title: t("Link"),
     className: "link-copy-dialog",
     content: [h("div", { class: "link-copy-content", text })],
-    buttons: [
-      {
-        text: t("Copy"),
-        kind: "flat",
-        name: "copy",
-        onClick: async () => {
-          const ok = await copyText(text);
-          showToast(ok ? t("Copied") : t("Could not copy"));
-        },
-      },
-      { text: t("Close"), kind: "flat" },
-    ],
+    buttons,
   });
 }
 
-export function openNoteLink(href) {
+export function openNoteLink(href, options = {}) {
   if (!href) return;
-  if (isNetworkAddress(href)) window.open(normalizeLink(href), "_blank", "noopener");
-  else showLinkCopyDialog(href);
+  showLinkCopyDialog(href, { showGoto: options.showGoto !== false });
 }
 
 export function openDialog({ title = "", content = null, buttons = [], className = "", onClose = null }) {
