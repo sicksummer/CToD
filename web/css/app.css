@@ -777,8 +777,8 @@ input, textarea {
 }
 
 .notes-link {
-  color: var(--blue);
-  text-decoration: underline;
+  color: inherit;
+  text-decoration: none;
   cursor: pointer;
 }
 
@@ -1171,8 +1171,8 @@ input, textarea {
 }
 
 .notes-editor .notes-link {
-  color: var(--blue);
-  text-decoration: underline;
+  color: inherit;
+  text-decoration: none;
   cursor: text;
 }
 

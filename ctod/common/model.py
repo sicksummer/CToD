@@ -17,8 +17,8 @@ from PySide6.QtCore import (
 )
 
 from .images import ImageStore
+from .note_links import migrate_links
 from .notes import (
-    LINK_COLOR,
     OBJECT,
     align_notes,
     display_size,
@@ -84,11 +84,13 @@ def linkify(text: str, images: Sequence[InlineImage] = ()) -> str:
 def notes_rich_text(text: str, images: Sequence[InlineImage] = (), fmt: str = "") -> str:
     """Notes as RichText that keeps tabs, indentation and line breaks exactly as typed, with the
     images inline where they are in the text (each linked to IMAGE_LINK + index), and the links
-    of fmt (see notes.parse_format)."""
+    of fmt (see notes.parse_format); links are not coloured or underlined."""
     def tag(i, url, width, height):
         return (f'<a href="{IMAGE_LINK}{i}"><img src="{html.escape(url, quote=True)}" '
                 f'width="{width}" height="{height}"></a>')
-    link_style = f"color:{LINK_COLOR};"
+    text, fmt = migrate_links(text, fmt)
+    # The list row shows its notes in this gray; links use the same text colour without underline.
+    link_style = "color:#8E8E93;text-decoration:none;"
     if not fmt:
         body = _with_images(text, images, link_style, tag)
         return f'<div style="white-space:pre-wrap;">{body}</div>'
@@ -100,7 +102,7 @@ def notes_rich_text(text: str, images: Sequence[InlineImage] = (), fmt: str = ""
         for i, part in enumerate(parts):
             if part and href:
                 out.append(f'<a href="{html.escape(href, quote=True)}" '
-                           f'style="{link_style}text-decoration:underline;">{html.escape(part)}</a>')
+                           f'style="{link_style}">{html.escape(part)}</a>')
             elif part:
                 out.append(_linkify(part, link_style))
             if i < len(parts) - 1:

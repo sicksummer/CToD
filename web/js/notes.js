@@ -149,6 +149,43 @@ export function linkIcon(text) {
   return isNetworkAddress(text) ? "🛜" : "🔗";
 }
 
+// Older links were put on the selected text itself. Convert them to the text followed by a link
+// icon (🛜 network address, 🔗 other content); runs that already are an icon stay as they are.
+// notes and runs use JS UTF-16 offsets (runs from runsToJs).
+export function migrateLinks(notes, runs) {
+  notes = notes || "";
+  runs = runs || [];
+  if (!notes || runs.length === 0) return { notes, runs };
+  let changed = false;
+  const out = [];
+  const nextRuns = [];
+  let pos = 0;
+  for (const seg of segments(notes, runs)) {
+    const piece = notes.slice(seg.start, seg.end);
+    if (!seg.href) {
+      out.push(piece);
+      pos += piece.length;
+      continue;
+    }
+    const target = normalizeLink(seg.href);
+    const icon = linkIcon(target);
+    if (piece === icon) {
+      out.push(piece);
+      nextRuns.push({ start: pos, end: pos + icon.length, href: seg.href });
+      pos += icon.length;
+      continue;
+    }
+    out.push(piece);
+    out.push(icon);
+    const start = pos + piece.length;
+    nextRuns.push({ start, end: start + icon.length, href: target });
+    pos = start + icon.length;
+    changed = true;
+  }
+  if (!changed) return { notes, runs };
+  return { notes: out.join(""), runs: nextRuns };
+}
+
 export function linkRangeAt(runs, pos) {
   const sorted = [...(runs || [])].sort((a, b) => a.start - b.start || a.end - b.end);
   for (let i = 0; i < sorted.length; i++) {
@@ -235,9 +272,12 @@ function escapeAttr(text) {
 export function notesToHtml(notes, images, formatOrRuns, resolveUrl = url => url) {
   notes = notes || "";
   images = images || [];
-  const runs = typeof formatOrRuns === "string"
+  const initialRuns = typeof formatOrRuns === "string"
     ? runsToJs(notes, parseFormat(formatOrRuns))
     : (formatOrRuns || []);
+  const migrated = migrateLinks(notes, initialRuns);
+  notes = migrated.notes;
+  const runs = migrated.runs;
   const out = [];
   let imageIndex = 0;
   for (const seg of segments(notes, runs)) {
@@ -285,7 +325,9 @@ function appendLinkified(parent, text) {
 export function renderNotes(notes, images, format, options = {}) {
   notes = notes || "";
   images = images || [];
-  const runs = runsToJs(notes, parseFormat(format));
+  const migrated = migrateLinks(notes, runsToJs(notes, parseFormat(format)));
+  notes = migrated.notes;
+  const runs = migrated.runs;
   const fragment = document.createDocumentFragment();
   let imageIndex = 0;
   for (const seg of segments(notes, runs)) {

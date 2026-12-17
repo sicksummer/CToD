@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import List, Optional, Sequence, Tuple
 
+from .note_links import migrate_links
+
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -132,7 +134,24 @@ class TodoRepository:
             " WHERE diary = 1 OR address = 1", (PRIORITY_NORMAL,))
         # Todos created before the manual order existed keep the order they were created in.
         self._conn.execute("UPDATE todos SET sort_index = id WHERE sort_index = 0")
+        # Links on selected text (older data) become their text plus a link icon.
+        self._migrate_note_links()
         self._conn.commit()
+
+    def _migrate_note_links(self) -> None:
+        """Convert old text links in stored notes into link icons after the text (see
+        notes.migrate_links); links that already are an icon stay unchanged."""
+        rows = self._conn.execute(
+            "SELECT id, notes, notes_format FROM todos WHERE notes_format != ''"
+        ).fetchall()
+        updates = []
+        for row in rows:
+            notes, fmt = migrate_links(row["notes"] or "", row["notes_format"] or "")
+            if notes != (row["notes"] or "") or fmt != (row["notes_format"] or ""):
+                updates.append((notes, fmt, row["id"]))
+        if updates:
+            self._conn.executemany(
+                "UPDATE todos SET notes = ?, notes_format = ? WHERE id = ?", updates)
 
     @staticmethod
     def _clean_title(title: str) -> str:
@@ -292,12 +311,13 @@ class TodoRepository:
         # A new todo goes to the end of the manual order.
         sort_index = self._conn.execute(
             "SELECT COALESCE(MAX(sort_index), 0) + 1 FROM todos").fetchone()[0]
+        notes, notes_format = migrate_links(notes or "", notes_format or "")
         cur = self._conn.execute(
             "INSERT INTO todos (title, notes, created_at, due_date, due_time, urgent, location,"
             " images, repeat, priority, missed_days, carried, last_alarm, repeat_unit, repeat_every,"
             " repeat_from, repeat_at, diary, address, sort_index, start_time, end_time, notes_format)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (title, notes or "", created_at, due_date, due_time, 1 if urgent else 0,
+            (title, notes, created_at, due_date, due_time, 1 if urgent else 0,
              location or "", json.dumps(list(images)), 1 if repeat else 0,
              self._clean_priority(priority), max(0, int(missed_days)), 1 if carried else 0, due_time,
              repeat_unit, repeat_every, repeat_from, repeat_at, 1 if diary else 0, 1 if address else 0,
@@ -346,6 +366,8 @@ class TodoRepository:
         due_time, urgent, repeat, repeat_unit, repeat_every, repeat_from, repeat_at, priority = (
             self._clean_plain(diary or address, due_time, urgent, repeat, repeat_unit, repeat_every,
                               repeat_from, repeat_at, priority))
+        if notes_format is not None:
+            notes, notes_format = migrate_links(notes or "", notes_format or "")
         cur = self._conn.execute(
             "UPDATE todos SET title = ?, notes = ?, due_date = ?, due_time = ?, urgent = ?,"
             " location = ?, images = ?, repeat = ?, priority = ?, last_alarm = COALESCE(?, last_alarm),"

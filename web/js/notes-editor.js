@@ -1,6 +1,7 @@
 import {
   OBJECT, parseFormat, dumpFormat, runsToJs, runsToPy, segments, alignNotes,
-  setLinkRuns, formatAt, linkRangeAt, normalizeUrl, normalizeLink, linkIcon, plainText, notesToHtml,
+  setLinkRuns, formatAt, linkRangeAt, normalizeUrl, normalizeLink, linkIcon, migrateLinks,
+  plainText, notesToHtml,
 } from "./notes.js";
 import { NOTES_CLIPBOARD_MIME } from "./util.js";
 
@@ -719,9 +720,11 @@ export class NotesEditor {
   }
 
   load(notes, images, format) {
-    this.notes = notes || "";
+    const raw = notes || "";
+    const migrated = migrateLinks(raw, runsToJs(raw, parseFormat(format)));
+    this.notes = migrated.notes;
     this.images = [...(images || [])];
-    this.runs = runsToJs(this.notes, parseFormat(format));
+    this.runs = migrated.runs;
     this._renderDom();
     this._resetHistory();
   }
