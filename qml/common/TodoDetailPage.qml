@@ -856,8 +856,20 @@ Page {
                         Layout.fillWidth: true
                         Layout.minimumHeight: 72
                         Keys.onPressed: function(event) {
-                            if (event.matches(StandardKey.Paste) && page.pasteImages()) {
-                                event.accepted = true
+                            if (event.matches(StandardKey.Copy) && notesArea.selectionEnd > notesArea.selectionStart) {
+                                if (page.notesEditor.copySelection(notesArea.textDocument,
+                                                                   notesArea.selectionStart,
+                                                                   notesArea.selectionEnd))
+                                    event.accepted = true
+                            } else if (event.matches(StandardKey.Paste) && !notesArea.readOnly) {
+                                if (page.notesEditor.pasteNotes(notesArea.textDocument,
+                                                                notesArea.selectionStart,
+                                                                notesArea.selectionEnd)) {
+                                    page.syncNotes()
+                                    event.accepted = true
+                                } else if (page.pasteImages()) {
+                                    event.accepted = true
+                                }
                             } else if (Qt.platform.os === "windows" && event.key === Qt.Key_Tab
                                        && event.modifiers === Qt.NoModifier && !notesArea.readOnly) {
                                 // Windows: Tab types 4 spaces (replacing the selection), not a tab.

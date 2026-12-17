@@ -234,6 +234,7 @@ ApplicationWindow {
             languageManager: root.languageManager
             amapService: root.amapService
             lunarCalendar: root.lunarCalendar
+            notesEditor: root.notesEditor
             appInfo: root.appInfo
             onOpenRequested: function(todoId) { root.openDetail(todoId) }
             onNewRequested: function(date, kind) { root.openDetail(-1, date, kind) }

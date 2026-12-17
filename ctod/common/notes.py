@@ -10,14 +10,16 @@ saved while notes had text sizes ([start, end, size, href]) still load; their si
 """
 
 import bisect
+import html
 import json
 from functools import lru_cache
 from typing import Iterable, List, Sequence, Tuple, Union
 
 import shiboken6
-from PySide6.QtCore import QObject, QPointF, QUrl, Qt, Slot
+from PySide6.QtCore import QByteArray, QMimeData, QObject, QPointF, QUrl, Qt, Slot
 from PySide6.QtGui import (
     QColor,
+    QGuiApplication,
     QImage,
     QImageReader,
     QTextCharFormat,
@@ -147,6 +149,97 @@ def plain_text(notes: str) -> str:
     return notes.replace(OBJECT, "").strip()
 
 
+# Clipboard format of copied notes (notes, image URLs and links), so that pasting into another
+# CToD note keeps the images and links.
+CLIPBOARD_MIME = "application/x-ctod-notes"
+
+
+def clipboard_text(notes: str) -> str:
+    """Plain text for the clipboard: image markers left out, line separators as line breaks."""
+    return notes.replace(OBJECT, "").replace("\u2028", "\n").replace("\u2029", "\n")
+
+
+def clipboard_html(notes: str, images: Sequence[str] = (), fmt: str = "") -> str:
+    """Notes as HTML for the clipboard, with their links and inline images (image URLs as given)."""
+    notes = align_notes(notes, len(images))
+    out: List[str] = []
+    image = 0
+    for start, end, href in segments(notes, fmt):
+        parts = notes[start:end].split(OBJECT)
+        for i, part in enumerate(parts):
+            if part:
+                escaped = html.escape(part).replace("\n", "<br>")
+                out.append(f'<a href="{html.escape(href, quote=True)}">{escaped}</a>' if href else escaped)
+            if i < len(parts) - 1:
+                if image < len(images):
+                    url = str(images[image])
+                    if "://" not in url and not url.startswith(("file:", "content:", "qrc:")):
+                        url = QUrl.fromLocalFile(url).toString()
+                    out.append(f'<img src="{html.escape(url, quote=True)}">')
+                image += 1
+    return f'<div style="white-space:pre-wrap;">{"".join(out)}</div>'
+
+
+def slice_notes(notes: str, images: Sequence[str], fmt: str = "",
+                start: int = -1, end: int = -1) -> Tuple[str, List[str], str]:
+    """The notes between start and end (character offsets in notes), with the images they
+    contain and their links; the whole notes when start / end are negative or out of range."""
+    notes = align_notes(notes or "", len(images))
+    n = len(notes)
+    if start < 0 or end < 0 or end > n or end <= start:
+        return notes, list(images), fmt
+    markers = [pos for pos, ch in enumerate(notes) if ch == OBJECT]
+    part_images = [str(images[i]) for i, pos in enumerate(markers) if start <= pos < end and i < len(images)]
+    runs = [(max(s, start) - start, min(e, end) - start, href)
+            for s, e, href in parse_format(fmt) if min(e, end) > max(s, start)]
+    return notes[start:end], part_images, dump_format(runs)
+
+
+def copy_notes(notes: str, images: Sequence[str] = (), fmt: str = "",
+               start: int = -1, end: int = -1, clipboard=None) -> bool:
+    """Copies notes (or the part between start and end) to the clipboard: plain text, HTML with
+    the images and links, and the app's own format so pasting into CToD keeps them."""
+    part_notes, part_images, part_fmt = slice_notes(
+        notes or "", [str(u) for u in images or []], fmt or "", start, end)
+    if not part_notes and not part_images:
+        return False
+    clipboard = clipboard if clipboard is not None else QGuiApplication.clipboard()
+    if clipboard is None:
+        return False
+    mime = QMimeData()
+    mime.setText(clipboard_text(part_notes))
+    mime.setHtml(clipboard_html(part_notes, part_images, part_fmt))
+    payload = json.dumps({"notes": part_notes, "images": part_images, "format": part_fmt},
+                         ensure_ascii=False)
+    mime.setData(CLIPBOARD_MIME, QByteArray(payload.encode("utf-8")))
+    clipboard.setMimeData(mime)
+    return True
+
+
+def clipboard_notes(clipboard=None) -> Tuple[str, List[str], str]:
+    """(notes, images, format) that copy_notes put on the clipboard; ("", [], "") when the
+    clipboard holds something else."""
+    clipboard = clipboard if clipboard is not None else QGuiApplication.clipboard()
+    if clipboard is None:
+        return "", [], ""
+    mime = clipboard.mimeData()
+    if mime is None or not mime.hasFormat(CLIPBOARD_MIME):
+        return "", [], ""
+    try:
+        data = json.loads(bytes(mime.data(CLIPBOARD_MIME)).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return "", [], ""
+    if not isinstance(data, dict) or not isinstance(data.get("notes"), str):
+        return "", [], ""
+    images = data.get("images")
+    if not isinstance(images, list) or not all(isinstance(u, str) for u in images):
+        images = []
+    fmt = data.get("format")
+    if not isinstance(fmt, str):
+        fmt = ""
+    return data["notes"], images, fmt
+
+
 @lru_cache(maxsize=1024)
 def _image_size(path: str) -> Tuple[int, int]:
     size = QImageReader(path).size()
@@ -221,13 +314,9 @@ def _text_format(href: str = "") -> QTextCharFormat:
     return fmt
 
 
-def set_content(document: QTextDocument, notes: str, images: List[str], fmt: str = "") -> None:
-    """Fill the document with the notes text, their inline images and their links."""
-    notes = align_notes(notes, len(images))
-    undo = document.isUndoRedoEnabled()
-    document.setUndoRedoEnabled(False)  # loading is not an edit
-    document.clear()
-    cursor = QTextCursor(document)
+def _insert_content(cursor: QTextCursor, document: QTextDocument, notes: str,
+                    images: Sequence[str], fmt: str = "") -> None:
+    """Inserts notes, their inline images and links at the cursor."""
     image = 0
     for start, end, href in segments(notes, fmt):
         text_format = _text_format(href)
@@ -239,6 +328,16 @@ def set_content(document: QTextDocument, notes: str, images: List[str], fmt: str
                 if image < len(images):
                     _insert_image(cursor, document, images[image])
                 image += 1
+
+
+def set_content(document: QTextDocument, notes: str, images: List[str], fmt: str = "") -> None:
+    """Fill the document with the notes text, their inline images and their links."""
+    notes = align_notes(notes, len(images))
+    undo = document.isUndoRedoEnabled()
+    document.setUndoRedoEnabled(False)  # loading is not an edit
+    document.clear()
+    cursor = QTextCursor(document)
+    _insert_content(cursor, document, notes, images, fmt)
     document.setUndoRedoEnabled(undo)
 
 
@@ -438,6 +537,38 @@ class NotesEditor(QObject):
     def load(self, quick_document, notes, images, fmt="") -> None:
         set_content(_text_document(quick_document), notes or "", [str(u) for u in images or []],
                     fmt or "")
+
+    @Slot(QObject, int, int, result=bool)
+    def copySelection(self, quick_document, start, end) -> bool:
+        """Copies the selected part of the editor's notes (text, images and links)."""
+        document = _text_document(quick_document)
+        notes, images, runs = _read(document)
+        return copy_notes(notes, images, dump_format(runs), start, end)
+
+    @Slot(str, "QVariantList", str, int, int, result=bool)
+    def copyText(self, notes, images, fmt, start, end) -> bool:
+        """Copies notes from a list row (start / end -1: all of them)."""
+        return copy_notes(notes or "", [str(u) for u in images or []], fmt or "", start, end)
+
+    @Slot(QObject, int, int, result=bool)
+    def pasteNotes(self, quick_document, start, end) -> bool:
+        """Pastes notes copied from CToD (with their images and links) into the editor,
+        replacing the text between start and end; False when the clipboard holds no CToD notes
+        (plain text, images from files or other apps are pasted by the TextArea as usual)."""
+        notes, images, fmt = clipboard_notes()
+        if not notes and not images:
+            return False
+        document = _text_document(quick_document)
+        notes = align_notes(notes, len(images))
+        cursor = QTextCursor(document)
+        last = document.characterCount() - 1
+        cursor.setPosition(max(0, min(start, last)))
+        cursor.setPosition(max(0, min(max(start, end), last)), QTextCursor.KeepAnchor)
+        cursor.beginEditBlock()
+        cursor.removeSelectedText()
+        _insert_content(cursor, document, notes, images, fmt)
+        cursor.endEditBlock()
+        return True
 
     @Slot(QObject, result="QVariantMap")
     def content(self, quick_document) -> dict:

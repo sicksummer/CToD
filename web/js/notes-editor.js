@@ -1,7 +1,84 @@
 import {
-  OBJECT, parseFormat, dumpFormat, runsToJs, runsToPy, segments,
-  setLinkRuns, formatAt, linkRangeAt, normalizeUrl,
+  OBJECT, parseFormat, dumpFormat, runsToJs, runsToPy, segments, alignNotes,
+  setLinkRuns, formatAt, linkRangeAt, normalizeUrl, plainText, notesToHtml,
 } from "./notes.js";
+import { NOTES_CLIPBOARD_MIME } from "./util.js";
+
+function absoluteUrl(url) {
+  try {
+    return new URL(url, window.location.href).href;
+  } catch {
+    return url;
+  }
+}
+
+// Parses HTML copied from the notes list or the editor back into notes: images pointing at this
+// server's image URLs become inline image markers, links become format runs.
+function parseCopiedHtml(html) {
+  let doc;
+  try {
+    doc = new DOMParser().parseFromString(html, "text/html");
+  } catch {
+    return null;
+  }
+  if (!doc || !doc.body) return null;
+  const textParts = [];
+  const images = [];
+  const runs = [];
+  let length = 0;
+  const append = value => {
+    if (!value) return;
+    textParts.push(value);
+    length += value.length;
+  };
+  const imageSrc = raw => {
+    if (!raw) return "";
+    let url;
+    try {
+      url = new URL(raw, window.location.href);
+    } catch {
+      return "";
+    }
+    if (url.origin !== window.location.origin) return "";
+    return /^\/api\/v1\/(images|pasted)\/[^/]+$/.test(url.pathname) ? url.pathname : "";
+  };
+  const endsWithNewline = () => textParts.join("").endsWith("\n");
+  const walk = (element, rootLevel) => {
+    for (const child of [...element.childNodes]) {
+      if (child.nodeType === 3) {
+        append(child.data.replace(/\u00a0/g, " ").replace(/\uFFFC/g, ""));
+        continue;
+      }
+      if (child.nodeType !== 1) continue;
+      const tag = child.tagName;
+      if (tag === "BR") {
+        append("\n");
+      } else if (tag === "IMG") {
+        const src = imageSrc(child.getAttribute("src"));
+        if (src) {
+          images.push(src);
+          append(OBJECT);
+        }
+      } else if (tag === "A") {
+        const start = length;
+        walk(child, false);
+        const href = child.getAttribute("href") || "";
+        if (length > start && href) runs.push({ start, end: length, href });
+      } else if (tag === "DIV" || tag === "P" || tag === "LI") {
+        if (length > 0 && !endsWithNewline()) append("\n");
+        walk(child, false);
+        if (rootLevel && length > 0 && !endsWithNewline()) append("\n");
+      } else if (tag === "META" || tag === "STYLE" || tag === "SCRIPT" || tag === "TITLE") {
+        // not content
+      } else {
+        walk(child, false);
+      }
+    }
+  };
+  walk(doc.body, true);
+  const notes = textParts.join("").replace(/\n+$/, "");
+  return { notes, images, runs: normalizeRuns(runs, notes.length) };
+}
 
 function nodeLength(node) {
   if (node.nodeType === 3) return node.data.length;
@@ -315,9 +392,42 @@ export class NotesEditor {
         this.insertText("    ");
       }
     });
+    root.addEventListener("copy", event => {
+      const offsets = this.selectionOffsets();
+      if (!offsets || offsets.end <= offsets.start || !event.clipboardData) return;
+      const content = this.contentForOffsets(offsets.start, offsets.end);
+      if (!content || (!content.notes && content.images.length === 0)) return;
+      event.preventDefault();
+      event.clipboardData.setData("text/plain", plainText(content.notes));
+      event.clipboardData.setData("text/html", notesToHtml(content.notes, content.images, content.runs, absoluteUrl));
+      event.clipboardData.setData(NOTES_CLIPBOARD_MIME, JSON.stringify(content));
+    });
     root.addEventListener("paste", event => {
       const clipboard = event.clipboardData;
       if (!clipboard) return;
+      const offsets = this.selectionOrEnd();
+      const custom = clipboard.getData(NOTES_CLIPBOARD_MIME);
+      if (custom) {
+        try {
+          const data = JSON.parse(custom);
+          if (data && typeof data.notes === "string") {
+            event.preventDefault();
+            this.insertContentAt(offsets, data);
+            return;
+          }
+        } catch {
+          // fall through to HTML / plain text
+        }
+      }
+      const html = clipboard.getData("text/html");
+      if (html) {
+        const parsed = parseCopiedHtml(html);
+        if (parsed && (parsed.images.length > 0 || parsed.runs.length > 0)) {
+          event.preventDefault();
+          this.insertContentAt(offsets, parsed);
+          return;
+        }
+      }
       const imageFiles = [];
       if (clipboard.items) {
         for (const item of clipboard.items) {
@@ -329,7 +439,6 @@ export class NotesEditor {
       }
       if (imageFiles.length && this.options.onPasteImages) {
         event.preventDefault();
-        const offsets = this.selectionOffsets() || { start: this.notes.length, end: this.notes.length };
         this.options.onPasteImages(imageFiles, offsets);
         return;
       }
@@ -371,6 +480,61 @@ export class NotesEditor {
 
   _notify() {
     if (this.options.onChange) this.options.onChange(this.getContent());
+  }
+
+  // The part of the notes between two offsets, with the images it contains and its links.
+  contentForOffsets(start, end) {
+    const notes = this.notes.slice(start, end);
+    const firstImage = (this.notes.slice(0, start).match(/\uFFFC/g) || []).length;
+    const count = (notes.match(/\uFFFC/g) || []).length;
+    const images = this.images.slice(firstImage, firstImage + count);
+    const runs = [];
+    for (const run of this.runs) {
+      const a = Math.max(run.start, start);
+      const b = Math.min(run.end, end);
+      if (b > a) runs.push({ start: a - start, end: b - start, href: run.href });
+    }
+    return { notes, images, runs: normalizeRuns(runs, notes.length) };
+  }
+
+  // Replaces the text between offsets with pasted notes (inline images and links included).
+  insertContentAt(offsets, content) {
+    this._syncFromDom();
+    const start = Math.max(0, Math.min(offsets.start, this.notes.length));
+    const end = Math.max(start, Math.min(offsets.end, this.notes.length));
+    let images = Array.isArray(content.images) ? content.images.slice() : [];
+    const notes = alignNotes(content.notes || "", images.length);
+    let runs = Array.isArray(content.runs) ? content.runs : null;
+    if (!runs && typeof content.format === "string") {
+      runs = runsToJs(notes, parseFormat(content.format));
+    }
+    runs = normalizeRuns((runs || []).map(run => ({ ...run })), notes.length);
+    const before = this.notes.slice(0, start);
+    const after = this.notes.slice(end);
+    const imageIndex = (before.match(/\uFFFC/g) || []).length;
+    const removed = (this.notes.slice(start, end).match(/\uFFFC/g) || []).length;
+    const nextImages = [
+      ...this.images.slice(0, imageIndex),
+      ...images,
+      ...this.images.slice(imageIndex + removed),
+    ];
+    const delta = notes.length - (end - start);
+    const nextRuns = [];
+    for (const run of this.runs) {
+      if (run.end <= start) nextRuns.push({ ...run });
+      else if (run.start >= end) nextRuns.push({ start: run.start + delta, end: run.end + delta, href: run.href });
+    }
+    for (const run of runs) {
+      nextRuns.push({ start: run.start + start, end: run.end + start, href: run.href });
+    }
+    this.notes = before + notes + after;
+    this.images = nextImages;
+    this.runs = normalizeRuns(nextRuns, this.notes.length);
+    const caret = start + notes.length;
+    this._renderDom({ start: caret, end: caret });
+    this._recordHistory(false);
+    this._notify();
+    this.root.focus();
   }
 
   _snapshot(selection) {

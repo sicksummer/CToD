@@ -490,23 +490,30 @@ class TodoListModel(QAbstractListModel):
             "endTime": t.end_time or "",
         }
 
-    def _store_images(self, urls) -> Tuple[List[str], List[str], List[int]]:
+    def _store_images(self, urls, keep_names=()) -> Tuple[List[str], List[str], List[int]]:
         """File names for the given image URLs, importing new files.
+
+        A file already in the store is reused only when it is one of the todo's own images
+        (keep_names); images taken from another todo (e.g. pasted notes) are copied, so deleting
+        or changing one todo cannot remove the other's image.
 
         Returns (names, imported, failed): failed are the indices of the URLs that were skipped.
         """
         names, imported, failed = [], [], []
         if self._images is None:
             return names, imported, list(range(len(urls or [])))
+        keep = set(keep_names)
         for index, url in enumerate(urls or []):
             name = self._images.stored_name(url)
-            if name is None:
-                try:
-                    name = self._images.import_file(url)
-                except (OSError, ValueError):
-                    failed.append(index)  # unreadable or unsupported file: skip it
-                    continue
-                imported.append(name)
+            if name is not None and name in keep:
+                names.append(name)
+                continue
+            try:
+                name = self._images.import_file(url)
+            except (OSError, ValueError):
+                failed.append(index)  # unreadable or unsupported file: skip it
+                continue
+            imported.append(name)
             names.append(name)
         return names, imported, failed
 
@@ -522,7 +529,7 @@ class TodoListModel(QAbstractListModel):
             return -1
         old = self._items[row] if row >= 0 else None
         old_images = old.images if old else []
-        names, imported, failed = self._store_images(values["images"])
+        names, imported, failed = self._store_images(values["images"], old_images)
         notes = align_notes(drop_markers(values["notes"] or "", failed), len(names))
         # Without a format (callers that do not know it) the stored one is kept.
         notes_format = (None if values["notesFormat"] is None

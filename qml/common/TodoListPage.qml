@@ -26,6 +26,8 @@ Page {
     readonly property bool showCompleted: viewState ? viewState.showCompleted : dayFilter.showCompleted
     required property var languageManager
     property var amapService: null
+    // Notes clipboard (copying notes with their images; see ctod/common/notes.py).
+    property var notesEditor: null
     // Chinese lunar dates in the date view (LunarCalendar); optional.
     property var lunarCalendar: null
     // "address" / "diary": the address or diary list is shown instead of the date view.
@@ -129,15 +131,19 @@ Page {
             }
         }
 
-        // The address list's title bar: ✕ back to the date view.
+        // The address / diary list's title bar: ✕ (top right, on a round background) back to the
+        // date view.
         RoundButton {
             objectName: "addressListCloseButton"
             visible: page.subList !== ""
-            anchors.left: parent.left
-            anchors.leftMargin: 12
+            anchors.right: parent.right
+            anchors.rightMargin: 12
             anchors.verticalCenter: parent.verticalCenter
+            width: 40
+            height: 40
             text: "✕"
-            flat: true
+            font.pixelSize: 16
+            Material.background: "white"
             onClicked: page.goBack()
         }
         Label {
@@ -257,6 +263,8 @@ Page {
             // The address list: the row's navigation button opens the address in the map app (or the
             // AMap web page in a browser).
             navigable: ListView.view === addressList
+            todoModel: page.todoModel
+            notesEditor: page.notesEditor
             onEditRequested: page.openRequested(row.todoId)
             onPointerOverChanged: {
                 if (pointerOver)

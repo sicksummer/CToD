@@ -2,11 +2,11 @@ import { store } from "./store.js";
 import { t } from "./i18n.js";
 import {
   h, clear, iconEl, formatLongDate, formatYMD, formatStamp,
-  addDaysIso, parseIsoDate, copyText, firstDayOfWeek,
+  addDaysIso, parseIsoDate, copyRich, firstDayOfWeek,
 } from "./util.js";
 import { Calendar } from "./calendar.js";
 import { lunarService } from "./lunar.js";
-import { renderNotes, plainText } from "./notes.js";
+import { renderNotes, plainText, notesToHtml, runsToJs, parseFormat } from "./notes.js";
 import { showImageViewer } from "./image-viewer.js";
 import { openDialog, confirmDialog, openPopover, showToast } from "./dialog.js";
 import { openAmapUrl } from "./maplink.js";
@@ -445,9 +445,11 @@ export class MainView {
   _openNotesMenu(todo, notesEl, x, y) {
     const selection = window.getSelection();
     let selected = "";
+    let range = null;
     if (selection && selection.rangeCount > 0) {
-      const range = selection.getRangeAt(0);
-      if (notesEl.contains(range.commonAncestorContainer)) {
+      const candidate = selection.getRangeAt(0);
+      if (notesEl.contains(candidate.commonAncestorContainer)) {
+        range = candidate;
         selected = selection.toString().replace(/\uFFFC/g, "");
       }
     }
@@ -457,11 +459,41 @@ export class MainView {
         {
           text: t("Copy"),
           disabled: !selected,
-          onClick: () => { copyText(selected); },
+          onClick: () => {
+            let html = "";
+            if (range) {
+              const container = document.createElement("div");
+              container.appendChild(range.cloneContents());
+              for (const img of container.querySelectorAll("img")) {
+                const src = img.getAttribute("src") || "";
+                try { img.setAttribute("src", new URL(src, window.location.href).href); } catch { /* keep */ }
+              }
+              for (const a of container.querySelectorAll("a")) {
+                const href = a.getAttribute("href") || "";
+                if (href) {
+                  try { a.setAttribute("href", new URL(href, window.location.href).href); } catch { /* keep */ }
+                }
+              }
+              html = container.innerHTML;
+            }
+            copyRich({ text: selected, html });
+          },
         },
         {
           text: t("Copy all"),
-          onClick: () => { copyText(plainText(todo.notes)); },
+          onClick: () => {
+            const notes = todo.notes || "";
+            const images = todo.images || [];
+            const runs = runsToJs(notes, parseFormat(todo.notesFormat));
+            const absolute = url => {
+              try { return new URL(url, window.location.href).href; } catch { return url; }
+            };
+            copyRich({
+              text: plainText(notes),
+              html: notesToHtml(notes, images, runs, absolute),
+              custom: { notes, images: [...images], runs },
+            });
+          },
         },
       ],
     });

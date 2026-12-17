@@ -199,6 +199,41 @@ export function plainText(notes) {
   return (notes || "").replace(/\uFFFC/g, "");
 }
 
+function escapeHtml(text) {
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function escapeAttr(text) {
+  return escapeHtml(text).replace(/"/g, "&quot;");
+}
+
+// Notes as HTML for the clipboard: line breaks as <br>, links as <a href>, inline images as
+// <img src> (resolveUrl makes the image addresses absolute for other apps).
+export function notesToHtml(notes, images, formatOrRuns, resolveUrl = url => url) {
+  notes = notes || "";
+  images = images || [];
+  const runs = typeof formatOrRuns === "string"
+    ? runsToJs(notes, parseFormat(formatOrRuns))
+    : (formatOrRuns || []);
+  const out = [];
+  let imageIndex = 0;
+  for (const seg of segments(notes, runs)) {
+    const part = notes.slice(seg.start, seg.end);
+    const pieces = part.split(OBJECT);
+    pieces.forEach((piece, index) => {
+      if (piece) {
+        const escaped = escapeHtml(piece).replace(/\n/g, "<br>");
+        out.push(seg.href ? `<a href="${escapeAttr(seg.href)}">${escaped}</a>` : escaped);
+      }
+      if (index < pieces.length - 1) {
+        const src = images[imageIndex++];
+        if (src) out.push(`<img src="${escapeAttr(resolveUrl(src))}" alt="">`);
+      }
+    });
+  }
+  return `<div style="white-space:pre-wrap;">${out.join("")}</div>`;
+}
+
 function appendLinkified(parent, text) {
   let pos = 0;
   URL_RE.lastIndex = 0;

@@ -49,6 +49,9 @@ SwipeDelegate {
     // The address list: the row gets a navigation button at the right of its title, which opens
     // directions to the address's location (the AMap app on Android and iOS, the web page elsewhere).
     property bool navigable: false
+    // The todo model and the notes clipboard (see copyNotes); given by the list page.
+    property var todoModel: null
+    property var notesEditor: null
 
     // When completed items are hidden, keep the filled circle visible briefly before hiding the row.
     property bool hideWhenDone: true
@@ -215,9 +218,17 @@ SwipeDelegate {
         delegate.expandToggled(!delegate.expanded)
     }
 
-    // Copies the selected notes (or all of them) as plain text: inline images are left out and
-    // paragraph breaks become ordinary line breaks.
+    // Copies the selected notes (or all of them): plain text, HTML with the images and links,
+    // and CToD's own clipboard format so pasting into a note keeps the images and links
+    // (plainClipboard is the fallback when no notes clipboard is available).
     function copyNotes(all) {
+        const full = delegate.todoModel ? delegate.todoModel.get(delegate.todoId) : null
+        if (delegate.notesEditor && full && full.notes) {
+            const start = all ? -1 : notesText.selectionStart
+            const end = all ? -1 : notesText.selectionEnd
+            delegate.notesEditor.copyText(full.notes, full.images || [], full.notesFormat || "", start, end)
+            return
+        }
         const text = all ? notesText.getText(0, notesText.length) : notesText.selectedText
         if (text === "")
             return

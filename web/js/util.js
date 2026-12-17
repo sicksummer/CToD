@@ -169,6 +169,33 @@ export async function copyText(text) {
   return ok;
 }
 
+export const NOTES_CLIPBOARD_MIME = "application/x-ctod-notes";
+
+// Copies rich content: plain text for any app, HTML (images, links) and the app's own notes
+// payload so pasting into a CToD note keeps images and links. Works on plain HTTP too (the
+// async clipboard API is only available on HTTPS / localhost).
+export function copyRich({ text = "", html = "", custom = null } = {}) {
+  const onCopy = event => {
+    if (!event.clipboardData) return;
+    event.preventDefault();
+    if (text) event.clipboardData.setData("text/plain", text);
+    if (html) event.clipboardData.setData("text/html", html);
+    if (custom) event.clipboardData.setData(NOTES_CLIPBOARD_MIME, JSON.stringify(custom));
+  };
+  document.addEventListener("copy", onCopy, true);
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  area.remove();
+  document.removeEventListener("copy", onCopy, true);
+  return ok;
+}
+
 export function stopEvent(e) {
   e.stopPropagation();
 }
