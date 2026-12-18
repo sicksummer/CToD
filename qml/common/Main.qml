@@ -467,6 +467,8 @@ ApplicationWindow {
         height: parent ? parent.height : 0
         padding: 0
         modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
         background: Rectangle {
             color: "black"
         }
