@@ -166,6 +166,10 @@ input, textarea {
   color: var(--text);
 }
 
+.topbar-status {
+  flex: 0 0 auto;
+}
+
 .round-icon-button {
   margin-left: auto;
   width: 40px;
@@ -455,13 +459,6 @@ input, textarea {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-}
-
-.day-title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
 }
 
 .day-status {

@@ -84,4 +84,5 @@
 - 调整未展开备注的事件行间距（`qml/common/TodoDelegate.qml`、`web/js/main-view.js`、`web/css/app.css`、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了单元测试、`tests/ui/ui_full_test.py` 和 `tests/ui/web_full_test.py` 的间距检查项、以及全量 pytest / 全量 QML 检查（只验证了真实 QML 窗口里折叠行的高度/padding、Edge 浏览器里的 computed padding、`qmllint` 和启动检查）。
 - 移除日历下面最左侧的阳历和阴历日期显示（`qml/common/TodoListPage.qml`、`web/js/main-view.js`、`web/css/app.css`、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了单元测试、`tests/ui/ui_full_test.py` 和 `tests/ui/web_full_test.py` 的日期标题检查项（`ui_full_test.py` 还在检查 `dayTitle` / `dayLunar`），以及全量 pytest / 全量 QML 检查（只验证了真实 QML 窗口和 Edge 浏览器里的日期文字移除、连接状态保留、日历农历保留、`qmllint`、启动检查和树莓派部署）。
 - Web 日历宽度铺满屏幕（`web/js/calendar.js`、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了单元测试、`tests/ui/web_full_test.py` 的日历宽度检查项、以及全量 pytest / 全量 QML 检查（只验证了 390×844 和 390×700 手机视口下的网格宽度/列宽/行高/标题宽度、截图核对、启动检查和树莓派部署）。
+- 把服务器连接状态移到顶部标题栏与 “•••” 同一行的最左侧（`qml/common/TodoListPage.qml`、`web/js/main-view.js`、`web/css/app.css`、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了单元测试、`tests/ui/ui_full_test.py` 和 `tests/ui/web_full_test.py` 的服务器状态位置检查项、以及全量 pytest / 全量 QML 检查（只验证了真实 QML 窗口和 Edge 浏览器里的顶栏位置、中心对齐、日历下方移除、离线/在线状态更新、`qmllint`、启动检查和树莓派部署）。
 

@@ -148,12 +148,37 @@ Page {
     header: Item {
         implicitHeight: 56
 
+        // Server connection at the far left of the top bar, on the same row as "•••".
+        Row {
+            id: serverStatusRow
+            objectName: "serverStatus"
+            visible: page.serverStatusText !== ""
+            anchors.left: parent.left
+            anchors.leftMargin: 16
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 4
+
+            Rectangle {
+                width: 6
+                height: 6
+                radius: 3
+                color: page.serverStatusColor
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Label {
+                objectName: "serverStatusText"
+                text: page.serverStatusText
+                color: page.serverStatusColor
+                font.pixelSize: 12
+            }
+        }
+
         // Shown while test mode is on (About -> tap the version 5 times; off after a restart).
         Label {
             objectName: "testModeTag"
             visible: page.todoModel.testMode && page.subList === ""
-            anchors.left: parent.left
-            anchors.leftMargin: 16
+            anchors.left: serverStatusRow.visible ? serverStatusRow.right : parent.left
+            anchors.leftMargin: serverStatusRow.visible ? 8 : 16
             anchors.verticalCenter: parent.verticalCenter
             text: qsTr("Test mode")
             color: "white"
@@ -423,33 +448,8 @@ Page {
             Layout.topMargin: 10
             Layout.bottomMargin: 4
 
-            // The selected day's solar and lunar text is no longer shown below the calendar;
-            // only the server connection status stays on the left, with the buttons on the right.
             Item {
                 Layout.fillWidth: true
-                implicitHeight: serverStatusRow.visible ? serverStatusRow.implicitHeight : 0
-
-                Row {
-                    id: serverStatusRow
-                    objectName: "serverStatus"
-                    visible: page.serverStatusText !== ""
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 4
-
-                    Rectangle {
-                        width: 6
-                        height: 6
-                        radius: 3
-                        color: page.serverStatusColor
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                    Label {
-                        objectName: "serverStatusText"
-                        text: page.serverStatusText
-                        color: page.serverStatusColor
-                        font.pixelSize: 12
-                    }
-                }
             }
             // Hides the day's completed todos (and shows them again): white on blue while hidden.
             ToolButton {

@@ -85,11 +85,14 @@ export class MainView {
   }
 
   _build() {
+    this.topbarStatus = h("div", { class: "day-status topbar-status" },
+      h("span", { class: "day-status-dot" }),
+      h("span", { class: "day-status-text" }));
     this.backButton = h("button", { type: "button", class: "round-icon-button", text: "✕", "aria-label": "Back" });
     this.topbarTitle = h("div", { class: "topbar-title" });
     this.moreButton = h("button", { type: "button", class: "more-button", text: "•••" });
     const topbar = h("header", { class: "topbar" },
-      this.backButton, this.topbarTitle, this.moreButton);
+      this.topbarStatus, this.backButton, this.topbarTitle, this.moreButton);
     this.backButton.addEventListener("click", () => this.goBack());
     this.moreButton.addEventListener("click", () => this.openMainMenu());
 
@@ -833,11 +836,6 @@ export class MainView {
 
   _renderDayHeader() {
     const state = store.state;
-    const connected = state.connection !== "disconnected";
-    const statusEl = h("div", { class: "day-status " + (connected ? "connected" : "disconnected") },
-      h("span", { class: "day-status-dot" }),
-      h("span", { class: "day-status-text", text: connected ? t("Connected") : t("Disconnected") }));
-    const titleRow = h("div", { class: "day-title-row" }, statusEl);
 
     const hiding = !state.showCompleted;
     const completedToggle = h("button", {
@@ -866,7 +864,7 @@ export class MainView {
     });
 
     clear(this.dayHeader);
-    this.dayHeader.appendChild(h("div", { class: "day-title-wrap" }, titleRow));
+    this.dayHeader.appendChild(h("div", { class: "day-title-wrap" }));
     this.dayHeader.appendChild(completedToggle);
     this.dayHeader.appendChild(calendarToggle);
   }
@@ -901,6 +899,11 @@ export class MainView {
     this.topbarTitle.style.display = sub ? "" : "none";
     this.topbarTitle.textContent = sub === "diary" ? t("Diary list") : t("Address list");
     this.moreButton.style.display = sub ? "none" : "";
+    const connected = state.connection !== "disconnected";
+    this.topbarStatus.classList.toggle("connected", connected);
+    this.topbarStatus.classList.toggle("disconnected", !connected);
+    this.topbarStatus.querySelector(".day-status-text").textContent =
+      connected ? t("Connected") : t("Disconnected");
     this.dayEmpty.textContent = t("No tasks");
     this.addressEmpty.textContent = t("No addresses");
     this.diaryEmpty.textContent = t("No diary entries");
