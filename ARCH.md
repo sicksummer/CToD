@@ -17,7 +17,7 @@
 
 ```
 CToD/
-├── main.py                       # 入口：数据目录与改名迁移、创建模型和平台服务、加载 qml/common/Main.qml
+├── main.py                       # 入口：数据目录与改名迁移、创建模型、PatternStore 和平台服务、加载 qml/common/Main.qml
 ├── web_server.py                 # Web 版入口：启动 HTTP 服务（默认 127.0.0.1:8080）、账号管理命令行（user add/passwd/list）
 ├── ctod/
 │   ├── __init__.py               # 版本号 __version__ 和作者 __author__（“关于”和 exe 文件属性使用）
@@ -30,6 +30,7 @@ CToD/
 │   │   ├── reminders.py          # 提醒的共用部分：reminder_time、Notifier 基类、通知文字，ReminderScheduler 按模型变化同步系统提醒
 │   │   ├── note_links.py         # 备注链接的纯 Python 部分（不依赖 Qt）：[start, end, href] 区段的 parse_format/dump_format/segments（旧的带字号的 [start, end, size, href] 也能读、字号忽略）、normalize_url/goto_url（Goto 时没有协议加 https://）、is_network_address（保留的旧判断，界面不再使用）、normalize_link（只去掉首尾空白）、link_icon（所有链接都返回 🔗）、migrate_links（旧版文字链接保留文字并在后面加 🔗 图标链接；把旧的 🛜 图标换成 🔗；已是 🔗 的区段不动）
 │   │   ├── notes.py              # NotesEditor：备注编辑器中图文混排的读写（图片位置用 U+FFFC 标记；链接区段来自 note_links，编辑器里链接只设 anchor，不再设蓝色前景色和下划线；insert_link 在光标处插入 🔗 图标链接（不再区分类型，替换选区，内容原样保存）并返回图标；set_content 先用 migrate_links 转换旧链接（旧的 🛜 也换成 🔗）；NotesEditor.insertLink/gotoUrl/copyPlainText 供 QML 工具栏和链接详情窗口使用；旧的 set_link/formatAt/linkAt 仍保留；set_link 去掉选区首尾空白；NotesEditor.content/format 按上次干净的区段（_LINK_STATES，按文档 C++ 地址）和文字差异（_common_edit/_mapped_runs）清掉 Qt 在链接末尾/开头新输入文字上继承的 anchor（_normalize_links/_clear_extra_links，区段按 Python 下标转成文档 UTF-16 位置再清格式），链接内部输入仍留在链接里，只有格式变化（链接编辑、撤销/重做）按文档读取；本模块自己的 load/setLink/insertLink/pasteNotes/insertImages/insertPlainText 用 _editing_links 跳过归一化；insertPlainText 以无格式插入文字，QML 在链接末尾按键时调用；drop_format_markers 在去掉图片标记时移动区段）；复制/粘贴（copy_notes/clipboard_notes/slice_notes：剪贴板同时放纯文字、带链接和图片的 HTML 和自定义格式 application/x-ctod-notes（JSON notes/images/format），NotesEditor.copySelection/copyText/pasteNotes 供列表和编辑框使用，粘贴回 CToD 备注时连同图片和链接一起插入）
+│   │   ├── patterns.py           # PatternStore：备注工具栏固定文字（pattern）+ QSettings（notes/patterns，JSON 列表）读写；normalize_pattern/normalize_patterns 校验非空、长度（20000）和数量（200），Web 服务端 accounts.py 复用同一校验
 │   │   ├── images.py             # ImageStore：把图片复制到数据目录并管理其文件
 │   │   ├── clipboard.py          # ImagePaster：从剪贴板取图片（备注中 Ctrl+V）；copyImage 把全屏查看的图片（图像数据和文件 URL）复制到剪贴板
 │   │   ├── location.py           # LocationService：定位权限、当前位置（地图选点的定位按钮，Windows 系统定位服务）
@@ -43,8 +44,8 @@ CToD/
 │       ├── __init__.py           # create_notifier()（按平台选提醒实现，非 Windows 返回空实现）；common 只通过这里使用平台代码
 │       ├── web/                  # Web 版服务端（浏览器访问，见 PLAT.md「Web」）
 │       │   ├── server.py         # 标准库 HTTPServer 封装、静态文件与 API 分发、CSP 等安全响应头
-│       │   ├── api.py            # /api/v1/* 路由：认证、bootstrap、todos、trash、settings、images、lunar、amap、i18n，以及供 App 登录同步的 POST /api/v1/sync 和 PUT /api/v1/sync/images/<文件名>（Bearer token、CSRF 头、合并行并返回缺失图片）；没有测试模式、用户自助改密和导入桌面数据的接口
-│       │   ├── accounts.py       # 账号（PBKDF2-HMAC-SHA256 200000 次）、会话（哈希 token、Cookie / Bearer）、登录限速、每用户设置
+│       │   ├── api.py            # /api/v1/* 路由：认证、bootstrap（含 patterns）、todos、trash、settings、patterns（GET / PUT）、images、lunar、amap、i18n，以及供 App 登录同步的 POST /api/v1/sync 和 PUT /api/v1/sync/images/<文件名>（Bearer token、CSRF 头、合并行并返回缺失图片）；没有测试模式、用户自助改密和导入桌面数据的接口
+│       │   ├── accounts.py       # 账号（PBKDF2-HMAC-SHA256 200000 次）、会话（哈希 token、Cookie / Bearer）、登录限速、每用户设置、每用户固定文字（note_patterns 表；get_patterns / set_patterns，校验复用 ctod/common/patterns.py）
 │       │   ├── contexts.py       # UserContext（每用户 TodoRepository / TodoListModel / ImageStore / pasted）和 ContextManager（按分钟 tick）
 │       │   ├── serialize.py      # 任务 / 垃圾箱 / 状态 DTO（含 locked、expanded、startTime 等派生字段和图片 URL）
 │       │   ├── amap_client.py    # 服务端调用高德 Web 服务（搜索、逆地理、链接构造）
@@ -58,7 +59,7 @@ CToD/
 │   │   ├── Main.qml              # 主窗口：StackView 在主页、详细信息页和垃圾箱页之间切换；图片全屏查看（模态 Popup 设 focus/CloseOnEscape，✕ 或 Esc 关闭；右键弹出“复制”菜单 imageMenu → imagePaster.copyImage）；关闭时询问最小化/退出；快捷键 Ctrl+M/A/D/T 切换视图，Ctrl+Q / Ctrl+W 在日期视图显示/隐藏日历 / 已完成，Ctrl+E 编辑鼠标指向的行；syncService 传给主页（登录与同步）
 │   │   ├── TodoListPage.qml      # 主页：“•••” 菜单（地址列表 / 日记列表 / 垃圾箱 / 高德 Key / 语言 / 登录… / 关于直接列在菜单里；登录…在关于上方，打开 LoginDialog）、日期视图（日历 + 日期标题行的“隐藏已完成”/隐藏日历按钮 + 当日任务 + 当天完成度）、地址列表 / 日记列表（••• → 地址列表 / 日记列表，右上角带白色圆形底色的 ✕ 或 Esc 回到日期视图；标题居中）、右下角 “+”
 │   │   ├── TodoDelegate.qml      # 列表行：日期视图中左边的开始/结束时间列、完成圆点（日记是笔记本、地址是大头针、已顺延的记录是灰色垃圾箱图标）、“已顺延”标签（没有今天/之前/未来、拖延标签）、展开状态（`required property bool expanded`，来自 `ExpandedRole`：有备注默认展开、没备注只显示标题，单击标题行切换并记住）：展开时显示全部备注（只读的 RichText `TextEdit`，可选中复制：Ctrl+C / 触屏长按的“复制 / 全部复制”经 `copyNotes` 调用 `notesEditor.copyText`（`todoModel.get(todoId)` 取原始 notes/images/notesFormat，选区用 selectionStart/selectionEnd），剪贴板包含纯文字、带链接和图片的 HTML 和 CToD 自定义格式；右键备注不再弹出该菜单，只有触屏长按的 `TapHandler` 打开 `notesMenu`；没有 notesEditor 时退回纯文字 `plainClipboard`；链接点击 onLinkActivated 先处理 ctod-image:，其他链接一律发 linkCopyRequested 给列表页打开 LinkCopyDialog 链接详情（Copy 和 Goto）；它自己接住按键，所以单击备注不折叠、左滑和长按拖动要从标题行开始） + 最下面一行只读的状态图标（只显示已设置的位置/重复/闹钟，均为蓝色）和创建/完成/修改时间，折叠时只剩标题（有备注时显示备注图标）、地址列表（`navigable`）在标题右侧显示可点的导航箭头（`navigateRequested` → `TodoListPage.navigate` → `amapService.navigate`，行内不再重复显示只读的位置图标）、左滑编辑/删除（往日已完成的为详情/复制/删除，已顺延的只有复制/删除）
-│   │   ├── TodoDetailPage.qml    # 详细信息页：✕ / ✓、标题、日记/地址开关（只有普通任务显示）、图文混排的备注（编辑时上方有工具栏：点链接按钮 linkDialog 直接在光标处（或替换选区）用 notesEditor.insertLink 插入 🔗 图标；选中已有的链接图标（选区在该链接区段内）时 openLinkTool 改为打开 LinkCopyDialog 显示详情，只有 Copy、没有 Goto；选区包含链接外文字或无选区时仍为“Add link”新建；0️⃣–9️⃣ 数字和内置图标两个 EmojiPopup；Ctrl+单击图标（编辑时）也打开 LinkCopyDialog（只有 Copy）；只读详情里单击链接打开 LinkCopyDialog（Copy 和 Goto）；光标在链接末尾时 Keys.onPressed 经 notesEditor.insertPlainText 插入普通文字（notesAtLinkEnd），避免继续链接格式；Ctrl+C 经 notesEditor.copySelection 复制选中的文字/图片/链接，Ctrl+V 先尝试 notesEditor.pasteNotes 粘贴 CToD 备注（含图片/链接），否则再试 pasteImages 粘贴图片文件/剪贴板图片，最后是普通文字粘贴）、日期与时间（开始/结束；日记只有日期且可选任意一天，地址条目没有）、闹钟、重复、位置；输入法弹出时自动滚动
+│   │   ├── TodoDetailPage.qml    # 详细信息页：✕ / ✓、标题、日记/地址开关（只有普通任务显示）、图文混排的备注（编辑时上方有工具栏：点链接按钮 linkDialog 直接在光标处（或替换选区）用 notesEditor.insertLink 插入 🔗 图标；选中已有的链接图标（选区在该链接区段内）时 openLinkTool 改为打开 LinkCopyDialog 显示详情，只有 Copy、没有 Goto；选区包含链接外文字或无选区时仍为“Add link”新建；0️⃣–9️⃣ 数字和内置图标两个 EmojiPopup；固定文字 PatternPopup（notesPatternButton：列出 patternStore.patterns，点击把固定文字经 insertNotesText 插入备注光标处，长按打开 patternDialog 编辑/删除，底部 Add 新建）；Ctrl+单击图标（编辑时）也打开 LinkCopyDialog（只有 Copy）；只读详情里单击链接打开 LinkCopyDialog（Copy 和 Goto）；光标在链接末尾时 Keys.onPressed 经 notesEditor.insertPlainText 插入普通文字（notesAtLinkEnd），避免继续链接格式；Ctrl+C 经 notesEditor.copySelection 复制选中的文字/图片/链接，Ctrl+V 先尝试 notesEditor.pasteNotes 粘贴 CToD 备注（含图片/链接），否则再试 pasteImages 粘贴图片文件/剪贴板图片，最后是普通文字粘贴）、日期与时间（开始/结束；日记只有日期且可选任意一天，地址条目没有）、闹钟、重复、位置；输入法弹出时自动滚动
 │   │   ├── LinkCopyDialog.qml    # 链接（🔗）详情窗口：显示链接的具体内容（可选中），有“复制”（notesEditor.copyPlainText）、“前往”（showGoto 为真时显示，Qt.openUrlExternally 打开 notesEditor.gotoUrl 后的地址）和“关闭”按钮；列表页（showGoto=true）和详细信息页（只读时 true，编辑时 false）共用
 │   │   ├── LoginDialog.qml       # 登录与同步窗口：服务器 IP 地址 / 端口 / 用户名 / 密码（从 SyncService 预填，密码不预填），登录中/失败提示（中英文），已登录时显示账号、服务器、上次同步时间和“立即同步”/“退出登录”按钮；退出后回到登录表单，密码为空
 │   │   ├── RepeatEditor.qml      # 重复类型和数值（详细信息页的“重复”栏）
@@ -108,6 +109,7 @@ CToD/
 - 从任务中移除图片、在垃圾箱中“全部清除”时，对应的图片文件会一并删除（删除到垃圾箱时保留）。
 - 粘贴的截图类图片先保存为数据目录下 `pasted/` 中的 PNG，保存任务时复制到 `images/`；`pasted/` 在每次启动时清空。
 - 日期视图的显示选项（是否显示日历 `view/calendarShown`、是否显示当天已完成的任务 `view/showCompleted`）保存在 QSettings（`ctod/common/view_state.py` 的 `ViewState`，Windows 上在注册表 `HKCU\Software\CToD\CToD\view`），`main.py` 启动时用保存的值初始化日期视图的筛选（`dayFilter.showCompleted`）。
+- 备注固定文字（Pattern）：桌面版保存在 QSettings（`ctod/common/patterns.py` 的 `PatternStore`，键 `notes/patterns`，JSON 数组），`main.py` 创建后传给主窗口；Web 版保存在 `accounts.db` 的 `note_patterns` 表（每个账号一份，按 position 排序），通过 `/api/v1/bootstrap` 的 `patterns` 字段和 `GET/PUT /api/v1/patterns` 提供给前端。
 - **Web 版数据**：`web_server.py` 默认使用 `QStandardPaths.AppDataLocation/server`（Windows 为 `%APPDATA%\CToD\CToD\server`），可用 `--data-dir` 指定。`accounts.db` 保存 `users`（用户名、PBKDF2-HMAC-SHA256 200000 次迭代的密码哈希与盐）、`sessions`（只保存会话 token 的 SHA-256 和到期时间，默认 30 天）和 `user_settings`（`calendar_shown`、`show_completed`、`amap_key`、`amap_secret`；旧数据库里遗留的 `language` 列不再读取）。每个账号在 `users/<id>/` 下有独立的 `todos.db`、`images/`、`pasted/`，目录结构及数据库格式与 App 数据目录相同（复用 `TodoRepository`、`ImageStore`）。`UserContext` 打开时先 `roll_repeats()` 再 `carry_over()`，`ContextManager` 在每个 API 请求时按分钟检查所有已加载用户；浏览器端操作通过接口立即写入服务端，数据或派生状态变化会递增 `revision`；服务端不主动推送，前端每 15 秒轮询 `/api/v1/revision` 并在页面重新可见时刷新，App 端登录后启动、本机变化防抖和每 15 秒同步。浏览器上传的图片先写入该用户的 `pasted/`，保存任务时转存到 `images/`；超过 24 小时的临时文件在加载用户时清理。
 
 ## 地图服务（高德地图）

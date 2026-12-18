@@ -253,6 +253,85 @@ export function openPopover(anchor, options = {}) {
   return { element: popover, close };
 }
 
+export function openPatternPopover(anchor, patterns, handlers = {}) {
+  const popover = h("div", { class: "popover pattern-popover", role: "menu" });
+  let closed = false;
+  const escHandler = () => close();
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    popEsc(escHandler);
+    popover.remove();
+    document.removeEventListener("pointerdown", onDocDown, true);
+  };
+  const onDocDown = event => {
+    if (!popover.contains(event.target)) close();
+  };
+  const list = Array.isArray(patterns) ? patterns : [];
+  if (list.length === 0) {
+    popover.appendChild(h("div", { class: "popover-header", text: t("No patterns") }));
+  }
+  list.forEach((text, index) => {
+    const row = h("button", {
+      type: "button",
+      class: "popover-item pattern-item",
+      dataset: { patternIndex: String(index) },
+    }, h("span", { class: "pattern-text", text }));
+    let press = null;
+    let held = false;
+    const clear = () => {
+      if (press) {
+        clearTimeout(press.timer);
+        press = null;
+      }
+    };
+    row.addEventListener("pointerdown", event => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      held = false;
+      press = { x: event.clientX, y: event.clientY, timer: 0 };
+      press.timer = setTimeout(() => {
+        press = null;
+        held = true;
+        close();
+        if (handlers.onEdit) handlers.onEdit(index, text);
+      }, 500);
+    });
+    row.addEventListener("pointermove", event => {
+      if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) clear();
+    });
+    row.addEventListener("pointerup", clear);
+    row.addEventListener("pointercancel", clear);
+    row.addEventListener("pointerleave", clear);
+    row.addEventListener("click", event => {
+      if (held) {
+        held = false;
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      close();
+      if (handlers.onPick) handlers.onPick(text);
+    });
+    popover.appendChild(row);
+  });
+  popover.appendChild(h("div", { class: "popover-separator" }));
+  const add = h("button", {
+    type: "button", class: "popover-item pattern-add", text: t("Add"),
+  });
+  add.addEventListener("click", event => {
+    event.stopPropagation();
+    close();
+    if (handlers.onAdd) handlers.onAdd();
+  });
+  popover.appendChild(add);
+  bodyRoot().appendChild(popover);
+  const rect = anchor.getBoundingClientRect();
+  positionPopover(popover, rect, { x: rect.left, y: rect.bottom + 4 });
+  pushEsc(escHandler);
+  setTimeout(() => document.addEventListener("pointerdown", onDocDown, true), 0);
+  return { element: popover, close };
+}
+
 export function openEmojiPopover(anchor, items, columns, onPick) {
   const popover = h("div", { class: "popover emoji-popover" });
   popover.style.setProperty("--emoji-columns", String(columns || 5));

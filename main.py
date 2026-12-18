@@ -16,6 +16,7 @@ from ctod.common.location import LocationService
 from ctod.common.lunar import LunarCalendar
 from ctod.common.model import TodoFilterModel, TodoListModel, TrashModel
 from ctod.common.notes import NotesEditor
+from ctod.common.patterns import PatternStore
 from ctod.common.reminders import ReminderScheduler
 from ctod.common.sync import SyncService
 from ctod.common.storage import TodoRepository
@@ -122,6 +123,7 @@ def main() -> int:
     shutil.rmtree(paste_dir, ignore_errors=True)
     image_paster = ImagePaster(paste_dir)
     notes_editor = NotesEditor()
+    pattern_store = PatternStore(QSettings())
     # Daily repeating todos move to the new day shortly after 00:00 (checked every minute, so
     # also after the PC wakes up) and at startup; uncompleted todos of earlier days are then
     # carried over to today.
@@ -153,6 +155,7 @@ def main() -> int:
          "viewState": view_state,
          "languageManager": languages,
          "locationService": location, "imagePaster": image_paster, "notesEditor": notes_editor,
+         "patternStore": pattern_store,
          "amapService": amap, "syncService": sync_service, "lunarCalendar": lunar, "trayEnabled": tray,
          "appInfo": {"version": __version__, "author": __author__}, **window_size}
     )

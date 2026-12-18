@@ -14,6 +14,8 @@ Page {
 
     required property var todoModel
     required property var notesEditor
+    // Reusable fixed texts for the notes toolbar's pattern button (PatternStore); optional.
+    property var patternStore: null
     property var locationService: null
     property var amapService: null
     property var imagePaster: null
@@ -533,6 +535,113 @@ Page {
         font.pixelSize: 14
     }
 
+    // Fixed texts for the notes toolbar's pattern button: click one to type it at the notes cursor,
+    // long press to edit it, or press "Add" to add one.
+    component PatternPopup: QQC.Popup {
+        id: patternPopup
+        property var patterns: []
+        signal picked(string text)
+        signal addRequested()
+        signal editRequested(int index, string text)
+
+        width: 292
+        padding: 6
+        background: Rectangle {
+            radius: 10
+            color: "white"
+            border.color: "#E5E5EA"
+        }
+
+        contentItem: Column {
+            width: patternPopup.availableWidth
+            spacing: 2
+
+            Label {
+                objectName: "patternEmptyLabel"
+                visible: patternPopup.patterns.length === 0
+                text: qsTr("No patterns")
+                color: "#8E8E93"
+                font.pixelSize: 13
+                leftPadding: 10
+                topPadding: 8
+                bottomPadding: 8
+            }
+            ListView {
+                id: patternList
+                objectName: "patternList"
+                visible: patternPopup.patterns.length > 0
+                width: parent.width
+                height: Math.min(contentHeight, 240)
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                interactive: contentHeight > height
+                model: patternPopup.patterns
+
+                delegate: Rectangle {
+                    id: patternRow
+                    required property int index
+                    required property string modelData
+                    objectName: "patternItem_" + index
+                    width: ListView.view.width
+                    height: 40
+                    radius: 6
+                    color: patternMouse.pressed ? "#E5E5EA" : "transparent"
+
+                    Label {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        text: patternRow.modelData
+                        elide: Text.ElideRight
+                        verticalAlignment: Text.AlignVCenter
+                        font.pixelSize: 15
+                    }
+                    MouseArea {
+                        id: patternMouse
+                        anchors.fill: parent
+                        pressAndHoldInterval: 500
+                        property bool held: false
+                        onPressed: held = false
+                        onPressAndHold: {
+                            held = true
+                            patternPopup.close()
+                            patternPopup.editRequested(patternRow.index, patternRow.modelData)
+                        }
+                        onClicked: {
+                            if (held)
+                                return
+                            patternPopup.close()
+                            patternPopup.picked(patternRow.modelData)
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                visible: patternPopup.patterns.length > 0
+                width: parent.width
+                height: 1
+                color: "#E5E5EA"
+            }
+            NotesToolButton {
+                objectName: "patternAddButton"
+                width: parent.width
+                implicitWidth: width
+                implicitHeight: 36
+                onClicked: {
+                    patternPopup.close()
+                    patternPopup.addRequested()
+                }
+                contentItem: Label {
+                    text: qsTr("Add")
+                    color: "#007AFF"
+                    font.pixelSize: 15
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+        }
+    }
+
     component ToggleRow: ItemDelegate {
         id: toggleRow
         property bool on: false
@@ -834,6 +943,35 @@ Page {
                                          "⏸️", "⭕", "🆕", "🔴", "🟢", "🟡", "⚫", "🕐"]
                                 y: iconsButton.height + 4
                                 onPicked: function(text) { page.insertNotesText(text) }
+                            }
+                        }
+
+                        NotesToolButton {
+                            id: patternButton
+                            objectName: "notesPatternButton"
+                            tip: qsTr("Patterns")
+                            enabled: !page.readOnly
+                            checked: patternPopup.opened
+                            onClicked: patternPopup.opened ? patternPopup.close() : patternPopup.open()
+
+                            contentItem: Item {
+                                Icon {
+                                    anchors.centerIn: parent
+                                    name: "pattern"
+                                    size: 22
+                                    color: "#3C3C43"
+                                }
+                            }
+
+                            PatternPopup {
+                                id: patternPopup
+                                objectName: "notesPatternPopup"
+                                patterns: page.patternStore ? page.patternStore.patterns : []
+                                x: -Math.max(0, patternButton.mapToItem(page, 0, 0).x - 12)
+                                y: patternButton.height + 4
+                                onPicked: function(text) { page.insertNotesText(text) }
+                                onAddRequested: patternDialog.openAdd()
+                                onEditRequested: function(index, text) { patternDialog.openEdit(index) }
                             }
                         }
 
@@ -1310,6 +1448,91 @@ Page {
         notesEditor: page.notesEditor
         // Goto is available outside editing (read-only details); editing shows Copy only.
         showGoto: page.readOnly
+    }
+
+    // Adds a fixed text for the notes toolbar's pattern button, or edits (and deletes) one.
+    Dialog {
+        id: patternDialog
+        objectName: "patternDialog"
+        property int editIndex: -1
+        anchors.centerIn: parent
+        width: Math.max(260, Math.min(page.width - 32, 400))
+        modal: true
+        title: editIndex >= 0 ? qsTr("Edit pattern") : qsTr("Add pattern")
+        onOpened: patternTextArea.forceActiveFocus()
+        onAccepted: {
+            if (!page.patternStore || patternTextArea.text.trim() === "")
+                return
+            if (editIndex >= 0)
+                page.patternStore.updatePattern(editIndex, patternTextArea.text)
+            else
+                page.patternStore.addPattern(patternTextArea.text)
+        }
+
+        function openAdd() {
+            editIndex = -1
+            patternTextArea.text = ""
+            open()
+        }
+
+        function openEdit(index) {
+            editIndex = index
+            const list = page.patternStore ? page.patternStore.patterns : []
+            patternTextArea.text = index >= 0 && index < list.length ? list[index] : ""
+            open()
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+
+            TextArea {
+                id: patternTextArea
+                objectName: "patternTextArea"
+                placeholderText: qsTr("Fixed text")
+                wrapMode: TextEdit.Wrap
+                selectByMouse: true
+                Layout.fillWidth: true
+                Layout.minimumHeight: 90
+                Layout.preferredHeight: Math.min(implicitHeight, 200)
+                Keys.onPressed: function(event) {
+                    if (event.key === Qt.Key_Return
+                            && (event.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))
+                            && text.trim() !== "") {
+                        patternDialog.accept()
+                        event.accepted = true
+                    }
+                }
+            }
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                objectName: "patternCancelButton"
+                text: qsTr("Cancel")
+                flat: true
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                objectName: "patternDeleteButton"
+                visible: patternDialog.editIndex >= 0
+                text: qsTr("Delete")
+                flat: true
+                Material.foreground: "#FF3B30"
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    if (page.patternStore)
+                        page.patternStore.removePattern(patternDialog.editIndex)
+                    patternDialog.close()
+                }
+            }
+            Button {
+                objectName: "patternOkButton"
+                text: qsTr("OK")
+                flat: true
+                enabled: patternTextArea.text.trim() !== ""
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
     }
 
     Dialog {

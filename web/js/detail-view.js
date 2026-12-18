@@ -9,7 +9,8 @@ import { NotesEditor } from "./notes-editor.js";
 import { renderNotes } from "./notes.js";
 import { showImageViewer } from "./image-viewer.js";
 import {
-  openDialog, confirmDialog, openEmojiPopover, showToast, pushEsc, popEsc, openNoteLink, showLinkCopyDialog,
+  openDialog, confirmDialog, openEmojiPopover, openPatternPopover, showToast, pushEsc, popEsc,
+  openNoteLink, showLinkCopyDialog,
 } from "./dialog.js";
 import { openMapPicker } from "./map.js";
 
@@ -318,8 +319,11 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     type: "button", class: "notes-tool-button", title: t("Insert an icon"),
     text: "📌",
   });
+  const patternButton = h("button", {
+    type: "button", class: "notes-tool-button pattern-tool-button", title: t("Patterns"),
+  }, iconEl("pattern", 22, "#3C3C43"));
   const notesToolbar = h("div", { class: "notes-toolbar" },
-    linkButton, numbersButton, iconsButton,
+    linkButton, numbersButton, iconsButton, patternButton,
     h("div", { class: "toolbar-spacer" }));
   const toolbarSeparator = h("div", { class: "separator notes-separator" });
   const notesAreaHost = h("div", { class: "notes-area-host" });
@@ -572,6 +576,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
   function updateToolbarState() {
     if (!editor) return;
     linkButton.disabled = state.readOnly;
+    patternButton.disabled = state.readOnly;
   }
 
   function syncAll() {
@@ -857,7 +862,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     notesAreaHost.appendChild(staticNotes);
   }
 
-  for (const btn of [linkButton, numbersButton, iconsButton]) {
+  for (const btn of [linkButton, numbersButton, iconsButton, patternButton]) {
     btn.addEventListener("mousedown", event => event.preventDefault());
   }
   numbersButton.addEventListener("click", () => {
@@ -872,6 +877,63 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     openEmojiPopover(iconsButton, ICON_EMOJIS, 8, text => {
       editor.insertText(text);
       updateSaveButton();
+    });
+  });
+  function openPatternDialog(index = -1, text = "") {
+    const input = h("textarea", {
+      class: "text-input pattern-input",
+      rows: "4",
+      placeholder: t("Fixed text"),
+    });
+    input.value = text;
+    const buttons = [{ text: t("Cancel"), kind: "flat" }];
+    if (index >= 0) {
+      buttons.push({
+        text: t("Delete"), kind: "flat", danger: true, name: "delete",
+        onClick: () => store.removePattern(index)
+          .then(() => true)
+          .catch(err => { showToast(err.detail || err.code); return false; }),
+      });
+    }
+    buttons.push({
+      text: t("OK"), kind: "flat", name: "ok",
+      onClick: () => {
+        const value = input.value;
+        if (value.trim() === "") return false;
+        const pending = index >= 0 ? store.updatePattern(index, value) : store.addPattern(value);
+        return pending
+          .then(() => true)
+          .catch(err => { showToast(err.detail || err.code); return false; });
+      },
+    });
+    const dialog = openDialog({
+      title: index >= 0 ? t("Edit pattern") : t("Add pattern"),
+      className: "form-dialog pattern-dialog",
+      content: [input],
+      buttons,
+    });
+    const okButton = dialog.buttonEls.ok;
+    const syncOk = () => { okButton.disabled = input.value.trim() === ""; };
+    input.addEventListener("input", syncOk);
+    syncOk();
+    input.addEventListener("keydown", event => {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && input.value.trim() !== "") {
+        event.preventDefault();
+        okButton.click();
+      }
+    });
+    setTimeout(() => input.focus(), 0);
+  }
+
+  patternButton.addEventListener("click", () => {
+    if (!editor || state.readOnly) return;
+    openPatternPopover(patternButton, store.state.patterns || [], {
+      onPick: text => {
+        editor.insertText(text);
+        updateSaveButton();
+      },
+      onAdd: () => openPatternDialog(),
+      onEdit: (index, text) => openPatternDialog(index, text),
     });
   });
   linkButton.addEventListener("click", () => {

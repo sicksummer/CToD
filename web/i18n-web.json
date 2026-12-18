@@ -20,7 +20,13 @@
     "Could not paste the image": "Could not paste the image",
     "Copied": "Copied",
     "Could not copy": "Could not copy",
-    "Goto": "Goto"
+    "Goto": "Goto",
+    "Patterns": "Patterns",
+    "Add pattern": "Add pattern",
+    "Edit pattern": "Edit pattern",
+    "Fixed text": "Fixed text",
+    "No patterns": "No patterns",
+    "Delete": "Delete"
   },
   "zh_CN": {
     "Sign in with the account created by the administrator": "使用管理员创建的账号登录",
@@ -43,6 +49,12 @@
     "Could not paste the image": "无法粘贴图片",
     "Copied": "已复制",
     "Could not copy": "无法复制",
-    "Goto": "前往"
+    "Goto": "前往",
+    "Patterns": "固定文字",
+    "Add pattern": "添加固定文字",
+    "Edit pattern": "编辑固定文字",
+    "Fixed text": "固定文字",
+    "No patterns": "没有固定文字",
+    "Delete": "删除"
   }
 }

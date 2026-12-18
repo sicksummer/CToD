@@ -1488,6 +1488,33 @@ input, textarea {
   background: var(--page-bg);
 }
 
+.pattern-popover {
+  padding: 6px 0;
+  min-width: 200px;
+}
+
+.pattern-text {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pattern-add {
+  justify-content: center;
+  color: var(--blue);
+  font-weight: 500;
+}
+
+.pattern-input {
+  width: 100%;
+  min-height: 100px;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.4;
+  box-sizing: border-box;
+}
+
 /* ---------- toast ---------- */
 
 #toast-root {

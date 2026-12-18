@@ -19,6 +19,8 @@ ApplicationWindow {
     property var viewState: null
     required property var languageManager
     required property var notesEditor
+    // Reusable fixed texts for the notes toolbar's pattern button (PatternStore); optional.
+    property var patternStore: null
     property var locationService: null
     property var imagePaster: null
     // AMap services (search, address lookup, navigation links, coordinate conversion).
@@ -268,6 +270,7 @@ ApplicationWindow {
             amapService: root.amapService
             imagePaster: root.imagePaster
             notesEditor: root.notesEditor
+            patternStore: root.patternStore
             onCloseRequested: stack.pop()
             onImageRequested: function(url) { imageViewer.show(url) }
         }

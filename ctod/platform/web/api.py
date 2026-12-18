@@ -347,6 +347,17 @@ class WebApp:
                 return json_response({"settings": settings,
                                       "amapEnabled": self._amap_enabled(ctx)})
             raise ApiError(405, "method_not_allowed")
+        if path == "/api/v1/patterns":
+            if method == "GET":
+                return json_response({"patterns": self.accounts.get_patterns(user["id"])})
+            if method == "PUT":
+                data = self._json_body(req)
+                try:
+                    patterns = self.accounts.set_patterns(user["id"], data.get("patterns"))
+                except ValueError as exc:
+                    raise ApiError(400, "invalid_patterns", str(exc))
+                return json_response({"patterns": patterns})
+            raise ApiError(405, "method_not_allowed")
         if path == "/api/v1/images" and method == "POST":
             return self._upload_image(req, ctx)
         match = re.fullmatch(r"/api/v1/(images|pasted)/(.+)", path)
@@ -445,6 +456,7 @@ class WebApp:
         state.update({
             "user": user,
             "settings": self.accounts.get_settings(user["id"]),
+            "patterns": self.accounts.get_patterns(user["id"]),
             "appInfo": {"version": __version__, "author": __author__},
             **self._clock(ctx),
         })

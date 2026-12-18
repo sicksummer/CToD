@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from ctod.common.patterns import normalize_patterns
+
 PBKDF2_ITERATIONS = 200_000
 SESSION_TTL_SECONDS = 30 * 24 * 3600
 _DUMMY_SALT = b"\0" * 16
@@ -114,6 +116,12 @@ class Accounts:
                 show_completed INTEGER NOT NULL DEFAULT 1,
                 amap_key TEXT NOT NULL DEFAULT '',
                 amap_secret TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE IF NOT EXISTS note_patterns (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                text TEXT NOT NULL,
+                PRIMARY KEY (user_id, position)
             );
             """
         )
@@ -308,3 +316,23 @@ class Accounts:
                                    values)
                 self._conn.commit()
         return self.get_settings(user_id)
+
+    def get_patterns(self, user_id: int) -> List[str]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT text FROM note_patterns WHERE user_id = ? ORDER BY position",
+                (user_id,),
+            ).fetchall()
+        return [row["text"] for row in rows]
+
+    def set_patterns(self, user_id: int, patterns) -> List[str]:
+        cleaned = normalize_patterns(patterns)
+        with self._lock:
+            self._conn.execute("DELETE FROM note_patterns WHERE user_id = ?", (user_id,))
+            for position, text in enumerate(cleaned):
+                self._conn.execute(
+                    "INSERT INTO note_patterns (user_id, position, text) VALUES (?, ?, ?)",
+                    (user_id, position, text),
+                )
+            self._conn.commit()
+        return cleaned

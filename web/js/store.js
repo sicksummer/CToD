@@ -74,6 +74,7 @@ export class Store {
       appInfo: data.appInfo || {},
       todos: data.todos || [],
       trash: data.trash || [],
+      patterns: data.patterns || [],
       revision: data.revision || 0,
       today: data.today,
       serverNow: data.serverNow,
@@ -239,6 +240,31 @@ export class Store {
       this.emit({ kind: "settings" });
       throw err;
     }
+  }
+
+  async setPatterns(patterns) {
+    const data = await apiPut("/api/v1/patterns", { patterns });
+    this.state.patterns = data.patterns || [];
+    this.emit({ kind: "patterns" });
+    return this.state.patterns;
+  }
+
+  addPattern(text) {
+    return this.setPatterns([...(this.state.patterns || []), text]);
+  }
+
+  updatePattern(index, text) {
+    const patterns = [...(this.state.patterns || [])];
+    if (index < 0 || index >= patterns.length) return Promise.resolve(patterns);
+    patterns[index] = text;
+    return this.setPatterns(patterns);
+  }
+
+  removePattern(index) {
+    const patterns = [...(this.state.patterns || [])];
+    if (index < 0 || index >= patterns.length) return Promise.resolve(patterns);
+    patterns.splice(index, 1);
+    return this.setPatterns(patterns);
   }
 
   async uploadImage(file) {
