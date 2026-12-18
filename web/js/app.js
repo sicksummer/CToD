@@ -109,79 +109,22 @@ async function doLogout() {
   showLogin();
 }
 
-function hasBlockingOverlay() {
-  return Boolean(document.querySelector(".modal-backdrop, .popover, .image-viewer, .map-picker, .detail-page"));
-}
-
 function trashView() {
   if (activeTrash && !activeTrash.isOpen()) activeTrash = null;
   return activeTrash;
 }
 
-function showView(view) {
-  if (!store.state || !mainView) return;
-  const trash = trashView();
-  if (trash) {
-    trash.close();
-    activeTrash = null;
-  }
-  store.state.subList = view;
-  store.emit({ kind: "sublist" });
-}
-
-function openTrash() {
-  if (trashView()) return;
-  if (!store.state) return;
-  activeTrash = openTrashView();
-}
-
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape") {
-    if (handleEsc()) {
-      event.preventDefault();
-      event.stopPropagation();
-      return;
-    }
-    if (store.state && mainView && mainView.goBack()) {
-      event.preventDefault();
-    }
+  if (event.key !== "Escape") return;
+  if (handleEsc()) {
+    event.preventDefault();
+    event.stopPropagation();
     return;
   }
-  if (!store.state) return;
-  const mod = event.ctrlKey || event.metaKey;
-  if (!mod || event.altKey) return;
-  const key = event.key.toLowerCase();
-  if (!["m", "a", "d", "t", "e", "q", "w"].includes(key)) return;
-  if (hasBlockingOverlay()) return;
-  const target = event.target;
-  if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
-    return;
+  if (store.state && mainView && mainView.goBack()) {
+    event.preventDefault();
   }
-  if (key === "m") {
-    event.preventDefault();
-    showView("");
-  } else if (key === "a") {
-    event.preventDefault();
-    showView("address");
-  } else if (key === "d") {
-    event.preventDefault();
-    showView("diary");
-  } else if (key === "t") {
-    event.preventDefault();
-    openTrash();
-  } else if (key === "e") {
-    if (!trashView() && mainView && mainView.editHovered()) {
-      event.preventDefault();
-    }
-  } else if (key === "q" || key === "w") {
-    if (!trashView() && store.state.subList === "") {
-      event.preventDefault();
-      const setting = key === "q" ? "calendarShown" : "showCompleted";
-      store.setViewSetting(setting, !store.state[setting])
-        .catch(err => showToast(err.detail || err.code));
-    }
-  }
-}, true);
+});
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && store.state) {

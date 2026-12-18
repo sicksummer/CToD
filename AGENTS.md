@@ -73,5 +73,6 @@
 
 快速模式每次改动后在这里追加一条（功能、改动的文件、跳过了什么）；全流程模式补齐后删除对应条目（见第 1 节）。
 
-- 新增日期视图快捷键 Ctrl+Q（显示/隐藏日历）/ Ctrl+W（显示/隐藏已完成）（`qml/common/Main.qml`、`web/js/app.js`、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了单元测试、`tests/ui/ui_full_test.py` 和 `tests/ui/web_full_test.py` 的快捷键检查项、以及全量 pytest / 全量 QML 检查（只验证了这两个快捷键和启动检查）。
+- Windows 日期视图快捷键 Ctrl+Q（显示/隐藏日历）/ Ctrl+W（显示/隐藏已完成）（`qml/common/Main.qml`、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了单元测试、`tests/ui/ui_full_test.py` 的快捷键检查项、以及全量 pytest / 全量 QML 检查（只验证了这两个快捷键和启动检查）。
+- Web 端移除快捷键（`web/js/app.js`、`web/js/main-view.js`、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了 `tests/ui/web_full_test.py` 的更新（其中 Ctrl+A / Ctrl+D / Ctrl+T / Ctrl+M / Ctrl+E 检查现在会失败，且部分步骤用 Ctrl+T 打开垃圾箱需改为通过菜单/按钮），以及全量 pytest / 全量 QML 检查（只验证了 Web 端不再响应 Ctrl 快捷键、Esc 仍可关闭弹窗和返回）。
 

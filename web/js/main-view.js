@@ -60,7 +60,6 @@ export class MainView {
     this.root = root;
     this.callbacks = callbacks;
     this.calendar = null;
-    this.hoveredTodoId = null;
     this._drag = null;
     this._openSwipe = null;
     this._suppressClick = false;
@@ -178,14 +177,6 @@ export class MainView {
     if (!store.state || store.state.subList === "") return false;
     store.state.subList = "";
     store.emit({ kind: "sublist" });
-    return true;
-  }
-
-  editHovered() {
-    if (this.hoveredTodoId === null || !store.state) return false;
-    const todo = store.findTodo(this.hoveredTodoId);
-    if (!todo || todo.carried) return false;
-    this.callbacks.onOpenDetail(todo.id, {});
     return true;
   }
 
@@ -445,10 +436,6 @@ export class MainView {
     const hideWhenDone = viewKind === "day" && !store.state.showCompleted;
 
     const rowWrap = h("div", { class: "row-wrap", dataset: { todoId: String(todo.id) } });
-    rowWrap.addEventListener("pointerenter", () => { this.hoveredTodoId = todo.id; });
-    rowWrap.addEventListener("pointerleave", () => {
-      if (this.hoveredTodoId === todo.id) this.hoveredTodoId = null;
-    });
 
     const children = [];
     if (showTime || showDay) {
