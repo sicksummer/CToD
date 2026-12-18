@@ -1,11 +1,10 @@
 import { store } from "./store.js";
 import { t } from "./i18n.js";
 import {
-  h, clear, iconEl, formatLongDate, formatYMD, formatStamp,
+  h, clear, iconEl, formatYMD, formatStamp,
   addDaysIso, parseIsoDate, copyRich, firstDayOfWeek,
 } from "./util.js";
 import { Calendar } from "./calendar.js";
-import { lunarService } from "./lunar.js";
 import { renderNotes, plainText, notesToHtml, runsToJs, parseFormat } from "./notes.js";
 import { showImageViewer } from "./image-viewer.js";
 import { openDialog, confirmDialog, openPopover, showToast, openNoteLink } from "./dialog.js";
@@ -834,23 +833,11 @@ export class MainView {
 
   _renderDayHeader() {
     const state = store.state;
-    const selected = state.selectedDate;
-    const lunar = lunarService.get(selected);
-    this.dayLunarEl = h("div", { class: "day-lunar", text: lunar.full || "" });
-    if (!lunar.full) {
-      lunarService.ensureDay(selected).then(entry => {
-        if (!store.state || store.state.selectedDate !== selected || !this.dayLunarEl) return;
-        this.dayLunarEl.textContent = entry.full || "";
-      });
-    }
     const connected = state.connection !== "disconnected";
     const statusEl = h("div", { class: "day-status " + (connected ? "connected" : "disconnected") },
       h("span", { class: "day-status-dot" }),
       h("span", { class: "day-status-text", text: connected ? t("Connected") : t("Disconnected") }));
-    const titleRow = h("div", { class: "day-title-row" },
-      h("div", { class: "day-title", text: formatLongDate(selected) }),
-      this.dayLunarEl,
-      statusEl);
+    const titleRow = h("div", { class: "day-title-row" }, statusEl);
 
     const hiding = !state.showCompleted;
     const completedToggle = h("button", {

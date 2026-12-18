@@ -423,40 +423,17 @@ Page {
             Layout.topMargin: 10
             Layout.bottomMargin: 4
 
-            // The selected day (solar date), then the lunar date right after it; both on the left,
-            // with the buttons on the right.
-            Row {
+            // The selected day's solar and lunar text is no longer shown below the calendar;
+            // only the server connection status stays on the left, with the buttons on the right.
+            Item {
                 Layout.fillWidth: true
-                spacing: 8
+                implicitHeight: serverStatusRow.visible ? serverStatusRow.implicitHeight : 0
 
-                Label {
-                    id: dayTitle
-                    objectName: "dayTitle"
-                    text: dayCalendar.selectedDate.toLocaleDateString(Qt.locale(Qt.uiLanguage), Locale.LongFormat)
-                    font.bold: true
-                    color: "#8E8E93"
-                    elide: Text.ElideRight
-                    // As wide as the text needs, but never squeezing the lunar date or server
-                    // connection status next to it.
-                    width: Math.max(0, Math.min(implicitWidth, parent.width
-                                               - (dayLunar.visible ? dayLunar.implicitWidth + parent.spacing : 0)
-                                               - (serverStatusRow.visible ? serverStatusRow.implicitWidth + parent.spacing : 0)))
-                }
-                // Always in Chinese, whatever the app language.
-                Label {
-                    id: dayLunar
-                    objectName: "dayLunar"
-                    visible: text !== ""
-                    text: page.lunarCalendar ? page.lunarCalendar.fullText(dayCalendar.selectedDate.getFullYear(),
-                                                                           dayCalendar.selectedDate.getMonth() + 1,
-                                                                           dayCalendar.selectedDate.getDate()) : ""
-                    color: "#8E8E93"
-                    font.pixelSize: 13
-                }
                 Row {
                     id: serverStatusRow
                     objectName: "serverStatus"
                     visible: page.serverStatusText !== ""
+                    anchors.verticalCenter: parent.verticalCenter
                     spacing: 4
 
                     Rectangle {

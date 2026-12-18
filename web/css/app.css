@@ -459,27 +459,9 @@ input, textarea {
 
 .day-title-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   min-width: 0;
-}
-
-.day-title {
-  font-weight: 700;
-  color: var(--gray);
-  font-size: 16px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-  flex: 0 1 auto;
-}
-
-.day-lunar {
-  color: var(--gray);
-  font-size: 13px;
-  white-space: nowrap;
-  flex: 0 0 auto;
 }
 
 .day-status {
