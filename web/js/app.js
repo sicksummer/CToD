@@ -15,8 +15,7 @@ function preventPageZoom(event) {
 document.addEventListener("gesturestart", preventPageZoom, { passive: false });
 document.addEventListener("gesturechange", preventPageZoom, { passive: false });
 
-const SWIPE_BACK_ZONE_WIDTH = 72;
-const SWIPE_BACK_ZONE_HEIGHT = 140;
+const SWIPE_BACK_EDGE_WIDTH = 72;
 const SWIPE_BACK_THRESHOLD = 60;
 let swipeBack = null;
 
@@ -26,8 +25,7 @@ function onSwipeBackStart(event) {
     return;
   }
   const touch = event.touches[0];
-  if (touch.clientX > SWIPE_BACK_ZONE_WIDTH
-      || touch.clientY < window.innerHeight - SWIPE_BACK_ZONE_HEIGHT
+  if (touch.clientX > SWIPE_BACK_EDGE_WIDTH
       || (event.target instanceof Element && event.target.closest(".row-wrap.swipe-open"))) {
     swipeBack = null;
     return;
