@@ -8,9 +8,14 @@ export class ApiError extends Error {
 }
 
 let unauthorizedHandler = null;
+let connectionHandler = null;
 
 export function setUnauthorizedHandler(fn) {
   unauthorizedHandler = fn;
+}
+
+export function setConnectionHandler(fn) {
+  connectionHandler = fn;
 }
 
 async function request(method, path, { body, headers = {}, raw = null, auth = true } = {}) {
@@ -30,8 +35,10 @@ async function request(method, path, { body, headers = {}, raw = null, auth = tr
       cache: "no-store",
     });
   } catch (err) {
+    if (connectionHandler) connectionHandler(false);
     throw new ApiError(0, "network_error", err && err.message ? err.message : "network error");
   }
+  if (connectionHandler) connectionHandler(true);
   const text = await response.text();
   let data = null;
   if (text) {

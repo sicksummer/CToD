@@ -482,6 +482,30 @@ input, textarea {
   flex: 0 0 auto;
 }
 
+.day-status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.day-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.day-status.connected {
+  color: #34C759;
+}
+
+.day-status.disconnected {
+  color: #FF3B30;
+}
+
 .icon-button {
   position: relative;
   width: 36px;

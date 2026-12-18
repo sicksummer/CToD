@@ -1,5 +1,6 @@
 import {
   apiGet, apiPost, apiPut, apiPatch, apiDelete, apiLogin, apiLogout, uploadImage,
+  setConnectionHandler,
 } from "./api.js";
 
 const SERVER_TIME_FORMAT = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)$/;
@@ -21,6 +22,13 @@ export class Store {
     this.clockBase = null;
     this.refreshing = null;
     this.listening = false;
+    setConnectionHandler(connected => this._setConnection(connected ? "connected" : "disconnected"));
+  }
+
+  _setConnection(status) {
+    if (!this.state || this.state.connection === status) return;
+    this.state.connection = status;
+    this.emit({ kind: "connection" });
   }
 
   subscribe(fn) {
@@ -76,6 +84,7 @@ export class Store {
       trash: data.trash || [],
       patterns: data.patterns || [],
       revision: data.revision || 0,
+      connection: "connected",
       today: data.today,
       serverNow: data.serverNow,
       amapEnabled: Boolean(data.amapEnabled),

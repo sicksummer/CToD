@@ -31,7 +31,11 @@
     "Search": "Search",
     "Search title and notes": "Search title and notes",
     "Type to search": "Type to search",
-    "No matching events": "No matching events"
+    "No matching events": "No matching events",
+    "Connecting…": "Connecting…",
+    "Syncing…": "Syncing…",
+    "Connected": "Connected",
+    "Disconnected": "Disconnected"
   },
   "zh_CN": {
     "Sign in with the account created by the administrator": "使用管理员创建的账号登录",
@@ -65,6 +69,10 @@
     "Search": "搜索",
     "Search title and notes": "搜索标题和备注",
     "Type to search": "输入关键字搜索",
-    "No matching events": "没有匹配的事件"
+    "No matching events": "没有匹配的事件",
+    "Connecting…": "正在连接…",
+    "Syncing…": "正在同步…",
+    "Connected": "已连接",
+    "Disconnected": "未连接"
   }
 }

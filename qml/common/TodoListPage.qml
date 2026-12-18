@@ -30,6 +30,43 @@ Page {
     property var notesEditor: null
     // Login and automatic sync with a CToD server account (SyncService); null without it.
     property var syncService: null
+    // Server connection shown after the lunar date in the selected day's header.
+    readonly property string serverStatus: {
+        const s = page.syncService
+        if (!s)
+            return ""
+        if (s.connecting)
+            return "connecting"
+        if (!s.loggedIn)
+            return "disconnected"
+        if (s.syncing)
+            return "syncing"
+        if (s.lastError === "network" || s.lastError === "server_error" || s.lastError === "unauthorized")
+            return "disconnected"
+        return "connected"
+    }
+    readonly property string serverStatusText: {
+        if (page.serverStatus === "connecting")
+            return qsTr("Connecting…")
+        if (page.serverStatus === "syncing")
+            return qsTr("Syncing…")
+        if (page.serverStatus === "connected")
+            return qsTr("Connected")
+        if (page.serverStatus === "disconnected")
+            return qsTr("Disconnected")
+        return ""
+    }
+    readonly property color serverStatusColor: {
+        if (page.serverStatus === "connected")
+            return "#34C759"
+        if (page.serverStatus === "syncing")
+            return "#007AFF"
+        if (page.serverStatus === "connecting")
+            return "#FF9500"
+        if (page.syncService && page.syncService.lastError !== "")
+            return "#FF3B30"
+        return "#8E8E93"
+    }
     // Chinese lunar dates in the date view (LunarCalendar); optional.
     property var lunarCalendar: null
     // "address" / "diary": the address or diary list is shown instead of the date view.
@@ -399,9 +436,11 @@ Page {
                     font.bold: true
                     color: "#8E8E93"
                     elide: Text.ElideRight
-                    // As wide as the text needs, but never squeezing the lunar date next to it.
+                    // As wide as the text needs, but never squeezing the lunar date or server
+                    // connection status next to it.
                     width: Math.max(0, Math.min(implicitWidth, parent.width
-                                               - (dayLunar.visible ? dayLunar.implicitWidth + parent.spacing : 0)))
+                                               - (dayLunar.visible ? dayLunar.implicitWidth + parent.spacing : 0)
+                                               - (serverStatusRow.visible ? serverStatusRow.implicitWidth + parent.spacing : 0)))
                 }
                 // Always in Chinese, whatever the app language.
                 Label {
@@ -413,6 +452,26 @@ Page {
                                                                            dayCalendar.selectedDate.getDate()) : ""
                     color: "#8E8E93"
                     font.pixelSize: 13
+                }
+                Row {
+                    id: serverStatusRow
+                    objectName: "serverStatus"
+                    visible: page.serverStatusText !== ""
+                    spacing: 4
+
+                    Rectangle {
+                        width: 6
+                        height: 6
+                        radius: 3
+                        color: page.serverStatusColor
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Label {
+                        objectName: "serverStatusText"
+                        text: page.serverStatusText
+                        color: page.serverStatusColor
+                        font.pixelSize: 12
+                    }
                 }
             }
             // Hides the day's completed todos (and shows them again): white on blue while hidden.

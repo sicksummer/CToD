@@ -840,9 +840,14 @@ export class MainView {
         this.dayLunarEl.textContent = entry.full || "";
       });
     }
+    const connected = state.connection !== "disconnected";
+    const statusEl = h("div", { class: "day-status " + (connected ? "connected" : "disconnected") },
+      h("span", { class: "day-status-dot" }),
+      h("span", { class: "day-status-text", text: connected ? t("Connected") : t("Disconnected") }));
     const titleRow = h("div", { class: "day-title-row" },
       h("div", { class: "day-title", text: formatLongDate(selected) }),
-      this.dayLunarEl);
+      this.dayLunarEl,
+      statusEl);
 
     const hiding = !state.showCompleted;
     const completedToggle = h("button", {
