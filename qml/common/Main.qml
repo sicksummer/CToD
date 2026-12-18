@@ -175,6 +175,9 @@ ApplicationWindow {
     // the trash. Off while a todo is open (its text fields keep Ctrl+A, and its edits are not left
     // behind).
     readonly property bool viewShortcutsEnabled: (stack.currentItem as TodoDetailPage) === null
+    // Ctrl+Q / Ctrl+W toggle the date view's calendar and completed todos (only on the date view).
+    readonly property bool dateViewShortcutsEnabled: root.viewShortcutsEnabled && stack.depth === 1
+                                                      && listPage.subList === ""
     Shortcut {
         objectName: "mainViewShortcut"
         sequence: "Ctrl+M"
@@ -206,6 +209,20 @@ ApplicationWindow {
         sequence: "Ctrl+T"
         enabled: root.viewShortcutsEnabled
         onActivated: root.showView("trash")
+    }
+    // Ctrl+Q / Ctrl+W: show or hide the calendar / the day's completed todos, like the buttons
+    // next to the day title.
+    Shortcut {
+        objectName: "calendarShortcut"
+        sequence: "Ctrl+Q"
+        enabled: root.dateViewShortcutsEnabled
+        onActivated: listPage.toggleCalendar()
+    }
+    Shortcut {
+        objectName: "completedShortcut"
+        sequence: "Ctrl+W"
+        enabled: root.dateViewShortcutsEnabled
+        onActivated: listPage.toggleCompleted()
     }
 
     StackView {

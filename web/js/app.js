@@ -151,7 +151,7 @@ document.addEventListener("keydown", event => {
   const mod = event.ctrlKey || event.metaKey;
   if (!mod || event.altKey) return;
   const key = event.key.toLowerCase();
-  if (!["m", "a", "d", "t", "e"].includes(key)) return;
+  if (!["m", "a", "d", "t", "e", "q", "w"].includes(key)) return;
   if (hasBlockingOverlay()) return;
   const target = event.target;
   if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
@@ -172,6 +172,13 @@ document.addEventListener("keydown", event => {
   } else if (key === "e") {
     if (!trashView() && mainView && mainView.editHovered()) {
       event.preventDefault();
+    }
+  } else if (key === "q" || key === "w") {
+    if (!trashView() && store.state.subList === "") {
+      event.preventDefault();
+      const setting = key === "q" ? "calendarShown" : "showCompleted";
+      store.setViewSetting(setting, !store.state[setting])
+        .catch(err => showToast(err.detail || err.code));
     }
   }
 }, true);
