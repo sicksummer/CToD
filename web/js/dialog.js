@@ -285,6 +285,7 @@ export function openPatternPopover(anchor, patterns, handlers = {}) {
         press = null;
       }
     };
+    row.addEventListener("mousedown", event => event.preventDefault());
     row.addEventListener("pointerdown", event => {
       if (event.pointerType === "mouse" && event.button !== 0) return;
       held = false;
@@ -318,6 +319,7 @@ export function openPatternPopover(anchor, patterns, handlers = {}) {
   const add = h("button", {
     type: "button", class: "popover-item pattern-add", text: t("Add"),
   });
+  add.addEventListener("mousedown", event => event.preventDefault());
   add.addEventListener("click", event => {
     event.stopPropagation();
     close();

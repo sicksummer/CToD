@@ -292,7 +292,22 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     type: "text", class: "title-input", placeholder: t("Title"), value: "",
     autocomplete: "off", spellcheck: false,
   });
-  const titleCard = h("div", { class: "card" }, titleInput);
+  const titleNumbersButton = h("button", {
+    type: "button", class: "notes-tool-button", title: t("Insert a number"),
+    text: "1\uFE0F\u20E3",
+  });
+  const titleIconsButton = h("button", {
+    type: "button", class: "notes-tool-button", title: t("Insert an icon"),
+    text: "📌",
+  });
+  const titlePatternButton = h("button", {
+    type: "button", class: "notes-tool-button pattern-tool-button", title: t("Patterns"),
+  }, iconEl("pattern", 22, "#3C3C43"));
+  const titleToolbar = h("div", { class: "notes-toolbar title-toolbar" },
+    titleNumbersButton, titleIconsButton, titlePatternButton,
+    h("div", { class: "toolbar-spacer" }));
+  const titleSeparator = h("div", { class: "separator title-separator" });
+  const titleCard = h("div", { class: "card title-card" }, titleInput, titleSeparator, titleToolbar);
 
   const typeDiaryRow = makeToggleRow("Diary Event Type", on => setPlain(on, "diary"));
   const typeAddressRow = makeToggleRow("Address Event Type", on => setPlain(on, "address"));
@@ -574,14 +589,31 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
   }
 
   function updateToolbarState() {
+    for (const btn of [titleNumbersButton, titleIconsButton, titlePatternButton]) {
+      btn.disabled = state.readOnly;
+    }
     if (!editor) return;
     linkButton.disabled = state.readOnly;
     patternButton.disabled = state.readOnly;
   }
 
+  function insertTitleText(text) {
+    if (state.readOnly || !text) return;
+    const value = String(text).replace(/\r\n|\r|\n/g, " ");
+    const focused = document.activeElement === titleInput;
+    const start = focused ? titleInput.selectionStart : titleInput.value.length;
+    const end = focused ? titleInput.selectionEnd : titleInput.value.length;
+    titleInput.setRangeText(value, start, end, "end");
+    titleInput.focus();
+    state.titleText = titleInput.value;
+    updateSaveButton();
+  }
+
   function syncAll() {
     titleInput.value = titleInput.value === state.titleText ? titleInput.value : state.titleText;
     titleInput.disabled = state.readOnly;
+    titleToolbar.style.display = state.readOnly ? "none" : "";
+    titleSeparator.style.display = state.readOnly ? "none" : "";
     lockedHint.style.display = state.readOnly ? "" : "none";
 
     // Type card
@@ -862,9 +894,26 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     notesAreaHost.appendChild(staticNotes);
   }
 
-  for (const btn of [linkButton, numbersButton, iconsButton, patternButton]) {
+  for (const btn of [linkButton, numbersButton, iconsButton, patternButton,
+    titleNumbersButton, titleIconsButton, titlePatternButton]) {
     btn.addEventListener("mousedown", event => event.preventDefault());
   }
+  titleNumbersButton.addEventListener("click", () => {
+    if (state.readOnly) return;
+    openEmojiPopover(titleNumbersButton, NUMBER_EMOJIS, 5, text => insertTitleText(text));
+  });
+  titleIconsButton.addEventListener("click", () => {
+    if (state.readOnly) return;
+    openEmojiPopover(titleIconsButton, ICON_EMOJIS, 8, text => insertTitleText(text));
+  });
+  titlePatternButton.addEventListener("click", () => {
+    if (state.readOnly) return;
+    openPatternPopover(titlePatternButton, store.state.patterns || [], {
+      onPick: text => insertTitleText(text),
+      onAdd: () => openPatternDialog(),
+      onEdit: (index, text) => openPatternDialog(index, text),
+    });
+  });
   numbersButton.addEventListener("click", () => {
     if (!editor || state.readOnly) return;
     openEmojiPopover(numbersButton, NUMBER_EMOJIS, 5, text => {

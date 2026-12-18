@@ -236,6 +236,21 @@ Page {
         linkDialog.openFor()
     }
 
+    // Types text (a number, icon or fixed text) at the title cursor, replacing the selection.
+    // A title is one line, so line breaks in a fixed text are inserted as spaces.
+    function insertTitleText(text) {
+        const value = String(text).replace(/\r\n|\r|\n/g, " ")
+        const focused = titleField.activeFocus
+        const start = focused ? titleField.selectionStart : titleField.length
+        const end = focused ? titleField.selectionEnd : titleField.length
+        if (end > start)
+            titleField.remove(start, end)
+        titleField.insert(start, value)
+        page.titleText = titleField.text
+        titleField.forceActiveFocus()
+        titleField.cursorPosition = start + value.length
+    }
+
     // Types text (a number or an icon emoji) at the notes cursor, replacing the selection.
     function insertNotesText(text) {
         const start = notesArea.selectionStart
@@ -540,6 +555,7 @@ Page {
     component PatternPopup: QQC.Popup {
         id: patternPopup
         property var patterns: []
+        property string itemPrefix: "pattern"
         signal picked(string text)
         signal addRequested()
         signal editRequested(int index, string text)
@@ -557,7 +573,7 @@ Page {
             spacing: 2
 
             Label {
-                objectName: "patternEmptyLabel"
+                objectName: patternPopup.itemPrefix + "EmptyLabel"
                 visible: patternPopup.patterns.length === 0
                 text: qsTr("No patterns")
                 color: "#8E8E93"
@@ -568,7 +584,7 @@ Page {
             }
             ListView {
                 id: patternList
-                objectName: "patternList"
+                objectName: patternPopup.itemPrefix + "List"
                 visible: patternPopup.patterns.length > 0
                 width: parent.width
                 height: Math.min(contentHeight, 240)
@@ -581,7 +597,7 @@ Page {
                     id: patternRow
                     required property int index
                     required property string modelData
-                    objectName: "patternItem_" + index
+                    objectName: patternPopup.itemPrefix + "Item_" + patternRow.index
                     width: ListView.view.width
                     height: 40
                     radius: 6
@@ -623,7 +639,7 @@ Page {
                 color: "#E5E5EA"
             }
             NotesToolButton {
-                objectName: "patternAddButton"
+                objectName: patternPopup.itemPrefix + "AddButton"
                 width: parent.width
                 implicitWidth: width
                 implicitHeight: 36
@@ -823,6 +839,109 @@ Page {
                             font: titleField.font
                             color: "#C7C7CC"
                             visible: titleField.text.length === 0
+                        }
+                    }
+
+                    Separator {
+                        visible: !page.readOnly
+                    }
+
+                    RowLayout {
+                        id: titleToolbar
+                        objectName: "titleToolbar"
+                        visible: !page.readOnly
+                        spacing: 2
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 8
+                        Layout.rightMargin: 8
+                        Layout.topMargin: 4
+                        Layout.bottomMargin: 4
+
+                        NotesToolButton {
+                            id: titleNumbersButton
+                            objectName: "titleNumbersButton"
+                            tip: qsTr("Insert a number")
+                            checked: titleNumbersPopup.opened
+                            onClicked: titleNumbersPopup.opened ? titleNumbersPopup.close() : titleNumbersPopup.open()
+
+                            contentItem: Label {
+                                text: "1\uFE0F\u20E3"
+                                font.pixelSize: 18
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+
+                            EmojiPopup {
+                                id: titleNumbersPopup
+                                objectName: "titleNumbersPopup"
+                                namePrefix: "titleNumber_"
+                                columns: 5
+                                emojis: ["0\uFE0F\u20E3", "1\uFE0F\u20E3", "2\uFE0F\u20E3", "3\uFE0F\u20E3",
+                                         "4\uFE0F\u20E3", "5\uFE0F\u20E3", "6\uFE0F\u20E3", "7\uFE0F\u20E3",
+                                         "8\uFE0F\u20E3", "9\uFE0F\u20E3"]
+                                y: titleNumbersButton.height + 4
+                                onPicked: function(text) { page.insertTitleText(text) }
+                            }
+                        }
+
+                        NotesToolButton {
+                            id: titleIconsButton
+                            objectName: "titleIconsButton"
+                            tip: qsTr("Insert an icon")
+                            checked: titleIconsPopup.opened
+                            onClicked: titleIconsPopup.opened ? titleIconsPopup.close() : titleIconsPopup.open()
+
+                            contentItem: Label {
+                                text: "📌"
+                                font.pixelSize: 18
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+
+                            EmojiPopup {
+                                id: titleIconsPopup
+                                objectName: "titleIconsPopup"
+                                namePrefix: "titleIcon_"
+                                columns: 8
+                                emojis: ["📌", "✅", "🆚", "❌", "❗", "❓", "❎", "🔁",
+                                         "⏸️", "⭕", "🆕", "🔴", "🟢", "🟡", "⚫", "🕐"]
+                                y: titleIconsButton.height + 4
+                                onPicked: function(text) { page.insertTitleText(text) }
+                            }
+                        }
+
+                        NotesToolButton {
+                            id: titlePatternButton
+                            objectName: "titlePatternButton"
+                            tip: qsTr("Patterns")
+                            enabled: !page.readOnly
+                            checked: titlePatternPopup.opened
+                            onClicked: titlePatternPopup.opened ? titlePatternPopup.close() : titlePatternPopup.open()
+
+                            contentItem: Item {
+                                Icon {
+                                    anchors.centerIn: parent
+                                    name: "pattern"
+                                    size: 22
+                                    color: "#3C3C43"
+                                }
+                            }
+
+                            PatternPopup {
+                                id: titlePatternPopup
+                                objectName: "titlePatternPopup"
+                                itemPrefix: "titlePattern"
+                                patterns: page.patternStore ? page.patternStore.patterns : []
+                                x: -Math.max(0, titlePatternButton.mapToItem(page, 0, 0).x - 12)
+                                y: titlePatternButton.height + 4
+                                onPicked: function(text) { page.insertTitleText(text) }
+                                onAddRequested: patternDialog.openAdd()
+                                onEditRequested: function(index, text) { patternDialog.openEdit(index) }
+                            }
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
                         }
                     }
                 }

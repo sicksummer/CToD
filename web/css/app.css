@@ -958,6 +958,14 @@ input, textarea {
   color: var(--light-gray);
 }
 
+.title-card .separator {
+  margin: 0 16px;
+}
+
+.title-card .notes-toolbar {
+  padding: 4px 8px 6px;
+}
+
 .type-card {
   margin-top: 18px;
 }
