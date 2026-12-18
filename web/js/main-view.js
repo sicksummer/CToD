@@ -10,6 +10,7 @@ import { renderNotes, plainText, notesToHtml, runsToJs, parseFormat } from "./no
 import { showImageViewer } from "./image-viewer.js";
 import { openDialog, confirmDialog, openPopover, showToast, openNoteLink } from "./dialog.js";
 import { openAmapUrl } from "./maplink.js";
+import { openSearchView } from "./search-view.js";
 
 function diaryTime(todo) {
   const created = todo.createdAt || "";
@@ -188,6 +189,9 @@ export class MainView {
         { text: t("Diary list"), onClick: () => { store.state.subList = "diary"; store.emit({ kind: "sublist" }); } },
         { text: t("Trash"), onClick: () => this.callbacks.onOpenTrash() },
         { text: t("AMap key…"), onClick: () => this.openAmapDialog() },
+        { text: t("Search…"), onClick: () => openSearchView({
+          onOpenDetail: todoId => this.callbacks.onOpenDetail(todoId, {}),
+        }) },
         { text: t("About"), onClick: () => this.openAboutDialog() },
         { separator: true },
         { text: t("Log out"), danger: true, onClick: () => this.callbacks.onLogout() },

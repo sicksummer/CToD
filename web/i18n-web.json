@@ -26,7 +26,12 @@
     "Edit pattern": "Edit pattern",
     "Fixed text": "Fixed text",
     "No patterns": "No patterns",
-    "Delete": "Delete"
+    "Delete": "Delete",
+    "Search…": "Search…",
+    "Search": "Search",
+    "Search title and notes": "Search title and notes",
+    "Type to search": "Type to search",
+    "No matching events": "No matching events"
   },
   "zh_CN": {
     "Sign in with the account created by the administrator": "使用管理员创建的账号登录",
@@ -55,6 +60,11 @@
     "Edit pattern": "编辑固定文字",
     "Fixed text": "固定文字",
     "No patterns": "没有固定文字",
-    "Delete": "删除"
+    "Delete": "删除",
+    "Search…": "搜索…",
+    "Search": "搜索",
+    "Search title and notes": "搜索标题和备注",
+    "Type to search": "输入关键字搜索",
+    "No matching events": "没有匹配的事件"
   }
 }

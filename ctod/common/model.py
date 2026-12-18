@@ -26,6 +26,7 @@ from .notes import (
     drop_markers,
     segments,
 )
+from .search import make_snippet, matches, normalize_query
 from .storage import REPEAT_LIMITS, Todo, TodoRepository
 
 # Keys used by QML for a todo's editable fields (see get()/save()).
@@ -243,6 +244,24 @@ class TodoListModel(QAbstractListModel):
                 total += 1
                 done += 1 if item.done else 0
         return {"total": total, "done": done}
+
+    @Slot(str, result="QVariantList")
+    def search(self, query):
+        """Todos whose title or notes contain `query` (case-insensitive), in list order."""
+        if not normalize_query(query):
+            return []
+        results = []
+        for item in self._items:
+            if not matches(query, item.title, item.notes):
+                continue
+            results.append({
+                "todoId": item.id,
+                "title": item.title,
+                "notesSnippet": make_snippet(item.notes, query),
+                "dueDate": item.due_date or "",
+                "done": bool(item.done),
+            })
+        return results
 
     def _get_due_days(self) -> Dict[str, bool]:
         """"YYYY-MM-DD" of every day with todos -> whether all of that day's todos are done.

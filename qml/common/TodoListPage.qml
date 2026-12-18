@@ -241,6 +241,11 @@ Page {
                     onTriggered: loginDialog.openDialog()
                 }
                 MenuItem {
+                    objectName: "searchItem"
+                    text: qsTr("Search…")
+                    onTriggered: searchDialog.openDialog()
+                }
+                MenuItem {
                     objectName: "aboutItem"
                     text: qsTr("About")
                     onTriggered: aboutDialog.openDialog()
@@ -640,6 +645,128 @@ Page {
         id: loginDialog
         objectName: "loginDialog"
         syncService: page.syncService
+    }
+
+    // Search titles and notes; matching events are listed below the input.
+    Dialog {
+        id: searchDialog
+        objectName: "searchDialog"
+        property string query: ""
+        readonly property var searchResults: {
+            page.todoModel.revision
+            return page.todoModel.search(searchDialog.query)
+        }
+        anchors.centerIn: parent
+        width: Math.max(280, Math.min(page.width - 32, 420))
+        height: Math.min(page.height - 100, 560)
+        modal: true
+        title: qsTr("Search")
+        onOpened: searchField.forceActiveFocus()
+
+        function openDialog() {
+            query = ""
+            searchField.text = ""
+            open()
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 8
+
+            TextField {
+                id: searchField
+                objectName: "searchField"
+                placeholderText: qsTr("Search title and notes")
+                selectByMouse: true
+                Layout.fillWidth: true
+                onTextChanged: searchDialog.query = text
+            }
+            Label {
+                objectName: "searchHint"
+                visible: searchDialog.query.trim() === ""
+                text: qsTr("Type to search")
+                color: "#8E8E93"
+                font.pixelSize: 13
+                Layout.fillWidth: true
+            }
+            Label {
+                objectName: "searchEmpty"
+                visible: searchDialog.query.trim() !== "" && searchDialog.searchResults.length === 0
+                text: qsTr("No matching events")
+                color: "#8E8E93"
+                font.pixelSize: 13
+                Layout.fillWidth: true
+            }
+            ListView {
+                id: searchResultsList
+                objectName: "searchResultsList"
+                visible: searchDialog.searchResults.length > 0
+                model: searchDialog.searchResults
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                spacing: 2
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+
+                delegate: Rectangle {
+                    id: searchResultRow
+                    required property int index
+                    required property var modelData
+                    objectName: "searchResult_" + searchResultRow.index
+                    width: ListView.view.width
+                    height: searchResultColumn.implicitHeight + 20
+                    radius: 8
+                    color: searchResultMouse.pressed ? "#E5E5EA" : "transparent"
+
+                    ColumnLayout {
+                        id: searchResultColumn
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 2
+
+                        Label {
+                            objectName: "searchResultTitle_" + searchResultRow.index
+                            text: searchResultRow.modelData.title
+                            font.pixelSize: 16
+                            font.bold: true
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                        }
+                        Label {
+                            objectName: "searchResultNotes_" + searchResultRow.index
+                            visible: text !== ""
+                            text: searchResultRow.modelData.notesSnippet
+                            color: "#8E8E93"
+                            font.pixelSize: 13
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                    }
+                    MouseArea {
+                        id: searchResultMouse
+                        anchors.fill: parent
+                        onClicked: {
+                            searchDialog.close()
+                            page.openRequested(searchResultRow.modelData.todoId)
+                        }
+                    }
+                }
+            }
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                objectName: "searchCloseButton"
+                text: qsTr("Close")
+                flat: true
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+        }
     }
 
     // About: version and author. Tapping the version 5 times in a row turns on test mode (see
