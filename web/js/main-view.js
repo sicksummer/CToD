@@ -82,11 +82,6 @@ export class MainView {
         this._closeSwipe();
       }
     }, true);
-    this._onGesture = event => {
-      if (store.state && store.state.subList) event.preventDefault();
-    };
-    document.addEventListener("gesturestart", this._onGesture, { passive: false });
-    document.addEventListener("gesturechange", this._onGesture, { passive: false });
   }
 
   _build() {
@@ -919,8 +914,6 @@ export class MainView {
 
   destroy() {
     window.removeEventListener("resize", this._onResize);
-    document.removeEventListener("gesturestart", this._onGesture);
-    document.removeEventListener("gesturechange", this._onGesture);
     if (this.calendar) this.calendar.destroy();
     this.root.remove();
   }

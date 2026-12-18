@@ -9,6 +9,12 @@ import { openTrashView } from "./trash-view.js";
 
 const appRoot = document.getElementById("app");
 
+function preventPageZoom(event) {
+  event.preventDefault();
+}
+document.addEventListener("gesturestart", preventPageZoom, { passive: false });
+document.addEventListener("gesturechange", preventPageZoom, { passive: false });
+
 let mainView = null;
 let activeTrash = null;
 let loginView = null;
