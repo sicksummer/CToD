@@ -1,7 +1,7 @@
 """Reusable fixed texts ("patterns") for the notes editor."""
 
 import json
-from typing import List
+from typing import List, Tuple
 
 from PySide6.QtCore import Property, QObject, QSettings, Signal, Slot
 
@@ -21,13 +21,39 @@ def normalize_pattern(text: str) -> str:
     return text
 
 
+def dedupe_patterns(patterns: List[str]) -> List[str]:
+    """Keep the first occurrence of each pattern, in order."""
+    seen = set()
+    result: List[str] = []
+    for item in patterns:
+        if item not in seen:
+            seen.add(item)
+            result.append(item)
+    return result
+
+
 def normalize_patterns(patterns) -> List[str]:
     if not isinstance(patterns, (list, tuple)):
         raise ValueError("patterns must be a list")
-    result = [normalize_pattern(item) for item in patterns]
+    result = dedupe_patterns([normalize_pattern(item) for item in patterns])
     if len(result) > MAX_PATTERNS:
         raise ValueError("too many patterns")
     return result
+
+
+def merge_synced_patterns(local, server, base) -> Tuple[List[str], bool]:
+    """Three-way merge of local and account patterns; returns (patterns, needs_upload)."""
+    local_patterns = normalize_patterns(local)
+    server_patterns = normalize_patterns(server)
+    base_patterns = normalize_patterns(base)
+    if local_patterns == base_patterns:
+        return server_patterns, False
+    if server_patterns == base_patterns:
+        return local_patterns, local_patterns != server_patterns
+    merged = dedupe_patterns(local_patterns + server_patterns)
+    if len(merged) > MAX_PATTERNS:
+        raise ValueError("too many patterns")
+    return merged, merged != server_patterns
 
 
 def load_patterns(settings: QSettings) -> List[str]:
@@ -46,9 +72,7 @@ def load_patterns(settings: QSettings) -> List[str]:
             result.append(normalize_pattern(item))
         except ValueError:
             continue
-        if len(result) >= MAX_PATTERNS:
-            break
-    return result
+    return dedupe_patterns(result)[:MAX_PATTERNS]
 
 
 def save_patterns(settings: QSettings, patterns: List[str]) -> None:
@@ -72,9 +96,16 @@ class PatternStore(QObject):
     patterns = Property("QVariantList", _get_patterns, notify=changed)
 
     def _save(self, patterns: List[str]) -> None:
-        self._patterns = normalize_patterns(patterns)
+        normalized = normalize_patterns(patterns)
+        if normalized == self._patterns:
+            return
+        self._patterns = normalized
         save_patterns(self._settings, self._patterns)
         self.changed.emit()
+
+    def replace_patterns(self, patterns) -> None:
+        """Replace the list with one from the account sync (deduplicated, no change signal when equal)."""
+        self._save(patterns)
 
     @Slot(str, result=bool)
     def addPattern(self, text: str) -> bool:

@@ -356,7 +356,8 @@ class WebApp:
                     patterns = self.accounts.set_patterns(user["id"], data.get("patterns"))
                 except ValueError as exc:
                     raise ApiError(400, "invalid_patterns", str(exc))
-                return json_response({"patterns": patterns})
+                ctx.touch()
+                return json_response({"patterns": patterns, "revision": ctx.revision})
             raise ApiError(405, "method_not_allowed")
         if path == "/api/v1/images" and method == "POST":
             return self._upload_image(req, ctx)

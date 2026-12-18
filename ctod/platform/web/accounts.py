@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from ctod.common.patterns import normalize_patterns
+from ctod.common.patterns import dedupe_patterns, normalize_patterns
 
 PBKDF2_ITERATIONS = 200_000
 SESSION_TTL_SECONDS = 30 * 24 * 3600
@@ -323,7 +323,7 @@ class Accounts:
                 "SELECT text FROM note_patterns WHERE user_id = ? ORDER BY position",
                 (user_id,),
             ).fetchall()
-        return [row["text"] for row in rows]
+        return dedupe_patterns([row["text"] for row in rows])
 
     def set_patterns(self, user_id: int, patterns) -> List[str]:
         cleaned = normalize_patterns(patterns)

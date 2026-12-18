@@ -142,14 +142,18 @@ export class Store {
     if (!this.state) return;
     if (this.refreshing) return this.refreshing;
     this.refreshing = (async () => {
-      const [todosData, trashData] = await Promise.all([
+      const [todosData, trashData, patternsData] = await Promise.all([
         apiGet("/api/v1/todos"),
         apiGet("/api/v1/trash"),
+        apiGet("/api/v1/patterns"),
       ]);
       if (!this.state) return;
       this.state.todos = todosData.todos || [];
       this.state.revision = todosData.revision;
       this.state.trash = trashData.trash || [];
+      if (patternsData && Array.isArray(patternsData.patterns)) {
+        this.state.patterns = patternsData.patterns;
+      }
       if (typeof todosData.amapEnabled === "boolean") this.state.amapEnabled = todosData.amapEnabled;
       if (todosData.today) this.state.today = todosData.today;
       this.syncClock(todosData.serverNow, todosData.today);
@@ -245,6 +249,7 @@ export class Store {
   async setPatterns(patterns) {
     const data = await apiPut("/api/v1/patterns", { patterns });
     this.state.patterns = data.patterns || [];
+    if (typeof data.revision === "number") this.state.revision = data.revision;
     this.emit({ kind: "patterns" });
     return this.state.patterns;
   }

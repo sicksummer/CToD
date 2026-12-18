@@ -20,6 +20,7 @@ from PySide6.QtCore import (
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
 from .model import TodoListModel
+from .patterns import dedupe_patterns, merge_synced_patterns, normalize_patterns
 from .storage import TodoRepository
 from .sync_merge import image_kind, referenced_images, row_hash
 
@@ -64,7 +65,7 @@ class SyncService(QObject):
     syncFinished = Signal(bool)
 
     def __init__(self, repo: TodoRepository, model: TodoListModel, data_dir: Path,
-                 settings: QSettings, parent=None):
+                 settings: QSettings, parent=None, pattern_store=None):
         super().__init__(parent)
         self._repo = repo
         self._model = model
@@ -72,6 +73,7 @@ class SyncService(QObject):
         self._images_dir = self._data_dir / "images"
         self._baseline_path = self._data_dir / "sync_baseline.json"
         self._settings = settings
+        self._patterns = pattern_store
         self._network = QNetworkAccessManager(self)
         self._host = str(settings.value(HOST_SETTING, "") or "")
         saved_port = str(settings.value(PORT_SETTING, "") or "")
@@ -100,6 +102,8 @@ class SyncService(QObject):
         for signal in (model.rowsInserted, model.rowsRemoved, model.rowsMoved,
                        model.dataChanged, model.modelReset):
             signal.connect(self._schedule_sync)
+        if pattern_store is not None:
+            pattern_store.changed.connect(self._schedule_sync)
         # Resume the session saved before the last exit (the token is kept until logging out).
         QTimer.singleShot(0, self, self._resume)
 
@@ -358,8 +362,89 @@ class SyncService(QObject):
             return
         self._applying = False
         self._save_baseline(rows)
+        if self._patterns is not None:
+            self._sync_patterns(rows)
+        else:
+            self._finish_sync_ok()
+
+    def _finish_sync_ok(self) -> None:
         self._last_sync = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self._finish_sync(True, "")
+
+    def _sync_patterns(self, rows: List[dict]) -> None:
+        if not self._logged_in or self._patterns is None:
+            return
+        self._request("GET", "/api/v1/patterns",
+                      handler=lambda s, d, e: self._on_patterns_reply(rows, s, d, e))
+
+    def _on_patterns_reply(self, rows: List[dict], status: int,
+                           data: bytes, error: str) -> None:
+        if not self._logged_in:
+            return
+        if error or status == 0:
+            self._finish_sync(False, "network")
+            return
+        if status == 401:
+            self._clear_session("unauthorized")
+            self._finish_sync(False, "unauthorized")
+            return
+        if status != 200:
+            self._finish_sync(False, "server_error")
+            return
+        payload = self._json(data) or {}
+        server = payload.get("patterns")
+        if not isinstance(server, list):
+            self._finish_sync(False, "server_error")
+            return
+        try:
+            local = list(self._patterns.property("patterns") or [])
+            merged, upload = merge_synced_patterns(
+                local, server, self._load_pattern_baseline())
+        except ValueError:
+            self._finish_sync(False, "server_error")
+            return
+        if upload:
+            self._request("PUT", "/api/v1/patterns", body={"patterns": merged},
+                          handler=lambda s, d, e: self._on_patterns_put_reply(
+                              rows, merged, s, d, e))
+            return
+        self._apply_patterns(rows, merged)
+
+    def _on_patterns_put_reply(self, rows: List[dict], merged: List[str],
+                               status: int, data: bytes, error: str) -> None:
+        if not self._logged_in:
+            return
+        if error or status == 0:
+            self._finish_sync(False, "network")
+            return
+        if status == 401:
+            self._clear_session("unauthorized")
+            self._finish_sync(False, "unauthorized")
+            return
+        if status != 200:
+            self._finish_sync(False, "server_error")
+            return
+        payload = self._json(data) or {}
+        saved = payload.get("patterns")
+        if isinstance(saved, list):
+            try:
+                merged = normalize_patterns(saved)
+            except ValueError:
+                pass
+        self._apply_patterns(rows, merged)
+
+    def _apply_patterns(self, rows: List[dict], patterns: List[str]) -> None:
+        try:
+            self._applying = True
+            self._patterns.replace_patterns(patterns)
+        except Exception:
+            log.exception("sync: cannot apply the server patterns")
+            self._applying = False
+            self._finish_sync(False, "local_error")
+            return
+        self._applying = False
+        self._save_baseline(rows, patterns)
+        self._finish_sync_ok()
 
     def _finish_sync(self, ok: bool, code: str) -> None:
         self._syncing = False
@@ -383,30 +468,47 @@ class SyncService(QObject):
     def _target_key(self) -> str:
         return f"{self._username}@{self._host}:{self._port}"
 
-    def _load_baseline(self) -> Dict[str, str]:
+    def _load_baseline_data(self) -> Dict:
         try:
             data = json.loads(self._baseline_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
         if not isinstance(data, dict) or data.get("target") != self._target_key():
             return {}
-        hashes = data.get("hashes")
+        return data
+
+    def _load_baseline(self) -> Dict[str, str]:
+        hashes = self._load_baseline_data().get("hashes")
         if not isinstance(hashes, dict):
             return {}
         return {str(key): value for key, value in hashes.items() if isinstance(value, str)}
 
-    def _save_baseline(self, rows: List[dict]) -> None:
+    def _load_pattern_baseline(self) -> List[str]:
+        patterns = self._load_baseline_data().get("patterns")
+        if not isinstance(patterns, list):
+            return []
+        try:
+            return normalize_patterns(patterns)
+        except ValueError:
+            return []
+
+    def _save_baseline(self, rows: List[dict], patterns: Optional[List[str]] = None) -> None:
         hashes = {}
         for row in rows:
             try:
                 hashes[str(row["id"])] = row_hash(row)
             except (KeyError, TypeError, ValueError):
                 continue
+        if patterns is None:
+            patterns = self._load_pattern_baseline()
         try:
             self._data_dir.mkdir(parents=True, exist_ok=True)
             temp = self._baseline_path.with_suffix(".tmp")
-            temp.write_text(json.dumps({"target": self._target_key(), "hashes": hashes}),
-                            encoding="utf-8")
+            temp.write_text(json.dumps({
+                "target": self._target_key(),
+                "hashes": hashes,
+                "patterns": dedupe_patterns(list(patterns)),
+            }), encoding="utf-8")
             temp.replace(self._baseline_path)
         except OSError:
             log.exception("sync: cannot write the baseline")
