@@ -899,6 +899,7 @@ export class MainView {
     this.topbarTitle.style.display = sub ? "" : "none";
     this.topbarTitle.textContent = sub === "diary" ? t("Diary list") : t("Address list");
     this.moreButton.style.display = sub ? "none" : "";
+    this.topbarStatus.style.display = sub ? "none" : "";
     const connected = state.connection !== "disconnected";
     this.topbarStatus.classList.toggle("connected", connected);
     this.topbarStatus.classList.toggle("disconnected", !connected);

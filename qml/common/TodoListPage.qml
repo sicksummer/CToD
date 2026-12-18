@@ -152,7 +152,7 @@ Page {
         Row {
             id: serverStatusRow
             objectName: "serverStatus"
-            visible: page.serverStatusText !== ""
+            visible: page.serverStatusText !== "" && page.subList === ""
             anchors.left: parent.left
             anchors.leftMargin: 16
             anchors.verticalCenter: parent.verticalCenter
