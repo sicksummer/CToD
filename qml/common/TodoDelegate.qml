@@ -47,7 +47,7 @@ SwipeDelegate {
     // The diary list shows the entry's day in that column instead.
     property bool showDay: false
     // The address list: the row gets a navigation button at the right of its title, which opens
-    // directions to the address's location (the AMap app on Android and iOS, the web page elsewhere).
+    // directions to the address's location on the AMap web page.
     property bool navigable: false
     // The todo model and the notes clipboard (see copyNotes); given by the list page.
     property var todoModel: null

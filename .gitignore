@@ -5,10 +5,5 @@ __pycache__/
 deployment/
 .pytest_cache/
 /log
-buildozer.spec
-.buildozer/
-*.apk
-*.aab
-/rubicon/
-# machine-local settings for deploy.sh (adb path, WSL distro, wheel paths)
+# machine-local settings for deploy.sh (web host/user)
 .deploy.local

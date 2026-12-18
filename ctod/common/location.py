@@ -1,7 +1,7 @@
-"""Current position / address lookup (the map picker's current-location button)."""
+"""Current position (the map picker's current-location button)."""
 
 import logging
-from typing import Callable, Optional
+from typing import Optional
 
 from PySide6.QtCore import (
     Property,
@@ -12,7 +12,6 @@ from PySide6.QtCore import (
     Signal,
     Slot,
 )
-# Imported at module level so pyside6-ios-deploy detects and links Qt Positioning.
 from PySide6.QtPositioning import QGeoPositionInfoSource
 
 log = logging.getLogger(__name__)
@@ -20,11 +19,7 @@ log = logging.getLogger(__name__)
 TIMEOUT_MS = 15000
 
 
-def format_coordinate(latitude: float, longitude: float) -> str:
-    return f"{latitude:.5f}, {longitude:.5f}"
-
-
-def request_location_permission(context: QObject, callback: Callable[[bool], None]) -> None:
+def request_location_permission(context: QObject, callback) -> None:
     permission = QLocationPermission()
     permission.setAccuracy(QLocationPermission.Accuracy.Precise)
     permission.setAvailability(QLocationPermission.Availability.WhenInUse)
@@ -61,34 +56,24 @@ def _failure_reason(error) -> str:
 
 
 class LocationService(QObject):
-    """locate(): asks for permission, reads the current position and turns it into an address.
-
-    Emits positioned(latitude, longitude) once the position is known, then located(text) with an
-    address, or with coordinates when no address is available; failed(reason) when there is no
-    permission or no position. findPosition() does the same without the address lookup.
+    """findPosition(): asks for permission, reads the current position and emits
+    positioned(latitude, longitude); failed(reason) when there is no permission or no position.
 
     reason (failed) says why, so the UI can tell the user what to do: "permission" (not allowed),
     "disabled" (location services are off or unavailable), "timeout", or "unknown".
-
-    reverse_geocode(latitude, longitude, callback): the platform's address lookup
-    (ctod.platform.reverse_geocoder()); None gives coordinates.
     """
 
     positioned = Signal(float, float)
-    located = Signal(str)
     failed = Signal(str)
     busyChanged = Signal()
 
     def __init__(self, request_permission=request_location_permission,
-                 create_source=default_position_source,
-                 reverse_geocode: Optional[Callable] = None, parent=None):
+                 create_source=default_position_source, parent=None):
         super().__init__(parent)
         self._request_permission = request_permission
         self._create_source = create_source
-        self._reverse_geocode = reverse_geocode
         self._source = None
         self._busy = False
-        self._want_address = True
 
     def _get_busy(self) -> bool:
         return self._busy
@@ -101,17 +86,9 @@ class LocationService(QObject):
             self.busyChanged.emit()
 
     @Slot()
-    def locate(self) -> None:
-        self._start(want_address=True)
-
-    @Slot()
     def findPosition(self) -> None:
-        self._start(want_address=False)
-
-    def _start(self, want_address: bool) -> None:
         if self._busy:
             return
-        self._want_address = want_address
         self._set_busy(True)
         try:
             self._request_permission(self, self._on_permission)
@@ -139,25 +116,8 @@ class LocationService(QObject):
     def _on_position(self, info) -> None:
         self._drop_source()
         coordinate = info.coordinate()
-        lat, lon = coordinate.latitude(), coordinate.longitude()
-        if not self._want_address:
-            self._set_busy(False)
-        self.positioned.emit(lat, lon)
-        if not self._want_address:
-            return
-        fallback = format_coordinate(lat, lon)
-        if self._reverse_geocode is None:
-            self._finish(fallback)
-            return
-        try:
-            self._reverse_geocode(lat, lon, lambda address: self._finish(address or fallback))
-        except Exception:
-            log.exception("reverse geocoding failed")
-            self._finish(fallback)
-
-    def _finish(self, text: str) -> None:
         self._set_busy(False)
-        self.located.emit(text)
+        self.positioned.emit(coordinate.latitude(), coordinate.longitude())
 
     def _fail(self, reason: str) -> None:
         self._drop_source()

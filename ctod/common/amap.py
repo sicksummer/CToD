@@ -18,8 +18,6 @@ from PySide6.QtCore import Property, QObject, QSettings, QStandardPaths, QTimer,
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
-from ..platform import is_android, map_app_opener
-
 log = logging.getLogger(__name__)
 
 API_BASE = "https://restapi.amap.com/v3/"
@@ -190,26 +188,6 @@ def web_map_url(kind: str, lat: float = 0.0, lon: float = 0.0, name: str = "") -
     return navigation_url(lat, lon, name)
 
 
-# The AMap app's own URI API (lbs.amap.com/api/uri-api) is camelCase and needs the app's package
-# name, neither of which Qt can send: QUrl lowercases the host, and openUrl has no package. So the
-# parameters go to MapLinkActivity (ctod/platform/android/java), which builds the intent. Its scheme is ours, so
-# QUrl leaves the (lowercase) host alone.
-MAP_LINK_SCHEME = "ctod-map"
-
-
-def map_link_url(kind: str, params: Dict[str, str]) -> str:
-    """Android: a link to MapLinkActivity; "navigate", "show" (a point) or "search" (keyword)."""
-    return f"{MAP_LINK_SCHEME}://{kind}?" + _query(params)
-
-
-def _point_params(lat: float, lon: float, name: str = "") -> Dict[str, str]:
-    """MapLinkActivity parameters for a GCJ-02 point."""
-    params = {"lat": f"{lat:.6f}", "lon": f"{lon:.6f}"}
-    if name:
-        params["name"] = re.sub(r"\s*,\s*", " ", name).strip()
-    return params
-
-
 def tile_cache_directory() -> str:
     # Separate from the plugin's default cache, which may hold OpenStreetMap tiles of older versions.
     return QStandardPaths.writableLocation(QStandardPaths.CacheLocation) + "/QtLocation/amap"
@@ -319,19 +297,8 @@ class AmapService(QObject):
         return self._next_id
 
     def _open_maps(self, kind: str, lat: float = 0.0, lon: float = 0.0, name: str = "") -> None:
-        """"navigate" (directions), "show" (a point) or "search" (a keyword: `name`), in the map app
-        where there is one and otherwise on the AMap web page.
-
-        Android: MapLinkActivity starts the AMap app. iOS: the AMap app itself. Elsewhere (Windows,
-        and a phone without the AMap app): the web page in the browser.
-        """
-        if is_android():
-            params = {"keyword": name} if kind == "search" else _point_params(lat, lon, name)
-            if self._open_url(QUrl(map_link_url(kind, params))):
-                return
-        open_in_app = map_app_opener()
-        if open_in_app is not None and open_in_app(kind, lat, lon, name):
-            return
+        """"navigate" (directions), "show" (a point) or "search" (a keyword: `name`) on the AMap
+        web page in the browser."""
         self._open_url(QUrl(web_map_url(kind, lat, lon, name)))
 
     def _open(self, url: str) -> None:

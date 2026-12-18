@@ -4,13 +4,13 @@
 
 ## 总体结构
 
-- 源码按 **common / platform** 组织：`ctod/common/`、`qml/common/` 是三个平台共用的代码；`ctod/platform/` 和 `qml/platform/` 下按 `windows/`、`ios/`、`android/` 分开放平台相关的代码（Android 的 Java 代码也在 `ctod/platform/android/java/`）。测试同样分为 `tests/common/` 和 `tests/platform/`。
+- 源码按 **common / platform** 组织：`ctod/common/` 是 Windows 桌面版和 Web 服务端共用的代码，`qml/common/` 是 Windows 桌面版的界面；`ctod/platform/` 下按 `windows/`、`web/` 分开放平台相关的代码，`qml/platform/windows/` 放 Windows 的 QML（托盘图标）。测试同样分为 `tests/common/` 和 `tests/platform/`。
 - 浏览器版：`web_server.py`（启动服务、管理账号的命令行）→ `ctod/platform/web/`（服务端）→ `web/`（原生 HTML/CSS/ES 模块前端，不需要 Node.js 或构建步骤）。服务端直接复用 `ctod/common/` 的 `TodoRepository`、`TodoListModel`、`ImageStore`、`amap`、`lunar`、`notes` 等模型和逻辑；每个账号有独立的 `UserContext`。没有使用 QtHttpServer：PySide6 6.10 的 QtHttpServer 绑定无法按预期调用 `bind(host, port)`、无法把路径参数传给回调、返回的响应对象也会报转换错误，所以 HTTP 层改用 Python 标准库 `http.server.HTTPServer`（单线程顺序处理请求），进程内创建 `QCoreApplication` 提供 Qt 环境但不进入 `exec()`。服务端只依赖 `PySide6-Essentials`（QtCore / QtGui / QtNetwork / QtQuick），在 Linux / 树莓派无桌面环境上不需要完整 PySide6 或 Addons，部署步骤见 README「部署到 Linux / 树莓派（无桌面）」。改完 Web 代码后用 `./deploy.sh web` 同步到服务器并重启 systemd 服务（见 README「更新部署」；连接参数来自 `.deploy.local` 的 `WEB_HOST` / `WEB_USER` 等，`.deploy.local` 不提交）。前端图片查看器（`web/js/image-viewer.js`）右键弹出“复制”：HTTPS / `localhost` 等安全上下文用 Clipboard API 把图片转成 PNG 写入剪贴板；HTTP 下浏览器不允许写位图，退回到把图片作为 data URL 的 HTML 放入剪贴板，`web/js/notes-editor.js` 粘贴 HTML 时识别 `data:image/...` 图片，`web/js/detail-view.js` 的 `onPasteContent` 把它们转成 Blob 上传为 `/api/v1/pasted/...` 后插入备注。Web 备注编辑器（`web/js/notes-editor.js`）在 `beforeinput` 里统一用 `insertText` 插入普通输入（链接末尾输入的空格、换行和文字不进入链接；`compositionend` 把链接末尾由输入法合成的文字移出链接），`setLink` 去掉选区首尾空白，并把光标移到链接之后。Web 备注的链接按钮（`web/js/detail-view.js`、`web/js/notes.js`、`web/js/dialog.js`）直接在光标处（替换选区）插入 🔗 图标，不再区分地址类型，输入内容去掉首尾空白后原样保存；`NotesEditor.insertLinkAt` 经 `insertContentAt` 插入单个图标并保留/拆分原链接区段（`detail-view.js` 中选中已有的链接图标时改为打开 `showLinkCopyDialog` 显示详情，只有 Copy、没有 Goto；没有选中链接时打开“Add link”输入框新建）；列表和只读详情单击链接由 `openNoteLink` 弹出 `showLinkCopyDialog`（显示内容、Copy、Goto、Close；Goto 用 `gotoUrl` 补 `https://` 后 `window.open`），编辑时 Ctrl+单击只显示 Copy（`showGoto: false`）。`web/js/notes.js` 的 `migrateLinks`（`renderNotes`、`notesToHtml`、`NotesEditor.load` 中调用）在前端也会把旧版文字链接转成文字后加 🔗，并把旧的 🛜 换成 🔗（服务端存储已先转换）；`web/css/app.css` 的 `.notes-link` 与 `.notes-editor .notes-link` 不再设蓝色和下划线（`color: inherit; text-decoration: none`）。Web 主界面列表行的备注右键不再弹出任何菜单（`main-view.js` 的 `notesEl` 的 `contextmenu` 监听只 `preventDefault()`/`stopPropagation()`）；触屏长按仍调用 `_openNotesMenu` 显示“复制 / 全部复制”。
 - 分层：`ctod/common/storage.py`（`TodoRepository`，sqlite3，不依赖 Qt）→ `ctod/common/model.py`（Qt 模型：`TodoListModel`、`TodoFilterModel`、`TrashModel`）→ `qml/common/`（界面）。
 - `main.py` 创建数据库、模型和各个服务（提醒、定位、高德、图片、语言、偏好、农历），作为初始属性交给 `qml/common/Main.qml`；QML 只通过属性、信号和槽使用它们。
 - 主页（`TodoListPage.qml`）的三个列表都是 `TodoFilterModel`：日期视图用 `dayFilter`（选中的那天、默认含已完成（日期标题行的“隐藏已完成”按钮切换 `showCompleted`）、手工顺序、`hideDiary` 不含日记），地址列表用 `addressFilter`（`addressView`，只有地址条目），日记列表用 `diaryFilter`（`diaryView`，只有日记，不分日期，按日记的日期最新在前、同一天按左列显示的时间（当天写的为创建时分，否则 00:00）再按创建时间最新在前）。日期视图和地址列表可以长按拖动排序，日记列表不能；地址列表和日记列表由 `subList`（"address" / "diary"）切换显示。
-- 平台相关的服务（提醒、定位、图片选择、托盘）由 `ctod/platform/__init__.py` 按平台选择实现，`main.py` 交给共用代码（如 `create_notifier()` 给 `ReminderScheduler`，`reverse_geocoder()` 给 `LocationService`）；`ctod/common/` 只通过 `ctod.platform` 使用平台代码。见 [PLAT.md](PLAT.md)；桌面上没有的服务在 QML 里为 `null`。
-- 登录与同步（Windows / Android / iOS，共用代码）：`ctod/common/sync.py` 的 `SyncService` 用 `QNetworkAccessManager` 登录 Web 服务器的账号（`POST /api/v1/auth/token`，请求带 `X-Requested-With: CToD` 和 Bearer token），把 `TodoRepository.export_rows()` 的全部任务行（含垃圾箱）和上次同步时的行哈希（数据目录的 `sync_baseline.json`）`POST /api/v1/sync`；服务端也使用 `ctod/common/sync_merge.py` 的 `merge_rows` 合并两端数据，返回最终行、缺失图片和新的 `revision`。客户端用 `PUT /api/v1/sync/images/<文件名>` 上传服务器缺少的图片，用 `GET /api/v1/images/<文件名>` 下载本机缺少的图片，然后用 `TodoRepository.replace_sync_rows()` 替换全部行并 `TodoListModel.reload()`。冲突的处理：同一个 id 在两端都改过（或没有基线且内容不同）时，服务器上的行保留原 id，App 的版本另存为新 id 的新任务；一端删除、另一端修改时保留修改后的版本。每天跨天时 App 和服务器会各自执行 `roll_repeats` / `carry_over`，生成的顺延副本和重复任务的过去日期副本在 `copied_from` 列保存原始任务的根 id（沿多日顺延链保持不变）；`merge_rows` 在按 id 合并之前先用 `_collapse_generated_copies` 把两边 `copied_from` 和 `due_date` 相同的行认作同一个事件，只保留服务器 id 的一份（`_pick_copy` 优先保留有修改/完成/删除记录或来源被修改过的那份；没有基线且来源内容和副本都不同的是两个恰好同 id 的无关任务，不合并），因此顺延后同步不会出现两份。`row_hash` 在 `copied_from` 为空时不把它算进去，旧的同步基线仍然有效。登录后在启动时、每次本机模型变化（防抖 0.8 秒）和每 15 秒自动同步；QSettings 的 `sync/host`、`sync/port`、`sync/username`、`sync/token` 保存登录信息，**密码从不保存**，退出登录时只清空 token 并通知服务器注销，服务器地址、端口和用户名保留。Android 需要 `INTERNET`/`ACCESS_NETWORK_STATE` 权限并允许明文 HTTP（`deploy.sh` 在生成的 `AndroidManifest.xml` 里补上，见 PLAT.md）；iOS 用 HTTP 服务器需要在 Xcode 工程的 `Info.plist` 中允许明文加载或配置 HTTPS（见 PLAT.md）。
+- 平台相关的服务（提醒、托盘）由 `ctod/platform/__init__.py` 选择实现，`main.py` 把 `create_notifier()` 交给 `ReminderScheduler`；`ctod/common/` 只通过 `ctod.platform` 使用平台代码（Web 服务端运行在 Linux 上时 `create_notifier()` 返回空实现）。没有的服务在 QML 里为 `null`。见 [PLAT.md](PLAT.md)。
+- 登录与同步（Windows 桌面版和 Web 服务端，共用代码）：`ctod/common/sync.py` 的 `SyncService` 用 `QNetworkAccessManager` 登录 Web 服务器的账号（`POST /api/v1/auth/token`，请求带 `X-Requested-With: CToD` 和 Bearer token），把 `TodoRepository.export_rows()` 的全部任务行（含垃圾箱）和上次同步时的行哈希（数据目录的 `sync_baseline.json`）`POST /api/v1/sync`；服务端也使用 `ctod/common/sync_merge.py` 的 `merge_rows` 合并两端数据，返回最终行、缺失图片和新的 `revision`。客户端用 `PUT /api/v1/sync/images/<文件名>` 上传服务器缺少的图片，用 `GET /api/v1/images/<文件名>` 下载本机缺少的图片，然后用 `TodoRepository.replace_sync_rows()` 替换全部行并 `TodoListModel.reload()`。冲突的处理：同一个 id 在两端都改过（或没有基线且内容不同）时，服务器上的行保留原 id，App 的版本另存为新 id 的新任务；一端删除、另一端修改时保留修改后的版本。每天跨天时 App 和服务器会各自执行 `roll_repeats` / `carry_over`，生成的顺延副本和重复任务的过去日期副本在 `copied_from` 列保存原始任务的根 id（沿多日顺延链保持不变）；`merge_rows` 在按 id 合并之前先用 `_collapse_generated_copies` 把两边 `copied_from` 和 `due_date` 相同的行认作同一个事件，只保留服务器 id 的一份（`_pick_copy` 优先保留有修改/完成/删除记录或来源被修改过的那份；没有基线且来源内容和副本都不同的是两个恰好同 id 的无关任务，不合并），因此顺延后同步不会出现两份。`row_hash` 在 `copied_from` 为空时不把它算进去，旧的同步基线仍然有效。登录后在启动时、每次本机模型变化（防抖 0.8 秒）和每 15 秒自动同步；QSettings 的 `sync/host`、`sync/port`、`sync/username`、`sync/token` 保存登录信息，**密码从不保存**，退出登录时只清空 token 并通知服务器注销，服务器地址、端口和用户名保留。
 - 版本号和作者只在 `ctod/__init__.py` 中修改，“关于”和打包时写入的文件属性都从这里读取。
 
 ## 目录结构
@@ -21,8 +21,8 @@ CToD/
 ├── web_server.py                 # Web 版入口：启动 HTTP 服务（默认 127.0.0.1:8080）、账号管理命令行（user add/passwd/list）
 ├── ctod/
 │   ├── __init__.py               # 版本号 __version__ 和作者 __author__（“关于”和 exe 文件属性使用）
-│   ├── common/                   # 三个平台共用的代码（不导入平台专属包）
-│   │   ├── __init__.py           # 说明：三个平台共用的代码
+│   ├── common/                   # 桌面版和 Web 服务端共用的代码（不导入平台专属包）
+│   │   ├── __init__.py           # 说明：桌面版和 Web 服务端共用的代码
 │   │   ├── storage.py            # TodoRepository：sqlite3 增删改查、完成状态、日期/时间/开始结束时间（start_time/end_time）/修改时间（modified_at）/已顺延（carried，set_carried）/创建时间改写（set_created，同时清空修改时间）/列表行展开状态（expanded，set_expanded）/备注链接（notes_format，update 不传时保留；打开数据库和 add/update 时用 note_links.migrate_links 把旧版文字链接转成文字后加 🔗 图标（旧的 🛜 也换成 🔗），区块只指向图标）/优先级（界面上已不用）/重复/位置/图片/日记/地址/手工排序（sort_index）、垃圾箱（不依赖 Qt）；旧版的“紧急”在升级时转为紧急优先级；export_rows / next_id_hint / replace_sync_rows 供登录同步导出全部行（含垃圾箱）、分配新 id 和替换全部行；copied_from 列记录跨天顺延副本的原始根 id（供同步去重）
 │   │   ├── sync.py               # SyncService：登录 CToD 服务器账号（/api/v1/auth/token，Bearer token）、自动同步（启动、模型变化防抖、每 15 秒、立即同步）、上传/下载缺失图片、QSettings 保存地址/端口/用户名/token（密码不保存）和退出登录
 │   │   ├── sync_merge.py         # 登录同步的纯 Python 部分（不依赖 Qt）：SYNC_FIELDS、coerce_row、row_hash、referenced_images、image_kind、merge_rows（同一 id 两端都改过或没有基线且不同则服务器行保留原 id、App 版本另存新 id；一端删除另一端修改保留修改后的版本）；_collapse_generated_copies 在按 id 合并前把两端 copied_from 和 due_date 相同的跨天顺延/重复日期副本合并成服务器 id 的一份（保留被修改或完成的那份，并按来源内容/基线避免误合并恰好同 id 的无关任务）
@@ -30,17 +30,17 @@ CToD/
 │   │   ├── reminders.py          # 提醒的共用部分：reminder_time、Notifier 基类、通知文字，ReminderScheduler 按模型变化同步系统提醒
 │   │   ├── note_links.py         # 备注链接的纯 Python 部分（不依赖 Qt）：[start, end, href] 区段的 parse_format/dump_format/segments（旧的带字号的 [start, end, size, href] 也能读、字号忽略）、normalize_url/goto_url（Goto 时没有协议加 https://）、is_network_address（保留的旧判断，界面不再使用）、normalize_link（只去掉首尾空白）、link_icon（所有链接都返回 🔗）、migrate_links（旧版文字链接保留文字并在后面加 🔗 图标链接；把旧的 🛜 图标换成 🔗；已是 🔗 的区段不动）
 │   │   ├── notes.py              # NotesEditor：备注编辑器中图文混排的读写（图片位置用 U+FFFC 标记；链接区段来自 note_links，编辑器里链接只设 anchor，不再设蓝色前景色和下划线；insert_link 在光标处插入 🔗 图标链接（不再区分类型，替换选区，内容原样保存）并返回图标；set_content 先用 migrate_links 转换旧链接（旧的 🛜 也换成 🔗）；NotesEditor.insertLink/gotoUrl/copyPlainText 供 QML 工具栏和链接详情窗口使用；旧的 set_link/formatAt/linkAt 仍保留；set_link 去掉选区首尾空白；NotesEditor.content/format 按上次干净的区段（_LINK_STATES，按文档 C++ 地址）和文字差异（_common_edit/_mapped_runs）清掉 Qt 在链接末尾/开头新输入文字上继承的 anchor（_normalize_links/_clear_extra_links，区段按 Python 下标转成文档 UTF-16 位置再清格式），链接内部输入仍留在链接里，只有格式变化（链接编辑、撤销/重做）按文档读取；本模块自己的 load/setLink/insertLink/pasteNotes/insertImages/insertPlainText 用 _editing_links 跳过归一化；insertPlainText 以无格式插入文字，QML 在链接末尾按键时调用；drop_format_markers 在去掉图片标记时移动区段）；复制/粘贴（copy_notes/clipboard_notes/slice_notes：剪贴板同时放纯文字、带链接和图片的 HTML 和自定义格式 application/x-ctod-notes（JSON notes/images/format），NotesEditor.copySelection/copyText/pasteNotes 供列表和编辑框使用，粘贴回 CToD 备注时连同图片和链接一起插入）
-│   │   ├── images.py             # ImageStore：把图片（含 Android content:// URI）复制到数据目录并管理其文件
+│   │   ├── images.py             # ImageStore：把图片复制到数据目录并管理其文件
 │   │   ├── clipboard.py          # ImagePaster：从剪贴板取图片（备注中 Ctrl+V）；copyImage 把全屏查看的图片（图像数据和文件 URL）复制到剪贴板
-│   │   ├── location.py           # LocationService：定位权限、当前位置、反向地理编码（地图选点的定位按钮；地址查询由 ctod.platform.reverse_geocoder() 提供）
-│   │   ├── amap.py               # AmapService：高德 Web服务（搜索、逆地理编码、导航链接）、WGS-84 ↔ GCJ-02 坐标转换；navigate/openInMaps 在 Android 走 MapLinkActivity、iOS 走高德 App（ctod/platform/ios/map_link.py）、其他平台打开高德网页
+│   │   ├── location.py           # LocationService：定位权限、当前位置（地图选点的定位按钮，Windows 系统定位服务）
+│   │   ├── amap.py               # AmapService：高德 Web服务（搜索、逆地理编码、导航链接）、WGS-84 ↔ GCJ-02 坐标转换；navigate/openInMaps 打开高德地图网页版
 │   │   ├── i18n.py               # LanguageManager：选择语言、加载翻译、切换后实时刷新界面
 │   │   ├── view_state.py         # ViewState：日期视图的日历 / 已完成任务的显示开关，存在 QSettings 里
 │   │   ├── lunar.py              # 农历：农历日期、节气、节日（LunarCalendar 供日期视图使用）
 │   │   ├── lunar_data.py         # 1901–2100 农历月份与节气数据（由香港天文台对照表生成）
 │   │   └── translations_rc.py    # 由 i18n/translations.qrc 生成，内嵌 .qm 翻译（不要手动修改）
 │   └── platform/                 # 平台相关的代码，按平台分包
-│       ├── __init__.py           # is_android()、create_notifier()（按平台选提醒实现）、reverse_geocoder()；common 只通过这里使用平台代码
+│       ├── __init__.py           # create_notifier()（按平台选提醒实现，非 Windows 返回空实现）；common 只通过这里使用平台代码
 │       ├── web/                  # Web 版服务端（浏览器访问，见 PLAT.md「Web」）
 │       │   ├── server.py         # 标准库 HTTPServer 封装、静态文件与 API 分发、CSP 等安全响应头
 │       │   ├── api.py            # /api/v1/* 路由：认证、bootstrap、todos、trash、settings、images、lunar、amap、i18n，以及供 App 登录同步的 POST /api/v1/sync 和 PUT /api/v1/sync/images/<文件名>（Bearer token、CSRF 头、合并行并返回缺失图片）；没有测试模式、用户自助改密和导入桌面数据的接口
@@ -49,30 +49,21 @@ CToD/
 │       │   ├── serialize.py      # 任务 / 垃圾箱 / 状态 DTO（含 locked、expanded、startTime 等派生字段和图片 URL）
 │       │   ├── amap_client.py    # 服务端调用高德 Web 服务（搜索、逆地理、链接构造）
 │       │   └── translations.py   # 合并 i18n/ctod_zh_CN.ts 与 web/i18n-web.json，供 /api/v1/i18n/<lang>
-│       ├── windows/              # Windows
-│       │   ├── app_id.py         # AppUserModelID：通知来源名称和图标（注册表）、独立的任务栏按钮、改名前通知的清理
-│       │   ├── notifier.py       # WindowsNotifier：windows-toasts 预约的系统通知
-│       │   └── window_size.py    # 主窗口大小记忆：saved_size() 读出初始大小，WindowSizeKeeper 退出时保存
-│       ├── ios/                  # iOS（未在真机验证）
-│       │   ├── objc_bridge.py    # import_rubicon：加载复制进应用的 rubicon-objc
-│       │   ├── notifier.py       # IosNotifier：UNUserNotificationCenter 本地通知
-│       │   ├── map_link.py       # open_in_app：用 UIApplication 打开高德 App 的 iosamap:// 链接
-│       │   └── geocode.py        # reverse_geocode：CLGeocoder 把坐标转换为地址
-│       └── android/              # Android
-│           ├── notifier.py       # AndroidNotifier：把提醒表写到 reminders.json，交给 Java 侧建闹钟
-│           ├── picker.py         # ImagePicker：Android 选择图片（监视 picked/ 目录）
-│           └── java/org/ctod/ctod/  # Java：提醒（CtodActivity、ReminderScheduler、ReminderReceiver、ReminderRingService、ReminderAlarmActivity）、地图跳转（MapLinkActivity）、图片选择（ImagePickActivity）；deploy.sh 用 android.add_src 加入 APK
+│       └── windows/              # Windows
+│           ├── app_id.py         # AppUserModelID：通知来源名称和图标（注册表）、独立的任务栏按钮、改名前通知的清理
+│           ├── notifier.py       # WindowsNotifier：windows-toasts 预约的系统通知
+│           └── window_size.py    # 主窗口大小记忆：saved_size() 读出初始大小，WindowSizeKeeper 退出时保存
 ├── qml/
-│   ├── common/                   # 三个平台共用的界面
+│   ├── common/                   # 桌面版界面（web/ 是另外的浏览器前端）
 │   │   ├── Main.qml              # 主窗口：StackView 在主页、详细信息页和垃圾箱页之间切换；图片全屏查看（右键弹出“复制”菜单 imageMenu → imagePaster.copyImage）；关闭时询问最小化/退出；Windows 快捷键 Ctrl+M/A/D/T，Ctrl+E 编辑鼠标指向的行；syncService 传给主页（登录与同步）
-│   │   ├── TodoListPage.qml      # 主页：“•••” 菜单（地址列表 / 日记列表 / 垃圾箱 / 高德 Key / 语言 / 登录… / 关于直接列在菜单里，避免 Qt 把子菜单顶到 Android 状态栏下面；登录…在关于上方，打开 LoginDialog）、日期视图（日历 + 日期标题行的“隐藏已完成”/隐藏日历按钮 + 当日任务 + 当天完成度）、地址列表 / 日记列表（••• → 地址列表 / 日记列表，右上角带白色圆形底色的 ✕ 或返回键回到日期视图；标题居中）、右下角 “+”
+│   │   ├── TodoListPage.qml      # 主页：“•••” 菜单（地址列表 / 日记列表 / 垃圾箱 / 高德 Key / 语言 / 登录… / 关于直接列在菜单里；登录…在关于上方，打开 LoginDialog）、日期视图（日历 + 日期标题行的“隐藏已完成”/隐藏日历按钮 + 当日任务 + 当天完成度）、地址列表 / 日记列表（••• → 地址列表 / 日记列表，右上角带白色圆形底色的 ✕ 或 Esc 回到日期视图；标题居中）、右下角 “+”
 │   │   ├── TodoDelegate.qml      # 列表行：日期视图中左边的开始/结束时间列、完成圆点（日记是笔记本、地址是大头针、已顺延的记录是灰色垃圾箱图标）、“已顺延”标签（没有今天/之前/未来、拖延标签）、展开状态（`required property bool expanded`，来自 `ExpandedRole`：有备注默认展开、没备注只显示标题，单击标题行切换并记住）：展开时显示全部备注（只读的 RichText `TextEdit`，可选中复制：Ctrl+C / 触屏长按的“复制 / 全部复制”经 `copyNotes` 调用 `notesEditor.copyText`（`todoModel.get(todoId)` 取原始 notes/images/notesFormat，选区用 selectionStart/selectionEnd），剪贴板包含纯文字、带链接和图片的 HTML 和 CToD 自定义格式；右键备注不再弹出该菜单，只有触屏长按的 `TapHandler` 打开 `notesMenu`；没有 notesEditor 时退回纯文字 `plainClipboard`；链接点击 onLinkActivated 先处理 ctod-image:，其他链接一律发 linkCopyRequested 给列表页打开 LinkCopyDialog 链接详情（Copy 和 Goto）；它自己接住按键，所以单击备注不折叠、左滑和长按拖动要从标题行开始） + 最下面一行只读的状态图标（只显示已设置的位置/重复/闹钟，均为蓝色）和创建/完成/修改时间，折叠时只剩标题（有备注时显示备注图标）、地址列表（`navigable`）在标题右侧显示可点的导航箭头（`navigateRequested` → `TodoListPage.navigate` → `amapService.navigate`，行内不再重复显示只读的位置图标）、左滑编辑/删除（往日已完成的为详情/复制/删除，已顺延的只有复制/删除）
 │   │   ├── TodoDetailPage.qml    # 详细信息页：✕ / ✓、标题、日记/地址开关（只有普通任务显示）、图文混排的备注（编辑时上方有工具栏：点链接按钮 linkDialog 直接在光标处（或替换选区）用 notesEditor.insertLink 插入 🔗 图标；选中已有的链接图标（选区在该链接区段内）时 openLinkTool 改为打开 LinkCopyDialog 显示详情，只有 Copy、没有 Goto；选区包含链接外文字或无选区时仍为“Add link”新建；0️⃣–9️⃣ 数字和内置图标两个 EmojiPopup；Ctrl+单击图标（编辑时）也打开 LinkCopyDialog（只有 Copy）；只读详情里单击链接打开 LinkCopyDialog（Copy 和 Goto）；光标在链接末尾时 Keys.onPressed 经 notesEditor.insertPlainText 插入普通文字（notesAtLinkEnd），避免继续链接格式；Ctrl+C 经 notesEditor.copySelection 复制选中的文字/图片/链接，Ctrl+V 先尝试 notesEditor.pasteNotes 粘贴 CToD 备注（含图片/链接），否则再试 pasteImages 粘贴图片文件/剪贴板图片，最后是普通文字粘贴）、日期与时间（开始/结束；日记只有日期且可选任意一天，地址条目没有）、闹钟、重复、位置；输入法弹出时自动滚动
 │   │   ├── LinkCopyDialog.qml    # 链接（🔗）详情窗口：显示链接的具体内容（可选中），有“复制”（notesEditor.copyPlainText）、“前往”（showGoto 为真时显示，Qt.openUrlExternally 打开 notesEditor.gotoUrl 后的地址）和“关闭”按钮；列表页（showGoto=true）和详细信息页（只读时 true，编辑时 false）共用
 │   │   ├── LoginDialog.qml       # 登录与同步窗口：服务器 IP 地址 / 端口 / 用户名 / 密码（从 SyncService 预填，密码不预填），登录中/失败提示（中英文），已登录时显示账号、服务器、上次同步时间和“立即同步”/“退出登录”按钮；退出后回到登录表单，密码为空
 │   │   ├── RepeatEditor.qml      # 重复类型和数值（详细信息页的“重复”栏）
-│   │   ├── MapPicker.qml         # 地图选点（Qt Location + 高德地图；搜索框 + 搜索按钮，顶部/底部避开系统状态栏）
-│   │   ├── CalendarPicker.qml    # 日历（日期视图、详细信息页的日期、复制窗口；可显示任务圆点和农历；左右滑动切换月份；长按某天发出 held；minimumDay 之前的日期变灰不可选；每周之间画一条浅灰色横线（第二行起每个格子的 weekSeparator，画在行间距的中间并伸进列间距，连成一条线；格子高度 cellHeight 按圆圈 + 圆点实际所需计算，月历高度包括 5 个行间距，圆点不会压到横线））；responsive 时格子随窗口在 34–64 像素之间缩放（由宽度和 heightBudget 共同决定），日期格子、圆点、字体和星期行一起缩放，整块靠左（月份标题一行与日期块同宽），手机和对话框保持固定大小
+│   │   ├── MapPicker.qml         # 地图选点（Qt Location + 高德地图；搜索框 + 搜索按钮，右下角定位按钮用 Windows 系统定位）
+│   │   ├── CalendarPicker.qml    # 日历（日期视图、详细信息页的日期、复制窗口；可显示任务圆点和农历；左右滑动切换月份；长按某天发出 held；minimumDay 之前的日期变灰不可选；每周之间画一条浅灰色横线（第二行起每个格子的 weekSeparator，画在行间距的中间并伸进列间距，连成一条线；格子高度 cellHeight 按圆圈 + 圆点实际所需计算，月历高度包括 5 个行间距，圆点不会压到横线））；responsive 时格子随窗口在 34–64 像素之间缩放（由宽度和 heightBudget 共同决定），日期格子、圆点、字体和星期行一起缩放，整块靠左（月份标题一行与日期块同宽），对话框里的日历保持固定大小
 │   │   ├── SideWheelArea.qml     # 触控板双指左右滑动（水平滚轮）识别，列表行和日历共用
 │   │   ├── TimePicker.qml        # 时间滚轮（同上）
 │   │   ├── Icon.qml              # 单色矢量图标（Material Design 图标路径，Apache 2.0）
@@ -83,18 +74,17 @@ CToD/
 ├── i18n/                         # 翻译：ctod_zh_CN.ts（源文件）、ctod_zh_CN.qm（编译结果）、translations.qrc
 ├── web/                          # Web 版前端静态资源（由 web_server.py 提供）
 │   ├── index.html                # 入口页面（登录页 + 应用容器）
-│   ├── css/app.css               # 全部样式（手机 / 桌面响应式布局）
+│   ├── css/app.css               # 全部样式（窄屏 / 桌面响应式布局）
 │   ├── i18n-web.json             # Web 专用词条（en / zh_CN）
 │   └── js/                       # 原生 ES 模块：api / store / app / main-view / detail-view / trash-view / calendar / map / notes / notes-editor / image-viewer / dialog / i18n / icons / lunar / maplink / geo / util
-├── res/                          # 应用图标：wawaj.png（原图）、wawaj.ico（Windows）、ios/（iOS）、android/（Android）、make_icons.py
+├── res/                          # 应用图标：wawaj.png（原图）、wawaj.ico（Windows）、make_icons.py
 ├── tests/                        # pytest 单元测试，与源码对应
 │   ├── common/                   # ctod/common 和 main.py 的测试
-│   └── platform/                 # test_platform.py（平台判断、提醒实现的选择）
-│       ├── windows/              # test_windows_app_id.py
-│       └── android/              # test_android_notifier.py、test_android_picker.py
-├── deploy.sh                     # 打包与部署脚本：Windows（默认）/ Android / iOS 打包，web（Linux / 树莓派）部署
-├── .deploy.local                 # 可选的本机配置（adb、WSL 发行版/虚拟环境、wheel 路径），gitignore，不提交
-├── pysidedeploy.spec             # pyside6-deploy / pyside6-android-deploy / pyside6-ios-deploy 配置
+│   └── platform/                 # test_platform.py（提醒实现的选择）
+│       └── windows/              # test_windows_app_id.py
+├── deploy.sh                     # 打包与部署脚本：Windows（默认）打包，web（Linux / 树莓派）部署
+├── .deploy.local                 # 可选的本机配置（WEB_HOST、WEB_USER 等），gitignore，不提交
+├── pysidedeploy.spec             # pyside6-deploy 配置
 ├── README.md                     # 使用说明
 ├── ARCH.md                       # 架构、目录结构、数据存储、开发环境与测试、多语言流程（本文件）
 ├── PLAT.md                       # 平台相关的实现、约束、打包步骤和验证状态
@@ -127,14 +117,14 @@ CToD/
   - 地图图块：`webrd0x.is.autonavi.com`（不需要 Key，通过 Qt Location 的通用图块插件显示，该插件名为 `osm`，但不访问 OpenStreetMap；图块缓存在应用缓存目录的 `QtLocation/amap`）。这个图块地址不是高德面向第三方公开授权的接口，自用没问题；公开发布或上架前应评估合规性。
   - 搜索：`/v3/place/text`（地点/POI），没有结果时再用 `/v3/geocode/geo`（结构化地址）；结果显示为“名称, 城市区县”。
   - 大头针处地址：`/v3/geocode/regeo`（省名在地级市地址前会去掉）。
-  - 导航/打开：`uri.amap.com` 链接，手机上已安装高德地图 App 时会直接打开 App。
+  - 导航/打开：`uri.amap.com` 链接，由系统浏览器打开高德地图网页版。
 - 坐标系：高德使用 GCJ-02，GPS 使用 WGS-84（国内两者相差几百米）。应用里保存的“纬度, 经度”文字始终是 **WGS-84**，因此旧版本（OpenStreetMap）保存的坐标无需迁移；只在显示到高德地图、发给高德接口时转换（`ctod/common/amap.py`，境外坐标不转换）。
 - Web 版（`ctod/platform/web/amap_client.py`、`web/js/geo.js`、`web/js/map.js`）：Key 和签名密钥按账号保存在服务端 `user_settings`，不会发给浏览器；搜索、逆地理和导航/搜索链接由服务端接口 `/api/v1/amap/search|regeo|url` 调用高德 Web 服务；浏览器端负责 WGS-84 ↔ GCJ-02 转换；地图图块由浏览器直接向 `webrd0x.is.autonavi.com` 请求（CSP 允许这些域名），不需要 Key。浏览器的定位按钮使用 `navigator.geolocation`（需要 HTTPS 或 `localhost`）。
 
 ## 多语言
 
-- QML 里的界面文字用英文写在 `qsTr()` 中，中文来自 `i18n/ctod_zh_CN.qm`。`.qm` 通过 `translations_rc.py` 内嵌在 Python 代码里，因为 iOS 打包只复制 `.py` 和 QML 文件。
-- 默认“跟随系统”：按系统首选语言列表（Windows 显示语言 / iOS 首选语言）依次查找第一个支持的语言。任何中文都显示简体中文；列表里都不支持时显示英文。日期格式和日历的星期名称也随所选语言变化。
+- QML 里的界面文字用英文写在 `qsTr()` 中，中文来自 `i18n/ctod_zh_CN.qm`。`.qm` 通过 `translations_rc.py` 内嵌在 Python 代码里，这样打包产物不需要额外的数据文件。
+- 默认“跟随系统”：按系统首选语言列表（Windows 显示语言）依次查找第一个支持的语言。任何中文都显示简体中文；列表里都不支持时显示英文。日期格式和日历的星期名称也随所选语言变化。
 - 在 “•••” → “语言” 中选择后立即生效，并通过 `QSettings` 保存（Windows 上保存在注册表 `HKCU\Software\CToD\CToD`）。
 
 修改或新增界面文字后，在 `CToD` 目录下：

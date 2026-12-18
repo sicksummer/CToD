@@ -22,7 +22,7 @@ Popup {
     property int searchRequest: 0
     property int reverseRequest: 0
     property var reverseCoordinate: null
-    // Current-location button (GPS); offered on iOS only.
+    // Current-location button (GPS); shown when the caller enables it and a location service is set.
     property bool showLocateButton: false
 
     // Address found for addressCoordinate; shown while the pin stays there.
@@ -62,12 +62,6 @@ Popup {
     }
 
     signal picked(string address)
-
-    // The status bar of the phone is drawn over the popup (it fills the whole window), so the top
-    // row is moved below it, and the bottom bar above the navigation bar. (Not `topInset` /
-    // `bottomInset`: Popup has those, and they are final.)
-    readonly property real safeTop: parent ? parent.SafeArea.margins.top : 0
-    readonly property real safeBottom: parent ? parent.SafeArea.margins.bottom : 0
 
     function openWith(text) {
         text = (text || "").trim()
@@ -295,8 +289,6 @@ Popup {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.topMargin: picker.safeTop
-        anchors.bottomMargin: picker.safeBottom
         spacing: 0
 
         Item {

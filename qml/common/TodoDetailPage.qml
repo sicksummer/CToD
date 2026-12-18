@@ -17,10 +17,8 @@ Page {
     property var locationService: null
     property var amapService: null
     property var imagePaster: null
-    // Android: the system image picker, run in its own activity (ctod/platform/android/picker.py); null elsewhere.
-    property var imagePicker: null
-    // The map picker's current-location button (Windows location service, iOS GPS; reports a failure
-    // where no position source is available).
+    // The map picker's current-location button (Windows location service; reports a failure where
+    // no position source is available).
     property bool showLocateButton: true
     property int todoId: -1
     // Due date ("YYYY-MM-DD") of a new todo, e.g. the day selected in the date view.
@@ -113,9 +111,7 @@ Page {
     property bool timeExpanded: false
     property var initialData: ({})
 
-    // How much of the page the on-screen keyboard covers (0 when it is closed). Android reports the
-    // keyboard rectangle in physical pixels, while items are laid out in logical ones, and it may
-    // leave out the keyboard's own toolbar above the keys: keep extra room for that.
+    // How much of the page the on-screen keyboard covers (0 when it is closed).
     readonly property real keyboardOverlap: {
         // qmllint disable missing-property
         const keyboard = Qt.inputMethod.keyboardRectangle
@@ -123,9 +119,7 @@ Page {
         // qmllint enable missing-property
         if (!shown || keyboard.height <= 0)
             return 0
-        const scale = Qt.platform.os === "android" ? Screen.devicePixelRatio : 1
-        const headroom = Qt.platform.os === "android" ? 80 : 0
-        return Math.max(0, height - keyboard.y / scale) + headroom
+        return Math.max(0, height - keyboard.y)
     }
 
     readonly property bool canSave: titleText.trim().length > 0 && !alarmInvalid && !dateInvalid
@@ -259,12 +253,8 @@ Page {
         syncNotes()
     }
 
-    // Android picks images in its own activity; there the Qt dialog loses the result.
     function chooseImages() {
-        if (imagePicker !== null && imagePicker.available)
-            imagePicker.open()
-        else
-            imageDialog.open()
+        imageDialog.open()
     }
 
     function addImages(urls) {
@@ -889,9 +879,9 @@ Page {
                                 } else if (page.pasteImages()) {
                                     event.accepted = true
                                 }
-                            } else if (Qt.platform.os === "windows" && event.key === Qt.Key_Tab
+                            } else if (event.key === Qt.Key_Tab
                                        && event.modifiers === Qt.NoModifier && !notesArea.readOnly) {
-                                // Windows: Tab types 4 spaces (replacing the selection), not a tab.
+                                // Tab types 4 spaces (replacing the selection), not a tab.
                                 page.insertNotesText("    ")
                                 event.accepted = true
                             } else if (page.notesAtLinkEnd && !notesArea.readOnly
@@ -1260,20 +1250,8 @@ Page {
         title: qsTr("Choose images")
         fileMode: FileDialog.OpenFiles
         nameFilters: [qsTr("Images") + " (*.png *.jpg *.jpeg *.gif *.bmp *.webp)"]
-        // The Android document picker chooses its own start folder.
-        currentFolder: Qt.platform.os === "android"
-            ? ""
-            : StandardPaths.writableLocation(StandardPaths.PicturesLocation)
+        currentFolder: StandardPaths.writableLocation(StandardPaths.PicturesLocation)
         onAccepted: page.addImages(selectedFiles)
-    }
-
-    // The Android picker copies the images into the data folder and tells us through a file.
-    Connections {
-        target: page.imagePicker
-
-        function onPicked(files) {
-            page.addImages(files)
-        }
     }
 
     // Adds a link icon (🔗) at the notes cursor (or replaces the selected text). The range is

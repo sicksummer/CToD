@@ -83,8 +83,7 @@ Page {
         return true
     }
 
-    // The address list's navigation button: directions to the place, in the AMap app on Android and
-    // iOS and on the AMap web page in a browser elsewhere.
+    // The address list's navigation button: directions to the place on the AMap web page.
     function navigate(place) {
         if (place !== "" && amapService)
             amapService.navigate(place)
@@ -353,9 +352,9 @@ Page {
             visible: page.calendarShown
             markers: page.todoModel.dueDays
             lunar: page.lunarCalendar
-            // Windows: the days grow with the window (readable when maximized) but take at most about
-            // half of the height, so the day's tasks stay visible. Phones keep the fixed size.
-            responsive: Qt.platform.os !== "android" && Qt.platform.os !== "ios"
+            // The days grow with the window (readable when maximized) but take at most about half
+            // of the height, so the day's tasks stay visible.
+            responsive: true
             heightBudget: page.height * 0.55
             Layout.fillWidth: true
             onPicked: function(date) { selectedDate = date }

@@ -14,7 +14,8 @@ from PySide6.QtCore import (
 from . import translations_rc  # noqa: F401  (registers :/i18n)
 
 # UI strings in QML are written in English; other languages come from ctod_<code>.qm, which is
-# embedded as a Qt resource (translations_rc.py) because iOS deployment only copies .py and QML files.
+# embedded as a Qt resource (translations_rc.py) so the app carries its translations without
+# extra data files.
 SOURCE_LANGUAGE = "en"
 LANGUAGES = [("zh_CN", "简体中文"), ("en", "English")]
 SETTINGS_KEY = "language"
@@ -28,7 +29,7 @@ def resolve_language(language: str, system_locale: QLocale) -> str:
     if language in _CODES:
         return language
     by_language = {QLocale(code).language(): code for code in _CODES}
-    # uiLanguages() is the user's ordered preference list (Windows display languages / iOS preferred languages).
+    # uiLanguages() is the user's ordered preference list (the Windows display languages).
     for name in system_locale.uiLanguages():
         code = by_language.get(QLocale(name).language())
         if code:

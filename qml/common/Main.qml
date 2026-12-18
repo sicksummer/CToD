@@ -21,8 +21,6 @@ ApplicationWindow {
     required property var notesEditor
     property var locationService: null
     property var imagePaster: null
-    // Android: runs the system image picker (ImagePicker).
-    property var imagePicker: null
     // AMap services (search, address lookup, navigation links, coordinate conversion).
     property var amapService: null
     // Login and automatic sync with a CToD server account (SyncService).
@@ -167,18 +165,16 @@ ApplicationWindow {
         }
     }
 
-    // Android reports the system Back button as "Back" rather than StandardKey.Back.
     Shortcut {
-        sequences: Qt.platform.os === "android" ? ["Back"] : ["Esc", StandardKey.Back]
+        sequences: ["Esc", StandardKey.Back]
         enabled: imageViewer.opened || stack.depth > 1 || listPage.subList !== ""
         onActivated: root.goBack()
     }
 
-    // Windows: Ctrl+M / Ctrl+A / Ctrl+D / Ctrl+T show the date view, the address list, the diary
-    // list or the trash. Off while a todo is open (its text fields keep Ctrl+A, and its edits are
-    // not left behind).
-    readonly property bool viewShortcutsEnabled: Qt.platform.os === "windows"
-                                                 && (stack.currentItem as TodoDetailPage) === null
+    // Ctrl+M / Ctrl+A / Ctrl+D / Ctrl+T show the date view, the address list, the diary list or
+    // the trash. Off while a todo is open (its text fields keep Ctrl+A, and its edits are not left
+    // behind).
+    readonly property bool viewShortcutsEnabled: (stack.currentItem as TodoDetailPage) === null
     Shortcut {
         objectName: "mainViewShortcut"
         sequence: "Ctrl+M"
@@ -216,7 +212,7 @@ ApplicationWindow {
         id: stack
         anchors.fill: parent
 
-        // The details page slides up like an iOS sheet.
+        // The details page slides up like a sheet.
         pushEnter: Transition {
             YAnimator { from: stack.height; to: 0; duration: 250; easing.type: Easing.OutCubic }
         }
@@ -254,7 +250,6 @@ ApplicationWindow {
             locationService: root.locationService
             amapService: root.amapService
             imagePaster: root.imagePaster
-            imagePicker: root.imagePicker
             notesEditor: root.notesEditor
             onCloseRequested: stack.pop()
             onImageRequested: function(url) { imageViewer.show(url) }

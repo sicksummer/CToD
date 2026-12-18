@@ -122,7 +122,7 @@ def clipboard_html(notes: str, images: Sequence[str] = (), fmt: str = "") -> str
             if i < len(parts) - 1:
                 if image < len(images):
                     url = str(images[image])
-                    if "://" not in url and not url.startswith(("file:", "content:", "qrc:")):
+                    if "://" not in url and not url.startswith(("file:", "qrc:")):
                         url = QUrl.fromLocalFile(url).toString()
                     out.append(f'<img src="{html.escape(url, quote=True)}">')
                 image += 1
@@ -222,9 +222,9 @@ def _text_document(quick_document) -> QTextDocument:
 
 def _insert_image(cursor: QTextCursor, document: QTextDocument, url: str) -> None:
     url = str(url)
-    if "://" not in url and not url.startswith(("file:", "content:", "qrc:")):
-        # A plain path (an image picked on Android and not saved yet): name it as a URL, so that
-        # the full-size viewer and the repository can use it like any other image.
+    if "://" not in url and not url.startswith(("file:", "qrc:")):
+        # A plain path (a newly picked image not saved yet): name it as a URL, so that the
+        # full-size viewer and the repository can use it like any other image.
         url = QUrl.fromLocalFile(url).toString()
     path = _local_path(url)
     width, height = display_size(path)

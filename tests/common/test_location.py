@@ -23,7 +23,7 @@ def position(lat, lon):
 
 @pytest.fixture
 def make(qapp):
-    def make(granted=True, geocode=None, source=True):
+    def make(granted=True, source=True):
         sources = []
 
         def create_source(parent):
@@ -32,40 +32,32 @@ def make(qapp):
             sources.append(FakeSource(parent))
             return sources[-1]
 
-        service = LocationService(lambda ctx, cb: cb(granted), create_source, geocode)
+        service = LocationService(lambda ctx, cb: cb(granted), create_source)
         events = []
-        service.located.connect(lambda text: events.append(("located", text)))
+        service.positioned.connect(lambda lat, lon: events.append(("positioned", lat, lon)))
         service.failed.connect(lambda reason: events.append(("failed", reason)))
         return service, sources, events
 
     return make
 
 
-def test_address_from_geocoder(make):
-    service, sources, events = make(geocode=lambda lat, lon, cb: cb("Apple Park, Cupertino"))
-    service.locate()
+def test_position_is_emitted(make):
+    service, sources, events = make()
+    service.findPosition()
     assert service.busy and sources[0].requested
-    service.locate()  # ignored while busy
+    service.findPosition()  # ignored while busy
     assert len(sources) == 1
-    sources[0].positionUpdated.emit(position(37.33467, -122.00898))
-    assert events == [("located", "Apple Park, Cupertino")]
-    assert not service.busy
-
-
-@pytest.mark.parametrize("geocode", [None, lambda lat, lon, cb: cb(""),
-                                     lambda lat, lon, cb: 1 / 0])
-def test_coordinates_when_no_address(make, geocode):
-    service, sources, events = make(geocode=geocode)
-    service.locate()
     sources[0].positionUpdated.emit(position(31.230416, 121.473701))
-    assert events == [("located", "31.23042, 121.47370")]
+    assert len(events) == 1 and events[0][0] == "positioned"
+    assert events[0][1] == pytest.approx(31.230416) and events[0][2] == pytest.approx(121.473701)
+    assert not service.busy
 
 
 @pytest.mark.parametrize("kwargs, reason", [(dict(granted=False), "permission"),
                                             (dict(source=False), "unknown")])
 def test_fails_without_permission_or_source(make, kwargs, reason):
     service, _, events = make(**kwargs)
-    service.locate()
+    service.findPosition()
     assert events == [("failed", reason)] and not service.busy
 
 
@@ -76,17 +68,6 @@ def test_fails_without_permission_or_source(make, kwargs, reason):
 ])
 def test_fails_on_position_error(make, error, reason):
     service, sources, events = make()
-    service.locate()
+    service.findPosition()
     sources[0].errorOccurred.emit(error)
     assert events == [("failed", reason)] and not service.busy
-
-
-def test_find_position_skips_address_lookup(make):
-    lookups = []
-    service, sources, events = make(geocode=lambda lat, lon, cb: lookups.append(lat))
-    positions = []
-    service.positioned.connect(lambda lat, lon: positions.append((lat, lon)))
-    service.findPosition()
-    sources[0].positionUpdated.emit(position(31.5, 121.25))
-    assert positions == [(31.5, 121.25)]
-    assert events == [] and lookups == [] and not service.busy

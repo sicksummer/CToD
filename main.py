@@ -20,8 +20,7 @@ from ctod.common.reminders import ReminderScheduler
 from ctod.common.sync import SyncService
 from ctod.common.storage import TodoRepository
 from ctod.common.view_state import ViewState
-from ctod.platform import create_notifier, reverse_geocoder
-from ctod.platform.android.picker import ImagePicker
+from ctod.platform import create_notifier
 from ctod.platform.windows.app_id import use_own_taskbar_button
 from ctod.platform.windows.window_size import WindowSizeKeeper, saved_size
 
@@ -29,7 +28,7 @@ APP_DIR = Path(__file__).resolve().parent
 APP_NAME = "CToD"
 LEGACY_APP_NAME = "TodoApp"  # name used before the rename; its data is migrated once
 DB_NAME = "todos.db"
-# Window and notification icon (the Windows executable uses res/wawaj.ico, iOS res/ios/).
+# Window and notification icon (the Windows executable uses res/wawaj.ico).
 ICON = APP_DIR / "res" / "wawaj.png"
 
 
@@ -113,9 +112,9 @@ def main() -> int:
     languages = LanguageManager(QSettings())
     reminders = ReminderScheduler(
         model,
-        create_notifier(notification_icon(Path(db_path).parent), Path(db_path).parent),
+        create_notifier(notification_icon(Path(db_path).parent)),
     )
-    location = LocationService(reverse_geocode=reverse_geocoder())
+    location = LocationService()
     amap = AmapService(QSettings())
     lunar = LunarCalendar()
     # Pasted images wait here until the todo is saved (which copies them into the image store).
@@ -123,8 +122,6 @@ def main() -> int:
     shutil.rmtree(paste_dir, ignore_errors=True)
     image_paster = ImagePaster(paste_dir)
     notes_editor = NotesEditor()
-    # Android: the system image picker runs in its own activity (see ctod/platform/android/picker.py).
-    image_picker = ImagePicker(Path(db_path).parent)
     # Daily repeating todos move to the new day shortly after 00:00 (checked every minute, so
     # also after the PC wakes up) and at startup; uncompleted todos of earlier days are then
     # carried over to today.
@@ -156,7 +153,6 @@ def main() -> int:
          "viewState": view_state,
          "languageManager": languages,
          "locationService": location, "imagePaster": image_paster, "notesEditor": notes_editor,
-         "imagePicker": image_picker,
          "amapService": amap, "syncService": sync_service, "lunarCalendar": lunar, "trayEnabled": tray,
          "appInfo": {"version": __version__, "author": __author__}, **window_size}
     )
