@@ -439,7 +439,10 @@ export class MainView {
     const navigable = viewKind === "address";
     const hideWhenDone = viewKind === "day" && !store.state.showCompleted;
 
-    const rowWrap = h("div", { class: "row-wrap", dataset: { todoId: String(todo.id) } });
+    const rowWrap = h("div", {
+      class: "row-wrap" + (todo.expanded ? "" : " collapsed"),
+      dataset: { todoId: String(todo.id) },
+    });
 
     const children = [];
     if (showTime || showDay) {

@@ -652,6 +652,11 @@ input, textarea {
   touch-action: pan-y;
 }
 
+.row-wrap.collapsed .row-card {
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+
 .row-time-col {
   width: 40px;
   flex: 0 0 40px;

@@ -57,6 +57,9 @@ SwipeDelegate {
     property bool hideWhenDone: true
     property bool pendingDone: false
     readonly property bool shownDone: done || pendingDone
+    // Collapsed rows sit a little closer together; expanded rows keep room for notes and times.
+    topPadding: expanded ? 8 : 6
+    bottomPadding: expanded ? 8 : 6
     // Whether the row shows its notes and its details (status icons, times). Remembered per todo
     // (TodoListModel.setExpanded): a todo without a choice shows them when it has notes, so a row
     // without notes starts as just its title. Clicking the row toggles it (a notes icon tells a
