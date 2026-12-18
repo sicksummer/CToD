@@ -15,6 +15,49 @@ function preventPageZoom(event) {
 document.addEventListener("gesturestart", preventPageZoom, { passive: false });
 document.addEventListener("gesturechange", preventPageZoom, { passive: false });
 
+const SWIPE_BACK_ZONE_WIDTH = 72;
+const SWIPE_BACK_ZONE_HEIGHT = 140;
+const SWIPE_BACK_THRESHOLD = 60;
+let swipeBack = null;
+
+function onSwipeBackStart(event) {
+  if (event.touches.length !== 1) {
+    swipeBack = null;
+    return;
+  }
+  const touch = event.touches[0];
+  if (touch.clientX > SWIPE_BACK_ZONE_WIDTH
+      || touch.clientY < window.innerHeight - SWIPE_BACK_ZONE_HEIGHT
+      || (event.target instanceof Element && event.target.closest(".row-wrap.swipe-open"))) {
+    swipeBack = null;
+    return;
+  }
+  swipeBack = {
+    id: touch.identifier, startX: touch.clientX, startY: touch.clientY,
+  };
+}
+
+function onSwipeBackMove(event) {
+  if (!swipeBack) return;
+  if (![...event.touches].some(item => item.identifier === swipeBack.id)) swipeBack = null;
+}
+
+function onSwipeBackEnd(event) {
+  if (!swipeBack) return;
+  const state = swipeBack;
+  swipeBack = null;
+  const touch = [...event.changedTouches].find(item => item.identifier === state.id);
+  if (!touch) return;
+  const dx = touch.clientX - state.startX;
+  const dy = touch.clientY - state.startY;
+  if (dx >= SWIPE_BACK_THRESHOLD && dx >= Math.abs(dy) * 1.2) handleBack();
+}
+
+document.addEventListener("touchstart", onSwipeBackStart, { passive: true });
+document.addEventListener("touchmove", onSwipeBackMove, { passive: true });
+document.addEventListener("touchend", onSwipeBackEnd, { passive: true });
+document.addEventListener("touchcancel", () => { swipeBack = null; }, { passive: true });
+
 let mainView = null;
 let activeTrash = null;
 let loginView = null;
@@ -118,6 +161,11 @@ async function doLogout() {
 function trashView() {
   if (activeTrash && !activeTrash.isOpen()) activeTrash = null;
   return activeTrash;
+}
+
+function handleBack() {
+  if (handleEsc()) return true;
+  return Boolean(store.state && mainView && mainView.goBack());
 }
 
 document.addEventListener("keydown", event => {
