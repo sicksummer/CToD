@@ -297,8 +297,8 @@ ApplicationWindow {
 
                 RoundButton {
                     objectName: "trashCloseButton"
-                    anchors.left: parent.left
-                    anchors.leftMargin: 12
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
                     width: 48
                     height: 48
@@ -315,8 +315,8 @@ ApplicationWindow {
                 }
                 Button {
                     objectName: "emptyTrashButton"
-                    anchors.right: parent.right
-                    anchors.rightMargin: 8
+                    anchors.left: parent.left
+                    anchors.leftMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
                     flat: true
                     text: qsTr("Clear all")

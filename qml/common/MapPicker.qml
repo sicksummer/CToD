@@ -297,8 +297,8 @@ Popup {
 
             RoundButton {
                 objectName: "mapCancelButton"
-                anchors.left: parent.left
-                anchors.leftMargin: 12
+                anchors.right: parent.right
+                anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
                 width: 48
                 height: 48
@@ -315,8 +315,8 @@ Popup {
             }
             RoundButton {
                 objectName: "mapConfirmButton"
-                anchors.right: parent.right
-                anchors.rightMargin: 12
+                anchors.left: parent.left
+                anchors.leftMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
                 width: 48
                 height: 48

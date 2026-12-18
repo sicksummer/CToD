@@ -286,7 +286,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
   const cancelButton = h("button", { type: "button", class: "round-button", text: "✕", "aria-label": "Cancel" });
   const saveButton = h("button", { type: "button", class: "round-button primary", text: "✓", "aria-label": "Save" });
   const header = h("div", { class: "overlay-header" },
-    cancelButton, h("div", { class: "overlay-title", text: t("Details") }), saveButton);
+    saveButton, h("div", { class: "overlay-title", text: t("Details") }), cancelButton);
 
   const titleInput = h("input", {
     type: "text", class: "title-input", placeholder: t("Title"), value: "",

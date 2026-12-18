@@ -8,7 +8,7 @@ export function openTrashView() {
   const closeButton = h("button", { type: "button", class: "round-button", text: "✕", "aria-label": "Close" });
   const clearButton = h("button", { type: "button", class: "trash-clear-button", text: t("Clear all") });
   const header = h("div", { class: "overlay-header" },
-    closeButton, h("div", { class: "overlay-title", text: t("Trash") }), clearButton);
+    clearButton, h("div", { class: "overlay-title", text: t("Trash") }), closeButton);
   const list = h("div", { class: "list trash-list" });
   const empty = h("div", { class: "empty-label", text: t("Trash is empty") });
   const body = h("div", { class: "trash-body" }, h("div", { class: "list-wrap" }, list, empty));

@@ -745,28 +745,10 @@ Page {
         implicitHeight: 64
 
         RoundButton {
-            objectName: "cancelButton"
-            anchors.left: parent.left
-            anchors.leftMargin: 12
-            anchors.verticalCenter: parent.verticalCenter
-            width: 48
-            height: 48
-            text: "✕"
-            font.pixelSize: 18
-            Material.background: "white"
-            onClicked: page.cancel()
-        }
-        Label {
-            anchors.centerIn: parent
-            text: qsTr("Details")
-            font.pixelSize: 17
-            font.bold: true
-        }
-        RoundButton {
             objectName: "saveButton"
             visible: !page.readOnly
-            anchors.right: parent.right
-            anchors.rightMargin: 12
+            anchors.left: parent.left
+            anchors.leftMargin: 12
             anchors.verticalCenter: parent.verticalCenter
             width: 48
             height: 48
@@ -775,6 +757,24 @@ Page {
             highlighted: true
             enabled: page.canSave
             onClicked: page.save()
+        }
+        Label {
+            anchors.centerIn: parent
+            text: qsTr("Details")
+            font.pixelSize: 17
+            font.bold: true
+        }
+        RoundButton {
+            objectName: "cancelButton"
+            anchors.right: parent.right
+            anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            width: 48
+            height: 48
+            text: "✕"
+            font.pixelSize: 18
+            Material.background: "white"
+            onClicked: page.cancel()
         }
     }
 

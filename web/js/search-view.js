@@ -8,9 +8,9 @@ export function openSearchView({ onOpenDetail } = {}) {
   let closed = false;
   const closeButton = h("button", { type: "button", class: "round-button", text: "✕", "aria-label": "Close" });
   const header = h("div", { class: "overlay-header" },
-    closeButton,
+    h("div", { class: "overlay-spacer" }),
     h("div", { class: "overlay-title", text: t("Search") }),
-    h("div", { class: "overlay-spacer" }));
+    closeButton);
   const input = h("input", {
     type: "search", class: "text-input search-input",
     placeholder: t("Search title and notes"),

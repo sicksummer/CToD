@@ -75,7 +75,7 @@ export function openMapPicker({ initialText = "", amapEnabled = false, onPicked,
   const cancelButton = h("button", { type: "button", class: "round-button", text: "✕", "aria-label": "Cancel" });
   const confirmButton = h("button", { type: "button", class: "round-button primary", text: "✓", "aria-label": "Confirm" });
   const titleEl = h("div", { class: "overlay-title", text: t("Choose location") });
-  const header = h("div", { class: "overlay-header" }, cancelButton, titleEl, confirmButton);
+  const header = h("div", { class: "overlay-header" }, confirmButton, titleEl, cancelButton);
   const statusLabel = h("div", { class: "map-status-text" });
   const openMapsButton = h("button", { type: "button", class: "map-open-button", text: t("Open in Maps") });
   const bottomBar = h("div", { class: "map-bottom-bar" },
