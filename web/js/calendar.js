@@ -201,9 +201,14 @@ export class Calendar {
     const rowExtra = (lunar ? 8 : 0) + (markers ? 6 : 0);
     const circleRatio = lunar ? 1.1 : 0.9;
     const width = this.container.clientWidth || (this.container.getBoundingClientRect && this.container.getBoundingClientRect().width) || 360;
+    let cellWidth = 38;
     let cellSize = 38;
     if (responsive) {
-      let size = (width - 2 * SIDE_MARGIN) / 7;
+      const widthSize = (width - 2 * SIDE_MARGIN) / 7;
+      cellWidth = Math.max(34, Math.min(64, widthSize));
+      // Height budget keeps the rows from pushing the tasks off screen, but the columns still
+      // fill the available width instead of leaving blank space on the right.
+      let size = widthSize;
       const budget = typeof this.options.heightBudget === "function"
         ? this.options.heightBudget() : this.options.heightBudget;
       if (budget > 0) {
@@ -219,9 +224,9 @@ export class Calendar {
     const cellHeight = markers
       ? Math.max(cellSize + rowExtra, Math.ceil(1 + circleSize + markerGap + markerSize + 2))
       : cellSize + rowExtra;
-    const blockWidth = 7 * cellSize + 2 * SIDE_MARGIN;
+    const blockWidth = 7 * cellWidth + 2 * SIDE_MARGIN;
     const headerWidth = responsive
-      ? Math.min(width - 24, Math.max(blockWidth, 340))
+      ? Math.min(width - 8, Math.max(blockWidth, 340))
       : blockWidth;
     root.style.setProperty("--cell-size", cellSize.toFixed(2) + "px");
     root.style.setProperty("--cell-height", cellHeight.toFixed(2) + "px");
