@@ -54,8 +54,6 @@ def todo_dto(ctx: UserContext, todo: Todo) -> Dict:
         "expanded": (todo.expanded if todo.expanded is not None else bool(todo.notes)),
         "hasNotes": bool(todo.notes),
         "locked": bool(ctx.model._locked(todo)),
-        "priority": int(todo.priority),
-        "missedDays": int(todo.missed_days),
         "sortIndex": int(todo.sort_index),
         "deletedAt": todo.deleted_at or "",
     }
@@ -75,7 +73,6 @@ def detail_dto(ctx: UserContext, todo: Todo) -> Dict:
         "repeatEvery": int(todo.repeat_every),
         "repeatAt": todo.repeat_at or "",
         "locked": bool(ctx.model._locked(todo)),
-        "priority": int(todo.priority),
         "lastAlarm": todo.last_alarm or "",
         "location": todo.location or "",
         "images": [image_url(name) for name in todo.images],

@@ -104,17 +104,14 @@ def test_trash_restore_and_empty(repo):
     assert repo.list() == [] and repo.list_deleted() == []
 
 
-def test_priority_repeat_and_last_alarm(repo):
+def test_repeat_and_last_alarm(repo):
     t = repo.add("x", due_date="2026-12-03", due_time="08:30")
-    assert (t.priority, t.repeat, t.last_alarm, t.missed_days, t.carried) == (1, False, "08:30", 0, False)
-    assert repo.update(t.id, "x", due_date="2026-12-03", priority=2, repeat=True) is True
+    assert (t.repeat, t.last_alarm, t.carried) == (False, "08:30", False)
+    assert repo.update(t.id, "x", due_date="2026-12-03", repeat=True) is True
     got = repo.get(t.id)
-    assert (got.priority, got.repeat, got.due_time, got.last_alarm) == (2, True, None, "08:30")
-    assert repo.set_missed_days(t.id, 3) and repo.get(t.id).missed_days == 3
-    with pytest.raises(ValueError):
-        repo.update(t.id, "x", priority=7)
-    carried = repo.add("y", carried=True, missed_days=2)
-    assert (carried.carried, carried.missed_days) == (True, 2)
+    assert (got.repeat, got.due_time, got.last_alarm) == (True, None, "08:30")
+    carried = repo.add("y", carried=True)
+    assert carried.carried is True
 
 
 def test_migrates_db_without_done_column(tmp_path):
@@ -131,7 +128,7 @@ def test_migrates_db_without_done_column(tmp_path):
     r = TodoRepository(path)
     (todo,) = r.list()
     assert (todo.title, todo.done) == ("old", False)
-    assert (todo.priority, todo.repeat, todo.deleted_at, todo.last_alarm) == (1, False, None, None)
+    assert (todo.repeat, todo.deleted_at, todo.last_alarm) == (False, None, None)
     assert (todo.done_at, todo.reopened_at) == (None, None)
     assert (todo.due_date, todo.due_time, todo.urgent, todo.location, todo.images) == (
         None, None, False, "", []
@@ -157,7 +154,7 @@ def test_due_fields_round_trip_and_validation(repo):
             repo.add("x", **bad)
 
 
-def test_migration_maps_urgent_to_priority_and_keeps_alarm_times(tmp_path):
+def test_migration_keeps_alarm_times(tmp_path):
     path = str(tmp_path / "old.db")
     conn = sqlite3.connect(path)
     conn.execute(
@@ -172,8 +169,8 @@ def test_migration_maps_urgent_to_priority_and_keeps_alarm_times(tmp_path):
     conn.close()
     r = TodoRepository(path)
     u, n = r.list()
-    assert (u.priority, u.last_alarm) == (2, "07:15")
-    assert (n.priority, n.last_alarm) == (1, None)
+    assert (u.last_alarm, u.urgent) == ("07:15", True)
+    assert (n.last_alarm, n.urgent) == (None, False)
     r.close()
 
 def test_diary_entries_cannot_be_completed(repo):
@@ -190,13 +187,13 @@ def test_turning_a_todo_into_a_diary_clears_its_completion(repo):
     got = repo.get(t.id)
     assert (got.diary, got.done, got.done_date, got.done_at) == (True, False, None, None)
 
-def test_diary_has_no_alarm_repeat_or_priority(repo):
+def test_diary_has_no_alarm_or_repeat(repo):
     t = repo.add("day", due_date="2026-12-05", due_time="08:30", urgent=True, repeat=True,
-                 repeat_unit="day", repeat_every=2, priority=2, diary=True)
+                 repeat_unit="day", repeat_every=2, diary=True)
     got = repo.get(t.id)
     assert (got.due_date, got.due_time) == ("2026-12-05", None)
     assert (got.repeat, got.repeat_unit, got.repeat_every) == (False, "day", 1)
-    assert (got.priority, got.urgent, got.last_alarm) == (1, False, None)
+    assert (got.urgent, got.last_alarm) == (False, None)
 
 
 def test_diary_rows_are_normalized_when_the_database_is_opened(tmp_path):
@@ -206,7 +203,7 @@ def test_diary_rows_are_normalized_when_the_database_is_opened(tmp_path):
     r.close()
     con = sqlite3.connect(path)
     con.execute("UPDATE todos SET diary = 1, due_time = '08:30', repeat = 1, repeat_unit = 'hour',"
-                " repeat_every = 3, priority = 2, urgent = 1, last_alarm = '08:30' WHERE id = ?", (t.id,))
+                " repeat_every = 3, urgent = 1, last_alarm = '08:30' WHERE id = ?", (t.id,))
     con.commit()
     con.close()
 
@@ -215,16 +212,16 @@ def test_diary_rows_are_normalized_when_the_database_is_opened(tmp_path):
     r2.close()
     assert (got.due_time, got.diary) == (None, True)
     assert (got.repeat, got.repeat_unit, got.repeat_every) == (False, "day", 1)
-    assert (got.priority, got.urgent, got.last_alarm) == (1, False, None)
+    assert (got.urgent, got.last_alarm) == (False, None)
 
 
 def test_address_entries_cannot_be_completed_and_have_no_schedule(repo):
     t = repo.add("Office", location="Main Street 1", due_date="2026-12-05", due_time="08:30",
-                 repeat=True, repeat_every=2, priority=2, address=True)
+                 repeat=True, repeat_every=2, address=True)
     got = repo.get(t.id)
     assert (got.address, got.plain, got.location) == (True, True, "Main Street 1")
     assert (got.due_date, got.due_time) == ("2026-12-05", None)
-    assert (got.repeat, got.repeat_every, got.priority) == (False, 1, 1)
+    assert (got.repeat, got.repeat_every) == (False, 1)
     assert repo.set_done(t.id, True) is False
     assert repo.get(t.id).done is False
 
@@ -240,7 +237,7 @@ def test_an_address_entry_keeps_its_type(repo):
     assert repo.update(t.id, "Office", due_date="2026-12-05", due_time="08:00") is True
     got = repo.get(t.id)
     assert (got.address, got.plain, got.due_date) == (True, True, "2026-12-05")
-    assert (got.due_time, got.priority) == (None, 1)  # still an address entry: no alarm or priority
+    assert got.due_time is None  # still an address entry: no alarm
 
 
 def test_a_diary_entry_is_not_an_address_entry(repo):
@@ -274,3 +271,70 @@ def test_migration_adds_start_and_end_time(tmp_path):
     (todo,) = repo.list()
     assert (todo.start_time, todo.end_time) == (None, None)
     repo.close()
+
+
+def test_modified_at_and_expanded_columns(tmp_path):
+    path = str(tmp_path / "old.db")
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE todos (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,"
+                 " notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)")
+    conn.execute("INSERT INTO todos (title, created_at) VALUES ('old', '2026-01-02T08:15:00')")
+    conn.commit()
+    conn.close()
+    repo = TodoRepository(path)
+    (todo,) = repo.list()
+    assert (todo.modified_at, todo.expanded) == (None, None)
+    repo.set_modified(todo.id, "2026-01-03 09:00")
+    repo.set_expanded(todo.id, False)
+    got = repo.get(todo.id)
+    assert (got.modified_at, got.expanded) == ("2026-01-03 09:00", False)
+    repo.set_expanded(todo.id, True)
+    assert repo.get(todo.id).expanded is True
+    repo.set_expanded(todo.id, None)
+    assert repo.get(todo.id).expanded is None
+    repo.close()
+
+
+def test_set_created_clears_modified_time_and_set_carried(repo):
+    t = repo.add("a", due_date="2026-12-01")
+    repo.set_modified(t.id, "2026-12-02 10:00")
+    assert repo.set_created(t.id, "2026-12-03T09:00:00") is True
+    got = repo.get(t.id)
+    assert (got.created_at, got.modified_at) == ("2026-12-03T09:00:00", None)
+    assert repo.set_created(t.id) is True
+    assert repo.get(t.id).created_at[:10] == date.today().isoformat()
+    assert repo.set_carried(t.id, True) is True and repo.get(t.id).carried is True
+    assert repo.set_carried(t.id, False) is True and repo.get(t.id).carried is False
+    assert repo.set_created(9999, "2026-12-03T09:00:00") is False
+    assert repo.set_carried(9999, True) is False
+
+
+def test_update_keeps_notes_format_when_not_given(repo):
+    t = repo.add("a", "hello\U0001F517", notes_format='[[5,6,"x"]]')
+    assert repo.get(t.id).notes_format == '[[5,6,"x"]]'
+    assert repo.update(t.id, "b", notes_format=None) is True
+    assert repo.get(t.id).notes_format == '[[5,6,"x"]]'
+    assert repo.update(t.id, "c", "text", notes_format="") is True
+    assert repo.get(t.id).notes_format == ""
+
+
+def test_old_text_links_are_migrated_on_open_add_and_update(tmp_path):
+    path = str(tmp_path / "old.db")
+    r = TodoRepository(path)
+    t = r.add("x", "hello")
+    r._conn.execute("UPDATE todos SET notes = ?, notes_format = ? WHERE id = ?",
+                    ("hello", '[[0,5,"https://example.com"]]', t.id))
+    r._conn.commit()
+    r.close()
+
+    r = TodoRepository(path)
+    got = r.get(t.id)
+    assert got.notes == "hello\U0001F517"
+    assert got.notes_format == '[[5,6,"https://example.com"]]'
+    added = r.add("y", "secret", notes_format='[[0,6,"secret"]]')
+    assert r.get(added.id).notes == "secret\U0001F517"
+    assert r.get(added.id).notes_format == '[[6,7,"secret"]]'
+    assert r.update(added.id, "z", "abc", notes_format='[[0,3,"x"]]') is True
+    assert r.get(added.id).notes == "abc\U0001F517"
+    assert r.get(added.id).notes_format == '[[3,4,"x"]]'
+    r.close()

@@ -16,7 +16,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set
 # Fields of Todo that are synced (see storage.Todo); id is separate.
 SYNC_FIELDS = (
     "title", "notes", "created_at", "done", "due_date", "due_time", "urgent", "location",
-    "images", "repeat", "done_date", "deleted_at", "priority", "missed_days", "carried",
+    "images", "repeat", "done_date", "deleted_at", "carried",
     "last_alarm", "done_at", "reopened_at", "repeat_unit", "repeat_every", "repeat_from",
     "repeat_at", "diary", "address", "sort_index", "start_time", "end_time", "modified_at",
     "expanded", "notes_format", "copied_from",
@@ -61,8 +61,6 @@ def coerce_row(raw) -> Dict:
         "created_at": str(raw.get("created_at") or datetime.now().isoformat(timespec="seconds")),
         "images": list(images),
         "location": str(raw.get("location") or ""),
-        "priority": int(raw.get("priority") if raw.get("priority") is not None else 1),
-        "missed_days": max(0, int(raw.get("missed_days") or 0)),
         "repeat_unit": str(raw.get("repeat_unit") or "day"),
         "repeat_every": max(1, int(raw.get("repeat_every") or 1)),
         "sort_index": int(raw.get("sort_index") or 0),

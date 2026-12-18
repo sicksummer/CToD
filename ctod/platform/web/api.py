@@ -455,7 +455,9 @@ class WebApp:
     def _sync(self, req: Request, ctx: UserContext) -> Response:
         """Merge an app's rows (and its last-synced baseline hashes) into the account."""
         data = self._json_body(req, limit=20 * 1024 * 1024)
-        baseline = data.get("baseline") or {}
+        baseline = data.get("baseline")
+        if baseline is None:
+            baseline = {}
         rows = data.get("rows")
         if not isinstance(baseline, dict) or not isinstance(rows, list):
             raise ApiError(400, "invalid_sync", "baseline and rows are required")
@@ -539,9 +541,6 @@ class WebApp:
             repeat_every = data.get("repeatEvery")
             if repeat_every is not None:
                 repeat_every = int(repeat_every)
-            priority = data.get("priority")
-            if priority is not None:
-                priority = int(priority)
             payload = {
                 "title": str(data.get("title") or ""),
                 "notes": str(data.get("notes") or ""),
@@ -552,7 +551,6 @@ class WebApp:
                 "repeat": bool(data.get("repeat")),
                 "repeatUnit": (str(data["repeatUnit"]) if data.get("repeatUnit") else None),
                 "repeatEvery": repeat_every,
-                "priority": priority,
                 "location": str(data.get("location") or ""),
                 "images": image_paths,
                 "diary": bool(data.get("diary")),

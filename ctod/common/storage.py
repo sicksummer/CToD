@@ -26,8 +26,6 @@ class Todo:
     repeat: bool = False  # daily
     done_date: Optional[str] = None  # "YYYY-MM-DD" the todo was completed
     deleted_at: Optional[str] = None  # set while the todo is in the trash
-    priority: int = 1  # PRIORITY_LOW / PRIORITY_NORMAL / PRIORITY_URGENT
-    missed_days: int = 0  # repeating todos: days in a row they were not completed
     # An uncompleted day that moved on: a repeating todo's past day, or an earlier todo that was
     # carried over to a later day (see TodoListModel.carry_over); kept as a record only.
     carried: bool = False
@@ -64,13 +62,13 @@ class Todo:
     copied_from: Optional[int] = None
     @property
     def plain(self) -> bool:
-        """A diary or address entry: a record rather than a task, so it has no alarm, repeat rule
-        or priority and cannot be completed."""
+        """A diary or address entry: a record rather than a task, so it has no alarm or repeat
+        rule and cannot be completed."""
         return self.diary or self.address
 
 
 _COLUMNS = ("id, title, notes, created_at, done, due_date, due_time, urgent, location, images, repeat,"
-            " done_date, deleted_at, priority, missed_days, carried, last_alarm, done_at, reopened_at,"
+            " done_date, deleted_at, carried, last_alarm, done_at, reopened_at,"
             " repeat_unit, repeat_every, repeat_from, repeat_at, diary, address, sort_index, start_time,"
             " end_time, modified_at, expanded, notes_format, copied_from")
 
@@ -85,8 +83,6 @@ _ADDED_COLUMNS = {
     "repeat": "INTEGER NOT NULL DEFAULT 0",
     "done_date": "TEXT",
     "deleted_at": "TEXT",
-    "priority": "INTEGER NOT NULL DEFAULT 1",
-    "missed_days": "INTEGER NOT NULL DEFAULT 0",
     "carried": "INTEGER NOT NULL DEFAULT 0",
     "last_alarm": "TEXT",
     "done_at": "TEXT",
@@ -106,7 +102,6 @@ _ADDED_COLUMNS = {
     "copied_from": "INTEGER",
 }
 
-PRIORITY_LOW, PRIORITY_NORMAL, PRIORITY_URGENT = 0, 1, 2
 # Largest "every" of each repeat unit.
 REPEAT_LIMITS = {"minute": 59, "hour": 23, "day": 365, "year": 1}
 _STAMP_RE = re.compile(r"^\d{4}-\d\d-\d\d (?:[01]\d|2[0-3]):[0-5]\d$")
@@ -128,17 +123,14 @@ class TodoRepository:
         for name, definition in _ADDED_COLUMNS.items():
             if name not in columns:
                 self._conn.execute(f"ALTER TABLE todos ADD COLUMN {name} {definition}")
-                if name == "priority":
-                    # Todos marked urgent before priorities existed.
-                    self._conn.execute("UPDATE todos SET priority = ? WHERE urgent = 1", (PRIORITY_URGENT,))
-                elif name == "last_alarm":
+                if name == "last_alarm":
                     self._conn.execute("UPDATE todos SET last_alarm = due_time")
-        # A diary or address entry has no alarm, repeat rule or priority (and cannot be completed).
+        # A diary or address entry has no alarm or repeat rule (and cannot be completed).
         self._conn.execute(
             "UPDATE todos SET due_time = NULL, urgent = 0, repeat = 0, repeat_unit = 'day',"
-            " repeat_every = 1, repeat_from = NULL, repeat_at = NULL, last_alarm = NULL, priority = ?,"
+            " repeat_every = 1, repeat_from = NULL, repeat_at = NULL, last_alarm = NULL,"
             " done = 0, done_date = NULL, done_at = NULL"
-            " WHERE diary = 1 OR address = 1", (PRIORITY_NORMAL,))
+            " WHERE diary = 1 OR address = 1")
         # Todos created before the manual order existed keep the order they were created in.
         self._conn.execute("UPDATE todos SET sort_index = id WHERE sort_index = 0")
         # Links on selected text (older data) become their text plus a link icon.
@@ -181,13 +173,6 @@ class TodoRepository:
         return due_date, due_time
 
     @staticmethod
-    def _clean_priority(priority) -> int:
-        priority = int(priority)
-        if priority not in (PRIORITY_LOW, PRIORITY_NORMAL, PRIORITY_URGENT):
-            raise ValueError(f"invalid priority: {priority!r}")
-        return priority
-
-    @staticmethod
     def _clean_span(start_time: Optional[str], end_time: Optional[str]):
         """Start and end time ("HH:MM"): both or neither; an end alone is invalid, a start alone
         ends at once."""
@@ -220,11 +205,11 @@ class TodoRepository:
     @staticmethod
     def _clean_plain(plain: bool, due_time: Optional[str], urgent: bool, repeat: bool,
                      repeat_unit: str, repeat_every: int, repeat_from: Optional[str],
-                     repeat_at: Optional[str], priority: int):
-        """A diary or address entry has no alarm (time), repeat rule or priority."""
+                     repeat_at: Optional[str]):
+        """A diary or address entry has no alarm (time) or repeat rule."""
         if not plain:
-            return due_time, urgent, repeat, repeat_unit, repeat_every, repeat_from, repeat_at, priority
-        return None, False, False, "day", 1, None, None, PRIORITY_NORMAL
+            return due_time, urgent, repeat, repeat_unit, repeat_every, repeat_from, repeat_at
+        return None, False, False, "day", 1, None, None
 
     @staticmethod
     def _to_todo(row: sqlite3.Row) -> Todo:
@@ -242,8 +227,6 @@ class TodoRepository:
             bool(row["repeat"]),
             row["done_date"],
             row["deleted_at"],
-            row["priority"],
-            row["missed_days"],
             bool(row["carried"]),
             row["last_alarm"],
             row["done_at"],
@@ -340,8 +323,6 @@ class TodoRepository:
         location: str = "",
         images: Sequence[str] = (),
         repeat: bool = False,
-        priority: int = PRIORITY_NORMAL,
-        missed_days: int = 0,
         carried: bool = False,
         repeat_unit: str = "day",
         repeat_every: int = 1,
@@ -359,9 +340,9 @@ class TodoRepository:
         start_time, end_time = self._clean_span(start_time, end_time)
         repeat_unit, repeat_every, repeat_from, repeat_at = self._clean_repeat(
             repeat_unit, repeat_every, repeat_from, repeat_at)
-        due_time, urgent, repeat, repeat_unit, repeat_every, repeat_from, repeat_at, priority = (
+        due_time, urgent, repeat, repeat_unit, repeat_every, repeat_from, repeat_at = (
             self._clean_plain(diary or address, due_time, urgent, repeat, repeat_unit, repeat_every,
-                              repeat_from, repeat_at, priority))
+                              repeat_from, repeat_at))
         created_at = datetime.now().isoformat(timespec="seconds")
         # A new todo goes to the end of the manual order.
         sort_index = self._conn.execute(
@@ -369,13 +350,13 @@ class TodoRepository:
         notes, notes_format = migrate_links(notes or "", notes_format or "")
         cur = self._conn.execute(
             "INSERT INTO todos (title, notes, created_at, due_date, due_time, urgent, location,"
-            " images, repeat, priority, missed_days, carried, last_alarm, repeat_unit, repeat_every,"
+            " images, repeat, carried, last_alarm, repeat_unit, repeat_every,"
             " repeat_from, repeat_at, diary, address, sort_index, start_time, end_time, notes_format,"
             " copied_from)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (title, notes, created_at, due_date, due_time, 1 if urgent else 0,
              location or "", json.dumps(list(images)), 1 if repeat else 0,
-             self._clean_priority(priority), max(0, int(missed_days)), 1 if carried else 0, due_time,
+             1 if carried else 0, due_time,
              repeat_unit, repeat_every, repeat_from, repeat_at, 1 if diary else 0, 1 if address else 0,
              sort_index, start_time, end_time, notes_format or "", copied_from),
         )
@@ -399,7 +380,6 @@ class TodoRepository:
         location: str = "",
         images: Sequence[str] = (),
         repeat: bool = False,
-        priority: int = PRIORITY_NORMAL,
         repeat_unit: str = "day",
         repeat_every: int = 1,
         repeat_from: Optional[str] = None,
@@ -419,19 +399,19 @@ class TodoRepository:
         start_time, end_time = self._clean_span(start_time, end_time)
         repeat_unit, repeat_every, repeat_from, repeat_at = self._clean_repeat(
             repeat_unit, repeat_every, repeat_from, repeat_at)
-        due_time, urgent, repeat, repeat_unit, repeat_every, repeat_from, repeat_at, priority = (
+        due_time, urgent, repeat, repeat_unit, repeat_every, repeat_from, repeat_at = (
             self._clean_plain(diary or address, due_time, urgent, repeat, repeat_unit, repeat_every,
-                              repeat_from, repeat_at, priority))
+                              repeat_from, repeat_at))
         if notes_format is not None:
             notes, notes_format = migrate_links(notes or "", notes_format or "")
         cur = self._conn.execute(
             "UPDATE todos SET title = ?, notes = ?, due_date = ?, due_time = ?, urgent = ?,"
-            " location = ?, images = ?, repeat = ?, priority = ?, last_alarm = COALESCE(?, last_alarm),"
+            " location = ?, images = ?, repeat = ?, last_alarm = COALESCE(?, last_alarm),"
             " repeat_unit = ?, repeat_every = ?, repeat_from = ?, repeat_at = ?, diary = ?, address = ?,"
             " start_time = ?, end_time = ?, notes_format = COALESCE(?, notes_format)"
             " WHERE id = ?",
             (title, notes or "", due_date, due_time, 1 if urgent else 0, location or "",
-             json.dumps(list(images)), 1 if repeat else 0, self._clean_priority(priority), due_time,
+             json.dumps(list(images)), 1 if repeat else 0, due_time,
              repeat_unit, repeat_every, repeat_from, repeat_at, 1 if diary else 0, 1 if address else 0,
              start_time, end_time, notes_format, todo_id),
         )
@@ -501,13 +481,6 @@ class TodoRepository:
         value = None if expanded is None else 1 if expanded else 0
         cur = self._conn.execute(
             "UPDATE todos SET expanded = ? WHERE id = ?", (value, todo_id))
-        self._conn.commit()
-        return cur.rowcount > 0
-
-    def set_missed_days(self, todo_id: int, missed_days: int) -> bool:
-        cur = self._conn.execute(
-            "UPDATE todos SET missed_days = ? WHERE id = ?", (max(0, int(missed_days)), todo_id)
-        )
         self._conn.commit()
         return cur.rowcount > 0
 
