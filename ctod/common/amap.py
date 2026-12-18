@@ -198,6 +198,7 @@ class AmapService(QObject):
     with searchFinished/reverseFinished; coordinates in and out of them are GCJ-02."""
 
     enabledChanged = Signal()
+    credentialsChanged = Signal()
     # request id, "ok" / "noResults" / "failed", label, lat, lon
     searchFinished = Signal(int, str, str, float, float)
     # request id, address ("" when the lookup failed or found nothing)
@@ -241,6 +242,7 @@ class AmapService(QObject):
         if (key, secret) != (self._key, self._secret):
             self._key, self._secret = key, secret
             self.enabledChanged.emit()
+            self.credentialsChanged.emit()
 
     @Slot(float, float, result="QVariantList")
     def toMap(self, latitude: float, longitude: float) -> list:

@@ -140,7 +140,7 @@ def main() -> int:
     # Login and automatic sync with a CToD server account; the address, port, username and
     # session token are remembered until logging out (the password is never saved).
     sync_service = SyncService(repo, model, Path(db_path).parent, QSettings(),
-                               pattern_store=pattern_store)
+                               pattern_store=pattern_store, amap_service=amap)
 
     engine = QQmlApplicationEngine()
     languages.set_engine(engine)

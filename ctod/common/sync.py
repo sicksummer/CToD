@@ -1,11 +1,12 @@
 """Log in to a CToD server account and keep the local todos in sync with it."""
 
+import hashlib
 import json
 import logging
 import urllib.parse
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from PySide6.QtCore import (
     Property,
@@ -65,7 +66,7 @@ class SyncService(QObject):
     syncFinished = Signal(bool)
 
     def __init__(self, repo: TodoRepository, model: TodoListModel, data_dir: Path,
-                 settings: QSettings, parent=None, pattern_store=None):
+                 settings: QSettings, parent=None, pattern_store=None, amap_service=None):
         super().__init__(parent)
         self._repo = repo
         self._model = model
@@ -74,6 +75,7 @@ class SyncService(QObject):
         self._baseline_path = self._data_dir / "sync_baseline.json"
         self._settings = settings
         self._patterns = pattern_store
+        self._amap = amap_service
         self._network = QNetworkAccessManager(self)
         self._host = str(settings.value(HOST_SETTING, "") or "")
         saved_port = str(settings.value(PORT_SETTING, "") or "")
@@ -104,6 +106,8 @@ class SyncService(QObject):
             signal.connect(self._schedule_sync)
         if pattern_store is not None:
             pattern_store.changed.connect(self._schedule_sync)
+        if amap_service is not None:
+            amap_service.credentialsChanged.connect(self._schedule_sync)
         # Resume the session saved before the last exit (the token is kept until logging out).
         QTimer.singleShot(0, self, self._resume)
 
@@ -365,7 +369,7 @@ class SyncService(QObject):
         if self._patterns is not None:
             self._sync_patterns(rows)
         else:
-            self._finish_sync_ok()
+            self._sync_settings(rows)
 
     def _finish_sync_ok(self) -> None:
         self._last_sync = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -444,6 +448,108 @@ class SyncService(QObject):
             return
         self._applying = False
         self._save_baseline(rows, patterns)
+        self._sync_settings(rows, patterns)
+
+    @staticmethod
+    def _credential_hash(value: str) -> str:
+        return hashlib.sha256(str(value or "").encode("utf-8")).hexdigest()
+
+    def _sync_settings(self, rows: List[dict], patterns: Optional[List[str]] = None) -> None:
+        if not self._logged_in:
+            return
+        if self._amap is None:
+            self._finish_sync_ok()
+            return
+        self._request("GET", "/api/v1/settings",
+                      handler=lambda s, d, e: self._on_settings_reply(rows, patterns, s, d, e))
+
+    def _on_settings_reply(self, rows: List[dict], patterns: Optional[List[str]], status: int,
+                           data: bytes, error: str) -> None:
+        if not self._logged_in:
+            return
+        if error or status == 0:
+            self._finish_sync(False, "network")
+            return
+        if status == 401:
+            self._clear_session("unauthorized")
+            self._finish_sync(False, "unauthorized")
+            return
+        if status != 200:
+            self._finish_sync(False, "server_error")
+            return
+        payload = self._json(data) or {}
+        settings = payload.get("settings")
+        if not isinstance(settings, dict):
+            self._finish_sync(False, "server_error")
+            return
+        local_key = str(self._amap.property("key") or "")
+        local_secret = str(self._amap.property("secret") or "")
+        server_key = str(settings.get("amapKey") or "")
+        server_secret = str(settings.get("amapSecret") or "")
+        local_hashes = (self._credential_hash(local_key), self._credential_hash(local_secret))
+        server_hashes = (self._credential_hash(server_key), self._credential_hash(server_secret))
+        base = self._load_amap_baseline()
+        upload = False
+        use = (local_key, local_secret)
+        if base is None:
+            if (local_key, local_secret) == (server_key, server_secret):
+                use = (local_key, local_secret)
+            elif server_key == "" and server_secret == "":
+                upload = True
+            else:
+                use = (server_key, server_secret)
+        else:
+            local_changed = local_hashes != base
+            server_changed = server_hashes != base
+            if local_changed and not server_changed:
+                upload = True
+            elif server_changed:
+                use = (server_key, server_secret)
+            else:
+                use = (local_key, local_secret)
+        if upload:
+            self._request("PATCH", "/api/v1/settings",
+                          body={"amapKey": local_key, "amapSecret": local_secret},
+                          handler=lambda s, d, e: self._on_settings_patch_reply(
+                              rows, patterns, local_key, local_secret, s, d, e))
+            return
+        self._apply_amap(rows, patterns, use[0], use[1])
+
+    def _on_settings_patch_reply(self, rows: List[dict], patterns: Optional[List[str]],
+                                 key: str, secret: str, status: int,
+                                 data: bytes, error: str) -> None:
+        if not self._logged_in:
+            return
+        if error or status == 0:
+            self._finish_sync(False, "network")
+            return
+        if status == 401:
+            self._clear_session("unauthorized")
+            self._finish_sync(False, "unauthorized")
+            return
+        if status != 200:
+            self._finish_sync(False, "server_error")
+            return
+        payload = self._json(data) or {}
+        settings = payload.get("settings")
+        if isinstance(settings, dict):
+            key = str(settings.get("amapKey") or "")
+            secret = str(settings.get("amapSecret") or "")
+        self._apply_amap(rows, patterns, key, secret)
+
+    def _apply_amap(self, rows: List[dict], patterns: Optional[List[str]],
+                    key: str, secret: str) -> None:
+        try:
+            self._applying = True
+            self._amap.setCredentials(key, secret)
+        except Exception:
+            log.exception("sync: cannot apply the account AMap credentials")
+            self._applying = False
+            self._finish_sync(False, "local_error")
+            return
+        self._applying = False
+        self._save_baseline(rows, patterns,
+                            (self._credential_hash(key), self._credential_hash(secret)))
         self._finish_sync_ok()
 
     def _finish_sync(self, ok: bool, code: str) -> None:
@@ -492,7 +598,16 @@ class SyncService(QObject):
         except ValueError:
             return []
 
-    def _save_baseline(self, rows: List[dict], patterns: Optional[List[str]] = None) -> None:
+    def _load_amap_baseline(self) -> Optional[Tuple[str, str]]:
+        data = self._load_baseline_data()
+        key = data.get("amapKeyHash")
+        secret = data.get("amapSecretHash")
+        if isinstance(key, str) and isinstance(secret, str):
+            return key, secret
+        return None
+
+    def _save_baseline(self, rows: List[dict], patterns: Optional[List[str]] = None,
+                       amap: Optional[Tuple[str, str]] = None) -> None:
         hashes = {}
         for row in rows:
             try:
@@ -501,14 +616,19 @@ class SyncService(QObject):
                 continue
         if patterns is None:
             patterns = self._load_pattern_baseline()
+        if amap is None:
+            amap = self._load_amap_baseline()
+        data = {
+            "target": self._target_key(),
+            "hashes": hashes,
+            "patterns": dedupe_patterns(list(patterns)),
+        }
+        if amap is not None:
+            data["amapKeyHash"], data["amapSecretHash"] = amap
         try:
             self._data_dir.mkdir(parents=True, exist_ok=True)
             temp = self._baseline_path.with_suffix(".tmp")
-            temp.write_text(json.dumps({
-                "target": self._target_key(),
-                "hashes": hashes,
-                "patterns": dedupe_patterns(list(patterns)),
-            }), encoding="utf-8")
+            temp.write_text(json.dumps(data), encoding="utf-8")
             temp.replace(self._baseline_path)
         except OSError:
             log.exception("sync: cannot write the baseline")
