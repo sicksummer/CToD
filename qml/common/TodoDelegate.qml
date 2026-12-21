@@ -110,16 +110,12 @@ SwipeDelegate {
         return stamp.length > 10 ? text + " " + stamp.substring(11, 16) : text
     }
 
-    // Created, completed (or reopened) and last modified times, each shown when recorded; when
-    // there is more than one, each is on its own line.
+    // Only Created and Modified are shown, each on its own line. Completing or reopening a todo
+    // also counts as a change and updates its Modified time (see TodoListModel.setDone).
     function historyLabel() {
         const parts = []
         if (createdAt !== "")
             parts.push(qsTr("Created: %1").arg(stampLabel(createdAt)))
-        if (done && doneAt !== "")
-            parts.push(qsTr("Completed: %1").arg(stampLabel(doneAt)))
-        else if (!done && reopenedAt !== "")
-            parts.push(qsTr("Reopened: %1").arg(stampLabel(reopenedAt)))
         if (modifiedAt !== "")
             parts.push(qsTr("Modified: %1").arg(stampLabel(modifiedAt)))
         return parts.join("\n")

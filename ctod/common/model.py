@@ -733,18 +733,27 @@ class TodoListModel(QAbstractListModel):
             return True  # nothing to change; keeps the completion / reopening time
         if self._locked(self._items[row]):
             return False
-        return self._set_done(todo_id, done, reopened=not done)
+        # Completing or reopening is a change to the todo, so it also updates the Modified time.
+        return self._set_done(todo_id, done, reopened=not done, mark_modified=True)
 
     def _set_done(self, todo_id: int, done: bool, day: Optional[date] = None,
-                  done_at: Optional[str] = None, reopened: bool = False) -> bool:
+                  done_at: Optional[str] = None, reopened: bool = False,
+                  mark_modified: bool = False) -> bool:
         row = self._row_of(todo_id)
         if row < 0 or not self._repo.set_done(todo_id, done, day, done_at, reopened):
             return False
+        if mark_modified:
+            self._repo.set_modified(todo_id)
         old = self._items[row]
         self._items[row] = self._repo.get(todo_id)
+        roles = []
         if old.done != done or old.reopened_at != self._items[row].reopened_at:
+            roles = [self.DoneRole, self.DoneAtRole, self.ReopenedAtRole]
+        if mark_modified and old.modified_at != self._items[row].modified_at:
+            roles.append(self.ModifiedAtRole)
+        if roles:
             idx = self.index(row)
-            self.dataChanged.emit(idx, idx, [self.DoneRole, self.DoneAtRole, self.ReopenedAtRole])
+            self.dataChanged.emit(idx, idx, roles)
         return True
 
     def roll_repeats(self, today: Optional[date] = None, now: Optional[datetime] = None) -> int:
