@@ -110,7 +110,8 @@ SwipeDelegate {
         return stamp.length > 10 ? text + " " + stamp.substring(11, 16) : text
     }
 
-    // Created, completed (or reopened) and last modified times, each shown when recorded.
+    // Created, completed (or reopened) and last modified times, each shown when recorded; when
+    // there is more than one, each is on its own line.
     function historyLabel() {
         const parts = []
         if (createdAt !== "")
@@ -121,7 +122,7 @@ SwipeDelegate {
             parts.push(qsTr("Reopened: %1").arg(stampLabel(reopenedAt)))
         if (modifiedAt !== "")
             parts.push(qsTr("Modified: %1").arg(stampLabel(modifiedAt)))
-        return parts.join("  ")
+        return parts.join("\n")
     }
 
     // "yyyy/M/d" of the diary entry's day (its creation day if it has none), for the diary list.

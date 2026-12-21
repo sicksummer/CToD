@@ -46,7 +46,7 @@ function historyLabel(todo) {
   if (todo.done && todo.doneAt) parts.push(t("Completed: %1", formatStamp(todo.doneAt)));
   else if (!todo.done && todo.reopenedAt) parts.push(t("Reopened: %1", formatStamp(todo.reopenedAt)));
   if (todo.modifiedAt) parts.push(t("Modified: %1", formatStamp(todo.modifiedAt)));
-  return parts.join("  ");
+  return parts.join("\n");
 }
 
 export class MainView {
