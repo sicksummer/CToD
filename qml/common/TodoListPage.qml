@@ -67,6 +67,15 @@ Page {
             return "#FF3B30"
         return "#8E8E93"
     }
+    // Clicking the connection status button syncs with the server (or opens the login dialog).
+    function refreshFromServer() {
+        if (!page.syncService)
+            return
+        if (page.syncService.loggedIn)
+            page.syncService.syncNow()
+        else
+            loginDialog.openDialog()
+    }
     // Chinese lunar dates in the date view (LunarCalendar); optional.
     property var lunarCalendar: null
     // "address" / "diary": the address or diary list is shown instead of the date view.
@@ -148,28 +157,56 @@ Page {
     header: Item {
         implicitHeight: 56
 
-        // Server connection at the far left of the top bar, on the same row as "•••".
-        Row {
-            id: serverStatusRow
+        // Server connection button at the far left of the top bar, on the same row as "•••".
+        // Clicking it syncs with the server (or opens the login dialog when not logged in).
+        AbstractButton {
+            id: serverStatusButton
             objectName: "serverStatus"
             visible: page.serverStatusText !== "" && page.subList === ""
             anchors.left: parent.left
-            anchors.leftMargin: 16
+            anchors.leftMargin: 12
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 4
+            implicitWidth: serverStatusContent.implicitWidth + 18
+            implicitHeight: 28
+            leftPadding: 9
+            rightPadding: 9
+            topPadding: 4
+            bottomPadding: 4
+            onClicked: page.refreshFromServer()
 
-            Rectangle {
-                width: 6
-                height: 6
-                radius: 3
-                color: page.serverStatusColor
-                anchors.verticalCenter: parent.verticalCenter
+            background: Rectangle {
+                radius: height / 2
+                color: serverStatusButton.down ? "#D1D1D6"
+                     : serverStatusButton.hovered ? "#E5E5EA" : "transparent"
+                border.width: 1
+                border.color: "#D1D1D6"
             }
-            Label {
-                objectName: "serverStatusText"
-                text: page.serverStatusText
-                color: page.serverStatusColor
-                font.pixelSize: 12
+
+            contentItem: Item {
+                id: serverStatusContent
+                implicitWidth: serverStatusLayout.implicitWidth
+                implicitHeight: serverStatusLayout.implicitHeight
+
+                Row {
+                    id: serverStatusLayout
+                    anchors.centerIn: parent
+                    spacing: 4
+
+                    Rectangle {
+                        width: 6
+                        height: 6
+                        radius: 3
+                        color: page.serverStatusColor
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Label {
+                        objectName: "serverStatusText"
+                        text: page.serverStatusText
+                        color: page.serverStatusColor
+                        font.pixelSize: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
             }
         }
 
@@ -177,8 +214,8 @@ Page {
         Label {
             objectName: "testModeTag"
             visible: page.todoModel.testMode && page.subList === ""
-            anchors.left: serverStatusRow.visible ? serverStatusRow.right : parent.left
-            anchors.leftMargin: serverStatusRow.visible ? 8 : 16
+            anchors.left: serverStatusButton.visible ? serverStatusButton.right : parent.left
+            anchors.leftMargin: serverStatusButton.visible ? 8 : 16
             anchors.verticalCenter: parent.verticalCenter
             text: qsTr("Test mode")
             color: "white"

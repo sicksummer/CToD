@@ -169,6 +169,14 @@ input, textarea {
 
 .topbar-status {
   flex: 0 0 auto;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(118, 118, 128, 0.12);
+  cursor: pointer;
+}
+
+.topbar-status:active {
+  background: rgba(118, 118, 128, 0.28);
 }
 
 .round-icon-button {

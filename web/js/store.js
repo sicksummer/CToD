@@ -171,6 +171,18 @@ export class Store {
     return this.refreshing;
   }
 
+  async refreshNow() {
+    if (!this.state) return false;
+    try {
+      await this.refresh();
+      this._setConnection("connected");
+      return true;
+    } catch (err) {
+      if (err && err.code === "network_error") this._setConnection("disconnected");
+      throw err;
+    }
+  }
+
   async getTodo(todoId) {
     const data = await apiGet(`/api/v1/todos/${todoId}`);
     return data.todo;

@@ -79,9 +79,10 @@ export class MainView {
   }
 
   _build() {
-    this.topbarStatus = h("div", { class: "day-status topbar-status" },
+    this.topbarStatus = h("button", { type: "button", class: "day-status topbar-status" },
       h("span", { class: "day-status-dot" }),
       h("span", { class: "day-status-text" }));
+    this.topbarStatus.addEventListener("click", () => this.refreshFromServer());
     this.backButton = h("button", { type: "button", class: "round-icon-button", text: "✕", "aria-label": "Back" });
     this.topbarTitle = h("div", { class: "topbar-title" });
     this.moreButton = h("button", { type: "button", class: "more-button", text: "•••" });
@@ -872,6 +873,22 @@ export class MainView {
     this.progressBox.appendChild(bar);
   }
 
+  async refreshFromServer() {
+    if (!store.state || this._refreshingFromServer) return;
+    this._refreshingFromServer = true;
+    try {
+      await store.refreshNow();
+    } catch (err) {
+      if (!err || err.status !== 401) {
+        showToast(err && err.code === "network_error"
+          ? t("Network error; check the server connection")
+          : (err && (err.detail || err.code)) || t("Network error; check the server connection"));
+      }
+    } finally {
+      this._refreshingFromServer = false;
+    }
+  }
+
   render() {
     if (!store.state) return;
     if (this._drag) return;
@@ -883,10 +900,11 @@ export class MainView {
     this.moreButton.style.display = sub ? "none" : "";
     this.topbarStatus.style.display = sub ? "none" : "";
     const connected = state.connection !== "disconnected";
+    const statusText = connected ? t("Connected") : t("Disconnected");
     this.topbarStatus.classList.toggle("connected", connected);
     this.topbarStatus.classList.toggle("disconnected", !connected);
-    this.topbarStatus.querySelector(".day-status-text").textContent =
-      connected ? t("Connected") : t("Disconnected");
+    this.topbarStatus.querySelector(".day-status-text").textContent = statusText;
+    this.topbarStatus.setAttribute("aria-label", statusText);
     this.dayEmpty.textContent = t("No tasks");
     this.addressEmpty.textContent = t("No addresses");
     this.diaryEmpty.textContent = t("No diary entries");
