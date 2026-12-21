@@ -692,6 +692,32 @@ class SyncService(QObject):
         self._handler = handler
         reply.finished.connect(lambda r=reply: self._on_reply(r))
 
+    def _adopt_final_url(self, final_url: QUrl) -> None:
+        """After a redirect (HTTP -> HTTPS), keep using the final scheme/host/port."""
+        if not final_url.isValid() or not final_url.host():
+            return
+        scheme = final_url.scheme().lower()
+        if scheme not in ("http", "https"):
+            return
+        host = final_url.host()
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        port = final_url.port()
+        if port == -1:
+            port = 443 if scheme == "https" else 80
+        base = f"{scheme}://{host}:{port}"
+        if base == self._base_url:
+            return
+        self._base_url = base
+        new_host = f"{scheme}://{host}"
+        new_port = str(port)
+        if new_host != self._host or new_port != self._port:
+            self._host, self._port = new_host, new_port
+            self._settings.setValue(HOST_SETTING, new_host)
+            self._settings.setValue(PORT_SETTING, new_port)
+            self._settings.sync()
+            self.stateChanged.emit()
+
     def _on_reply(self, reply: QNetworkReply) -> None:
         if reply is not self._reply:
             reply.deleteLater()
@@ -705,6 +731,9 @@ class SyncService(QObject):
         error = ""
         if reply.error() != QNetworkReply.NetworkError.NoError and status == 0:
             error = "network"
+        final_url = QUrl(reply.url())
         reply.deleteLater()
+        if status != 0:
+            self._adopt_final_url(final_url)
         if handler is not None:
             handler(status, data, error)
