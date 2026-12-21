@@ -22,6 +22,8 @@ export class Store {
     this.clockBase = null;
     this.refreshing = null;
     this._refreshingNow = null;
+    this._pollingRevision = null;
+    this._lastPollStarted = 0;
     this._manualSyncing = false;
     this.listening = false;
     setConnectionHandler(connected => this._setConnection(connected ? "connected" : "disconnected"));
@@ -123,7 +125,9 @@ export class Store {
   startPolling() {
     if (this.pollingTimer) clearInterval(this.pollingTimer);
     this.pollingTimer = setInterval(() => {
-      if (this.state && document.visibilityState === "visible") this.pollRevision();
+      // Do not check document.visibilityState here: in an iOS standalone Web App it can stay
+      // "hidden" after returning from the background, which stopped all polling until a reopen.
+      if (this.state) this.pollRevision();
     }, 15000);
   }
 
@@ -134,20 +138,33 @@ export class Store {
 
   async pollRevision() {
     if (!this.state) return;
-    try {
-      const data = await apiGet("/api/v1/revision");
-      const todayChanged = data.today !== this.state.today;
-      this.syncClock(data.serverNow, data.today);
-      if (data.revision !== this.state.revision) {
-        await this.refresh();
-      } else if (todayChanged) {
-        this.state.today = data.today;
-        this.emit({ kind: "clock" });
+    if (this._pollingRevision) return this._pollingRevision;
+    this._lastPollStarted = Date.now();
+    this._pollingRevision = (async () => {
+      try {
+        const data = await apiGet("/api/v1/revision");
+        const todayChanged = data.today !== this.state.today;
+        this.syncClock(data.serverNow, data.today);
+        if (data.revision !== this.state.revision) {
+          await this.refresh();
+        } else if (todayChanged) {
+          this.state.today = data.today;
+          this.emit({ kind: "clock" });
+        }
+      } catch (err) {
+        if (err && err.status === 401) return;
+        console.warn("poll failed", err);
+      } finally {
+        this._pollingRevision = null;
       }
-    } catch (err) {
-      if (err && err.status === 401) return;
-      console.warn("poll failed", err);
-    }
+    })();
+    return this._pollingRevision;
+  }
+
+  pollRevisionIfStale(maxAgeMs = 5000) {
+    if (!this.state || this._pollingRevision) return;
+    if (Date.now() - this._lastPollStarted < maxAgeMs) return;
+    this.pollRevision();
   }
 
   async refresh() {

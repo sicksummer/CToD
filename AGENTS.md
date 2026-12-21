@@ -94,4 +94,5 @@
 - 桌面版通过 HTTP 80 登录自动升级到 HTTPS（`ctod/common/sync.py` 的 `_adopt_final_url`、Nginx 端口 80 改为 308 跳转、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了单元测试（`build_base_url` / `SyncService` 重定向后保存 `https://` 和 `443` 的用例）、`tests/ui/ui_full_test.py` 的登录检查项、以及全量 pytest；只验证了 Qt 跟随 308 的登录请求、真实 `SyncService` 登录后地址保存，以及相关 42 项测试。
 - Windows 标题和备注一次退格删除完整 emoji（`qml/common/TodoDetailPage.qml` 的 `deleteEmojiCluster` 等、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了单元测试、`tests/ui/ui_full_test.py` 的相关按键检查项、以及全量 pytest / 全量 QML 检查（只验证了 Windows 真实 QML 窗口里标题和备注的 1️⃣、❤️ 一次 Backspace/Delete 删除、普通字符与单码点 emoji 退格正常、`qmllint` 和启动检查）。
 - 主界面服务器连接状态改为可点击按钮（`qml/common/TodoListPage.qml`、`web/js/main-view.js`、`web/js/store.js`、`web/css/app.css`、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了单元测试、`tests/ui/ui_full_test.py` 和 `tests/ui/web_full_test.py` 的状态按钮检查项、以及全量 pytest / 全量 QML 检查（只验证了 Windows 真实 QML 窗口与 Edge 无头移动视口里的按钮样式、点击同步/刷新/Syncing… 状态与离线提示、`qmllint` 和启动检查）。
+- Web 端从后台恢复后自动刷新（`web/js/store.js`、`web/js/app.js`、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了单元测试、`tests/ui/web_full_test.py` 的轮询/恢复检查项、以及全量 pytest；只验证了 Edge 无头移动视口里 `focus`、`pageshow`、`pointerdown`、`visibilityState=hidden` 下定时器的自动刷新，以及相关静态测试和树莓派部署。
 
