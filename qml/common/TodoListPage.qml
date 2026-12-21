@@ -326,10 +326,9 @@ Page {
             now: page.now
             testMode: page.todoModel.testMode
             // The date view and the address list may be reordered by long press and drag (see the
-            // delegate); the diary list keeps its order (newest first). The date view shows each
-            // todo's start/end time in a column on the left, the diary list when it was written.
+            // delegate); the diary list keeps its order (newest first). Only the diary list shows
+            // the entry's day in a column on the left.
             reorderable: ListView.view !== diaryList
-            showTime: ListView.view === dayList
             showDay: ListView.view === diaryList
             // Hiding completed todos drops a todo once it is completed.
             hideWhenDone: ListView.view === dayList && !page.showCompleted

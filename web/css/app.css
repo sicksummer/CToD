@@ -660,13 +660,6 @@ input, textarea {
   color: var(--gray);
 }
 
-.time-end {
-  font-size: 12px;
-  line-height: 1.3;
-  color: var(--gray);
-  white-space: nowrap;
-}
-
 .row-done {
   width: 32px;
   height: 32px;

@@ -42,9 +42,7 @@ SwipeDelegate {
     // "YYYY-MM-DD HH:MM" it was last changed on the details page (its creation time if never).
     required property string modifiedAt
     required property int index          // row in the view
-    // The date view shows the time in a column on the left, like a calendar's day.
-    property bool showTime: false
-    // The diary list shows the entry's day in that column instead.
+    // The diary list shows the entry's day in a column on the left; the date view has no column.
     property bool showDay: false
     // The address list: the row gets a navigation button at the right of its title, which opens
     // directions to the address's location on the AMap web page.
@@ -126,21 +124,13 @@ SwipeDelegate {
         return parts.join("  ")
     }
 
-    // "yyyy/M/d" of the diary entry's day (its creation day if it has none), for the diary list;
-    // the time goes below it (see diaryTime).
+    // "yyyy/M/d" of the diary entry's day (its creation day if it has none), for the diary list.
     function dayLabel() {
         const stamp = dueDate !== "" ? dueDate : createdAt
         if (stamp === "")
             return ""
         const day = new Date(stamp.substring(0, 10) + "T00:00:00")
         return day.toLocaleDateString(Qt.locale(Qt.uiLanguage), "yyyy/M/d")
-    }
-
-    // "HH:MM" it was written if that was on the diary entry's day, else "00:00" (an entry written
-    // for an earlier or a later day).
-    function diaryTime() {
-        const day = dueDate !== "" ? dueDate : createdAt.substring(0, 10)
-        return createdAt.substring(0, 10) === day ? createdAt.substring(11, 16) : "00:00"
     }
 
     signal editRequested()
@@ -401,15 +391,15 @@ SwipeDelegate {
     contentItem: RowLayout {
         spacing: 12
 
-        // Start above end (the end only when it differs), level with the title; the diary list
-        // shows the diary entry's day instead, with the time it was written on that day (or 00:00).
+        // The diary list shows the diary entry's day, level with the title; the date view has no
+        // time column on the left.
         Column {
             objectName: "timeColumn"
-            visible: delegate.showTime || delegate.showDay
+            visible: delegate.showDay
             Layout.alignment: Qt.AlignTop
             Layout.topMargin: 6
-            // The diary list: wide enough for any day, so the rows line up.
-            Layout.preferredWidth: delegate.showDay ? dayMetrics.advanceWidth + 2 : 40
+            // Wide enough for any day, so the rows line up.
+            Layout.preferredWidth: dayMetrics.advanceWidth + 2
 
             TextMetrics {
                 id: dayMetrics
@@ -420,18 +410,10 @@ SwipeDelegate {
 
             Label {
                 objectName: "startTimeLabel"
-                text: delegate.showDay ? delegate.dayLabel() : delegate.startTime
+                text: delegate.dayLabel()
                 font.pixelSize: 13
                 font.features: { "tnum": 1 }
                 color: delegate.shownDone || delegate.carried ? "#8E8E93" : Material.foreground
-            }
-            Label {
-                objectName: "endTimeLabel"
-                visible: delegate.showDay ? text !== "" : delegate.endTime !== delegate.startTime
-                text: delegate.showDay ? delegate.diaryTime() : delegate.endTime
-                font.pixelSize: 12
-                font.features: { "tnum": 1 }
-                color: "#8E8E93"
             }
         }
 

@@ -11,12 +11,6 @@ import { openDialog, confirmDialog, openPopover, showToast, openNoteLink } from 
 import { openAmapUrl } from "./maplink.js";
 import { openSearchView } from "./search-view.js";
 
-function diaryTime(todo) {
-  const created = todo.createdAt || "";
-  const day = todo.dueDate || created.slice(0, 10);
-  return created.slice(0, 10) === day ? created.slice(11, 16) : "00:00";
-}
-
 function repeatEveryText(unit, every) {
   if (unit === "year") return t("Every year");
   if (unit === "hour") return t("Every %1 hours", every);
@@ -435,7 +429,6 @@ export class MainView {
 
   _buildRow(todo, viewKind, list) {
     const locked = store.locked(todo);
-    const showTime = viewKind === "day";
     const showDay = viewKind === "diary";
     const reorderable = viewKind !== "diary";
     const navigable = viewKind === "address";
@@ -447,23 +440,12 @@ export class MainView {
     });
 
     const children = [];
-    if (showTime || showDay) {
-      const timeCol = h("div", { class: "row-time-col" + (showDay ? " diary-col" : "") });
-      if (showDay) {
-        timeCol.appendChild(h("div", {
-          class: "time-main" + (todo.done || todo.carried ? " muted" : ""),
-          text: formatYMD(todo.dueDate || todo.createdAt),
-        }));
-        timeCol.appendChild(h("div", { class: "time-end", text: diaryTime(todo) }));
-      } else {
-        timeCol.appendChild(h("div", {
-          class: "time-main" + (todo.done || todo.carried ? " muted" : ""),
-          text: todo.startTime,
-        }));
-        if (todo.endTime !== todo.startTime) {
-          timeCol.appendChild(h("div", { class: "time-end", text: todo.endTime }));
-        }
-      }
+    if (showDay) {
+      const timeCol = h("div", { class: "row-time-col diary-col" });
+      timeCol.appendChild(h("div", {
+        class: "time-main" + (todo.done || todo.carried ? " muted" : ""),
+        text: formatYMD(todo.dueDate || todo.createdAt),
+      }));
       children.push(timeCol);
     }
     children.push(this._buildDoneButton(todo, locked, hideWhenDone));
