@@ -251,6 +251,154 @@ Page {
         titleField.cursorPosition = start + value.length
     }
 
+    // Emoji such as 1️⃣ (digit + variation selector + combining enclosing keycap), ❤️, skin-tone
+    // and ZWJ sequences are several code points. Qt's TextInput/TextEdit Backspace and Delete
+    // remove one code point at a time, so find the whole user-perceived character to remove.
+    function codePointBefore(text, pos) {
+        if (pos <= 0)
+            return { code: -1, start: pos }
+        const low = text.charCodeAt(pos - 1)
+        if (low >= 0xDC00 && low <= 0xDFFF && pos >= 2) {
+            const high = text.charCodeAt(pos - 2)
+            if (high >= 0xD800 && high <= 0xDBFF)
+                return { code: ((high - 0xD800) << 10) + (low - 0xDC00) + 0x10000, start: pos - 2 }
+        }
+        return { code: text.charCodeAt(pos - 1), start: pos - 1 }
+    }
+
+    function codePointAt(text, pos) {
+        if (pos >= text.length)
+            return { code: -1, end: pos }
+        const first = text.charCodeAt(pos)
+        if (first >= 0xD800 && first <= 0xDBFF && pos + 1 < text.length) {
+            const low = text.charCodeAt(pos + 1)
+            if (low >= 0xDC00 && low <= 0xDFFF)
+                return { code: ((first - 0xD800) << 10) + (low - 0xDC00) + 0x10000, end: pos + 2 }
+        }
+        return { code: first, end: pos + 1 }
+    }
+
+    function isVariationSelector(code) {
+        return (code >= 0xFE00 && code <= 0xFE0F) || (code >= 0xE0100 && code <= 0xE01EF)
+    }
+
+    function isCombiningMark(code) {
+        return (code >= 0x0300 && code <= 0x036F)
+            || (code >= 0x1AB0 && code <= 0x1AFF)
+            || (code >= 0x1DC0 && code <= 0x1DFF)
+            || (code >= 0x20D0 && code <= 0x20FF)   // includes U+20E3 combining enclosing keycap
+            || (code >= 0xFE20 && code <= 0xFE2F)
+    }
+
+    function isEmojiModifier(code) {
+        return code >= 0x1F3FB && code <= 0x1F3FF
+    }
+
+    function isRegionalIndicator(code) {
+        return code >= 0x1F1E6 && code <= 0x1F1FF
+    }
+
+    function clusterStartBefore(text, pos) {
+        let i = pos
+        while (i > 0) {
+            while (i > 0) {
+                const cp = codePointBefore(text, i)
+                if (isVariationSelector(cp.code) || isCombiningMark(cp.code) || isEmojiModifier(cp.code))
+                    i = cp.start
+                else
+                    break
+            }
+            if (i <= 0)
+                break
+            const base = codePointBefore(text, i)
+            i = base.start
+            if (isRegionalIndicator(base.code) && i > 0) {
+                const prev = codePointBefore(text, i)
+                if (isRegionalIndicator(prev.code))
+                    i = prev.start
+            }
+            if (i > 0) {
+                const joiner = codePointBefore(text, i)
+                if (joiner.code === 0x200D) {
+                    i = joiner.start
+                    continue
+                }
+            }
+            break
+        }
+        return i
+    }
+
+    function clusterEndAt(text, pos) {
+        let i = pos
+        while (i < text.length) {
+            const base = codePointAt(text, i)
+            if (base.code < 0)
+                break
+            i = base.end
+            if (isRegionalIndicator(base.code)) {
+                const next = codePointAt(text, i)
+                if (isRegionalIndicator(next.code))
+                    i = next.end
+            }
+            while (i < text.length) {
+                const cp = codePointAt(text, i)
+                if (isVariationSelector(cp.code) || isCombiningMark(cp.code) || isEmojiModifier(cp.code))
+                    i = cp.end
+                else
+                    break
+            }
+            if (i < text.length) {
+                const joiner = codePointAt(text, i)
+                if (joiner.code === 0x200D) {
+                    i = joiner.end
+                    continue
+                }
+            }
+            break
+        }
+        return i
+    }
+
+    function codePointCount(text, start, end) {
+        let count = 0
+        let i = start
+        while (i < end) {
+            const cp = codePointAt(text, i)
+            if (cp.code < 0)
+                break
+            i = cp.end
+            count++
+        }
+        return count
+    }
+
+    // Removes a whole multi-code-point character (e.g. 1️⃣) next to the cursor with one Backspace or
+    // Delete; plain characters and single-code-point emoji keep Qt's default editing.
+    function deleteEmojiCluster(field, event) {
+        if (field.readOnly)
+            return false
+        if (event.key !== Qt.Key_Backspace && event.key !== Qt.Key_Delete)
+            return false
+        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+            return false
+        if (field.selectionStart !== field.selectionEnd)
+            return false
+        const text = field.text
+        const cursor = field.cursorPosition
+        const from = event.key === Qt.Key_Backspace ? clusterStartBefore(text, cursor) : cursor
+        const to = event.key === Qt.Key_Backspace ? cursor : clusterEndAt(text, cursor)
+        if (to <= from || codePointCount(text, from, to) <= 1)
+            return false
+        field.remove(from, to)
+        field.cursorPosition = from
+        if (field.objectName === "titleField")
+            page.titleText = field.text
+        else if (field.objectName === "notesArea")
+            page.syncNotes()
+        return true
+    }
+
     // Types text (a number or an icon emoji) at the notes cursor, replacing the selection.
     function insertNotesText(text) {
         const start = notesArea.selectionStart
@@ -830,6 +978,10 @@ Page {
                         bottomPadding: 14
                         background: Item {}
                         Layout.fillWidth: true
+                        Keys.onPressed: function(event) {
+                            if (page.deleteEmojiCluster(titleField, event))
+                                event.accepted = true
+                        }
 
                         // Material's placeholder floats above the text; use a plain hint instead.
                         Label {
@@ -1122,7 +1274,9 @@ Page {
                         Layout.fillWidth: true
                         Layout.minimumHeight: 72
                         Keys.onPressed: function(event) {
-                            if (event.matches(StandardKey.Copy) && notesArea.selectionEnd > notesArea.selectionStart) {
+                            if (page.deleteEmojiCluster(notesArea, event)) {
+                                event.accepted = true
+                            } else if (event.matches(StandardKey.Copy) && notesArea.selectionEnd > notesArea.selectionStart) {
                                 if (page.notesEditor.copySelection(notesArea.textDocument,
                                                                    notesArea.selectionStart,
                                                                    notesArea.selectionEnd))
