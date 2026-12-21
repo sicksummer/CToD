@@ -21,11 +21,14 @@ export class Store {
     this.listeners = new Set();
     this.clockBase = null;
     this.refreshing = null;
+    this._refreshingNow = null;
+    this._manualSyncing = false;
     this.listening = false;
     setConnectionHandler(connected => this._setConnection(connected ? "connected" : "disconnected"));
   }
 
   _setConnection(status) {
+    if (this._manualSyncing && status !== "syncing") return;
     if (!this.state || this.state.connection === status) return;
     this.state.connection = status;
     this.emit({ kind: "connection" });
@@ -173,14 +176,29 @@ export class Store {
 
   async refreshNow() {
     if (!this.state) return false;
-    try {
-      await this.refresh();
-      this._setConnection("connected");
-      return true;
-    } catch (err) {
-      if (err && err.code === "network_error") this._setConnection("disconnected");
-      throw err;
-    }
+    if (this._refreshingNow) return this._refreshingNow;
+    const started = Date.now();
+    this._manualSyncing = true;
+    this._setConnection("syncing");
+    this._refreshingNow = (async () => {
+      try {
+        await this.refresh();
+        // Keep the Syncing… state visible long enough to be noticed on fast local connections.
+        const remaining = Math.max(0, 600 - (Date.now() - started));
+        if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+        this._manualSyncing = false;
+        this._setConnection("connected");
+        return true;
+      } catch (err) {
+        this._manualSyncing = false;
+        if (err && err.code === "network_error") this._setConnection("disconnected");
+        else if (err && err.status !== 401) this._setConnection("connected");
+        throw err;
+      } finally {
+        this._refreshingNow = null;
+      }
+    })();
+    return this._refreshingNow;
   }
 
   async getTodo(todoId) {

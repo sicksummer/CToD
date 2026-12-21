@@ -494,6 +494,10 @@ input, textarea {
   color: #FF3B30;
 }
 
+.day-status.syncing {
+  color: #007AFF;
+}
+
 .icon-button {
   position: relative;
   width: 36px;
