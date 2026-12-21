@@ -185,6 +185,10 @@ class TodoListModel(QAbstractListModel):
     ModifiedAtRole = Qt.UserRole + 29
     # Whether the row shows its notes (remembered per todo; without a choice: when it has notes).
     ExpandedRole = Qt.UserRole + 30
+    # How many times an uncompleted todo was carried over to a later day (reset when done).
+    DelayTimesRole = Qt.UserRole + 31
+    # Whether modified_at was actually recorded (it is empty until the todo changes).
+    HasModifiedRole = Qt.UserRole + 32
 
     dueDaysChanged = Signal()
     trashChanged = Signal()
@@ -260,6 +264,10 @@ class TodoListModel(QAbstractListModel):
                 "notesSnippet": make_snippet(item.notes, query),
                 "dueDate": item.due_date or "",
                 "done": bool(item.done),
+                "createdAt": item.created_at[:16].replace("T", " "),
+                "modifiedAt": item.modified_at or "",
+                "doneAt": (item.done_at or item.done_date or "") if item.done else "",
+                "delayTimes": int(item.delay_times or 0),
             })
         return results
 
@@ -334,6 +342,10 @@ class TodoListModel(QAbstractListModel):
             return item.modified_at or item.created_at[:16].replace("T", " ")
         if role == self.ExpandedRole:
             return item.expanded if item.expanded is not None else bool(item.notes)
+        if role == self.DelayTimesRole:
+            return int(item.delay_times or 0)
+        if role == self.HasModifiedRole:
+            return bool(item.modified_at)
         return None
 
     def roleNames(self):
@@ -364,6 +376,8 @@ class TodoListModel(QAbstractListModel):
             self.EndTimeRole: QByteArray(b"endTime"),
             self.ModifiedAtRole: QByteArray(b"modifiedAt"),
             self.ExpandedRole: QByteArray(b"expanded"),
+            self.DelayTimesRole: QByteArray(b"delayTimes"),
+            self.HasModifiedRole: QByteArray(b"hasModified"),
         }
 
     def _image_urls(self, todo: Todo) -> List[str]:
@@ -749,8 +763,10 @@ class TodoListModel(QAbstractListModel):
         roles = []
         if old.done != done or old.reopened_at != self._items[row].reopened_at:
             roles = [self.DoneRole, self.DoneAtRole, self.ReopenedAtRole]
+        if old.delay_times != self._items[row].delay_times:
+            roles.append(self.DelayTimesRole)
         if mark_modified and old.modified_at != self._items[row].modified_at:
-            roles.append(self.ModifiedAtRole)
+            roles.extend([self.ModifiedAtRole, self.HasModifiedRole])
         if roles:
             idx = self.index(row)
             self.dataChanged.emit(idx, idx, roles)
@@ -842,9 +858,10 @@ class TodoListModel(QAbstractListModel):
         Returns the number of todos carried over.
 
         The copy keeps everything (notes with copies of the images, alarm time, location, repeat
-        rule, ...) except its times: it counts as created today at DAY_START, not modified, and
-        starts then (no chosen start / end). The earlier day keeps the todo as a carried-over,
-        non-repeating record: it can no longer be completed or changed, only copied or deleted.
+        rule, ...) except its times: it counts as created today at DAY_START, modified now and
+        delayed one more time, and starts then (no chosen start / end). The earlier day keeps the
+        todo as a carried-over, non-repeating record: it can no longer be completed or changed,
+        only copied or deleted.
         A repeating todo (every N days / every year) is carried over the same way, day after day:
         the latest copy, with whatever was changed on it, carries the rule (and the period's day,
         see period_anchor) on, so on its period's days it is that day's occurrence. Minute / hour
@@ -869,11 +886,16 @@ class TodoListModel(QAbstractListModel):
             root = item.copied_from if item.copied_from is not None else item.id
             copy = self.add(item.title, notes, due_date=today_text, due_time=item.due_time,
                             urgent=item.urgent, location=item.location, images=names,
-                            notes_format=notes_format, copied_from=root, **repeat)
+                            notes_format=notes_format, copied_from=root,
+                            delay_times=(item.delay_times or 0) + 1, **repeat)
             if copy is None:
                 self._delete_images(names)
                 continue
-            self._refresh(copy.id, self._repo.set_created(copy.id, f"{today_text}T{DAY_START}:00"))
+            changed = self._repo.set_created(copy.id, f"{today_text}T{DAY_START}:00")
+            # Delaying counts as a change; never stamp it before the copy's 09:00 creation time.
+            modified_at = max(datetime.now().strftime(_STAMP), f"{today_text} {DAY_START}")
+            changed = self._repo.set_modified(copy.id, modified_at) or changed
+            self._refresh(copy.id, changed)
             if item.repeat:
                 self._change(item.id, repeat=False, repeat_from=None, repeat_at=None)
             self._refresh(item.id, self._repo.set_carried(item.id, True))
@@ -905,6 +927,9 @@ class TodoListModel(QAbstractListModel):
             self._delete_images(names)
         elif done:
             self._set_done(copy.id, True, date.fromisoformat(day), item.done_at)
+            stamp = item.modified_at or item.done_at or item.done_date
+            if stamp:
+                self._refresh(copy.id, self._repo.set_modified(copy.id, stamp))
 
     @Slot(int, result=bool)
     def remove(self, todo_id):

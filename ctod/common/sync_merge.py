@@ -19,7 +19,7 @@ SYNC_FIELDS = (
     "images", "repeat", "done_date", "deleted_at", "carried",
     "last_alarm", "done_at", "reopened_at", "repeat_unit", "repeat_every", "repeat_from",
     "repeat_at", "diary", "address", "sort_index", "start_time", "end_time", "modified_at",
-    "expanded", "notes_format", "copied_from",
+    "expanded", "notes_format", "copied_from", "delay_times",
 )
 _BOOL_FIELDS = ("done", "urgent", "repeat", "carried", "diary", "address")
 _OPTIONAL_STR_FIELDS = (
@@ -64,6 +64,7 @@ def coerce_row(raw) -> Dict:
         "repeat_unit": str(raw.get("repeat_unit") or "day"),
         "repeat_every": max(1, int(raw.get("repeat_every") or 1)),
         "sort_index": int(raw.get("sort_index") or 0),
+        "delay_times": max(0, int(raw.get("delay_times") or 0)),
         "notes_format": str(raw.get("notes_format") or ""),
         "expanded": None if raw.get("expanded") is None else bool(raw.get("expanded")),
         "copied_from": copied_from,
@@ -80,8 +81,10 @@ def row_hash(row: Dict) -> str:
     """Stable hash of a row's synced content (the id is the baseline key, not part of it)."""
     normalized = coerce_row(row)
     # copied_from is left out while it is unset, so baselines saved before it existed stay valid.
+    # delay_times is left out while it is 0 for the same reason (rows from older versions).
     payload = {name: normalized[name] for name in SYNC_FIELDS
-               if not (name == "copied_from" and normalized[name] is None)}
+               if not (name == "copied_from" and normalized[name] is None)
+               and not (name == "delay_times" and normalized[name] == 0)}
     data = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 

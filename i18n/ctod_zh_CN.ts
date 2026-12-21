@@ -380,11 +380,6 @@
         <translation>昨天</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="120"/>
-        <source>Reopened: %1</source>
-        <translation>重新打开于 %1</translation>
-    </message>
-    <message>
         <location filename="../qml/common/TodoDelegate.qml" line="116"/>
         <source>Created: %1</source>
         <translation>创建于 %1</translation>
@@ -414,6 +409,11 @@
         <location filename="../qml/common/TodoDelegate.qml" line="118"/>
         <source>Completed: %1</source>
         <translation>完成于 %1</translation>
+    </message>
+    <message>
+        <location filename="../qml/common/TodoDelegate.qml" line="124"/>
+        <source>Delayed %1 times</source>
+        <translation>顺延 %1 次</translation>
     </message>
     <message>
         <location filename="../qml/common/TodoDelegate.qml" line="692"/>
@@ -833,6 +833,26 @@
         <location filename="../qml/common/TodoListPage.qml" line="746"/>
         <source>Type to search</source>
         <translation>输入关键字搜索</translation>
+    </message>
+    <message>
+        <location filename="../qml/common/TodoListPage.qml" line="105"/>
+        <source>Created: %1</source>
+        <translation>创建于 %1</translation>
+    </message>
+    <message>
+        <location filename="../qml/common/TodoListPage.qml" line="107"/>
+        <source>Modified: %1</source>
+        <translation>修改于 %1</translation>
+    </message>
+    <message>
+        <location filename="../qml/common/TodoListPage.qml" line="109"/>
+        <source>Completed: %1</source>
+        <translation>完成于 %1</translation>
+    </message>
+    <message>
+        <location filename="../qml/common/TodoListPage.qml" line="111"/>
+        <source>Delayed %1 times</source>
+        <translation>顺延 %1 次</translation>
     </message>
     <message>
         <location filename="../qml/common/TodoListPage.qml" line="754"/>

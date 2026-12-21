@@ -46,6 +46,8 @@ def todo_dto(ctx: UserContext, todo: Todo) -> Dict:
         "lastAlarm": todo.last_alarm or "",
         "createdAt": _stamp(todo),
         "modifiedAt": (todo.modified_at or _stamp(todo)),
+        "hasModified": bool(todo.modified_at),
+        "delayTimes": int(todo.delay_times or 0),
         "done": bool(todo.done),
         "doneDate": todo.done_date or "",
         "doneAt": (todo.done_at or todo.done_date or "") if todo.done else "",

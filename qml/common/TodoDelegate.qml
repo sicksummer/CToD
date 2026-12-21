@@ -39,8 +39,11 @@ SwipeDelegate {
     // "HH:MM" it starts / ends on its day (its creation time when none was chosen).
     required property string startTime
     required property string endTime
-    // "YYYY-MM-DD HH:MM" it was last changed on the details page (its creation time if never).
+    // "YYYY-MM-DD HH:MM" it was last changed (its creation time if never; see hasModified).
     required property string modifiedAt
+    required property bool hasModified  // whether it was changed after it was created
+    // How many times an uncompleted todo was carried over to a later day; reset when done.
+    required property int delayTimes
     required property int index          // row in the view
     // The diary list shows the entry's day in a column on the left; the date view has no column.
     property bool showDay: false
@@ -110,14 +113,18 @@ SwipeDelegate {
         return stamp.length > 10 ? text + " " + stamp.substring(11, 16) : text
     }
 
-    // Only Created and Modified are shown, each on its own line. Completing or reopening a todo
-    // also counts as a change and updates its Modified time (see TodoListModel.setDone).
+    // Created, Modified (only after an actual change), Completed and Delayed N times, each on its
+    // own line. Completing or reopening also counts as a change (see TodoListModel.setDone).
     function historyLabel() {
         const parts = []
         if (createdAt !== "")
             parts.push(qsTr("Created: %1").arg(stampLabel(createdAt)))
-        if (modifiedAt !== "")
+        if (hasModified && modifiedAt !== "")
             parts.push(qsTr("Modified: %1").arg(stampLabel(modifiedAt)))
+        if (done && doneAt !== "")
+            parts.push(qsTr("Completed: %1").arg(stampLabel(doneAt)))
+        if (delayTimes > 0)
+            parts.push(qsTr("Delayed %1 times").arg(delayTimes))
         return parts.join("\n")
     }
 

@@ -1,7 +1,7 @@
 import { store } from "./store.js";
 import { t } from "./i18n.js";
 import {
-  h, clear, iconEl, formatYMD, formatStamp,
+  h, clear, iconEl, formatYMD,
   addDaysIso, parseIsoDate, copyRich, firstDayOfWeek,
 } from "./util.js";
 import { Calendar } from "./calendar.js";
@@ -10,6 +10,7 @@ import { showImageViewer } from "./image-viewer.js";
 import { openDialog, confirmDialog, openPopover, showToast, openNoteLink } from "./dialog.js";
 import { openAmapUrl } from "./maplink.js";
 import { openSearchView } from "./search-view.js";
+import { historyLabel } from "./history.js";
 
 function repeatEveryText(unit, every) {
   if (unit === "year") return t("Every year");
@@ -38,13 +39,6 @@ function dueLabel(todo) {
     text = y === today.getFullYear() ? `${m}/${d}` : `${y}/${m}/${d}`;
   }
   return todo.dueTime ? `${text} ${todo.dueTime}` : text;
-}
-
-function historyLabel(todo) {
-  const parts = [];
-  if (todo.createdAt) parts.push(t("Created: %1", formatStamp(todo.createdAt)));
-  if (todo.modifiedAt) parts.push(t("Modified: %1", formatStamp(todo.modifiedAt)));
-  return parts.join("\n");
 }
 
 export class MainView {

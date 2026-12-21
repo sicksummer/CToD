@@ -107,6 +107,27 @@ Page {
         return Qt.formatDate(d, "yyyy-MM-dd")
     }
 
+    // "yyyy/M/d HH:mm" of a "YYYY-MM-DD HH:MM" (or "YYYY-MM-DD") stamp, as in TodoDelegate.
+    function historyStampLabel(stamp) {
+        const day = new Date(stamp.substring(0, 10) + "T00:00:00")
+        const text = day.toLocaleDateString(Qt.locale(Qt.uiLanguage), "yyyy/M/d")
+        return stamp.length > 10 ? text + " " + stamp.substring(11, 16) : text
+    }
+
+    // The same history attributes as an expanded row, under each search result.
+    function searchHistoryLabel(item) {
+        const parts = []
+        if (item.createdAt)
+            parts.push(qsTr("Created: %1").arg(historyStampLabel(item.createdAt)))
+        if (item.modifiedAt)
+            parts.push(qsTr("Modified: %1").arg(historyStampLabel(item.modifiedAt)))
+        if (item.done && item.doneAt)
+            parts.push(qsTr("Completed: %1").arg(historyStampLabel(item.doneAt)))
+        if (item.delayTimes > 0)
+            parts.push(qsTr("Delayed %1 times").arg(item.delayTimes))
+        return parts.join("\n")
+    }
+
     // The row under the mouse (null when none), for Ctrl+E.
     property var hoveredRow: null
 
@@ -816,6 +837,15 @@ Page {
                             wrapMode: Text.Wrap
                             maximumLineCount: 2
                             elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                        Label {
+                            objectName: "searchResultHistory_" + searchResultRow.index
+                            visible: text !== ""
+                            text: page.searchHistoryLabel(searchResultRow.modelData)
+                            color: "#8E8E93"
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
                             Layout.fillWidth: true
                         }
                     }

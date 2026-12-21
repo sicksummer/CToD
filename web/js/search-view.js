@@ -3,6 +3,7 @@ import { t } from "./i18n.js";
 import { h, clear } from "./util.js";
 import { pushEsc, popEsc } from "./dialog.js";
 import { searchTodos } from "./search.js";
+import { historyLabel } from "./history.js";
 
 export function openSearchView({ onOpenDetail } = {}) {
   let closed = false;
@@ -50,11 +51,13 @@ export function openSearchView({ onOpenDetail } = {}) {
     empty.style.display = trimmed !== "" && results.length === 0 ? "" : "none";
     clear(list);
     for (const result of results) {
+      const history = historyLabel(result.todo);
       const row = h("button", { type: "button", class: "search-result" },
         h("div", { class: "search-result-title", text: result.title }),
         result.notesSnippet
           ? h("div", { class: "search-result-snippet", text: result.notesSnippet })
-          : null);
+          : null,
+        history ? h("div", { class: "search-result-history", text: history }) : null);
       row.addEventListener("click", () => {
         close();
         if (onOpenDetail) onOpenDetail(result.todo.id);

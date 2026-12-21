@@ -35,7 +35,11 @@
     "Connecting…": "Connecting…",
     "Syncing…": "Syncing…",
     "Connected": "Connected",
-    "Disconnected": "Disconnected"
+    "Disconnected": "Disconnected",
+    "Created: %1": "Created: %1",
+    "Modified: %1": "Modified: %1",
+    "Completed: %1": "Completed: %1",
+    "Delayed %1 times": "Delayed %1 times"
   },
   "zh_CN": {
     "Sign in with the account created by the administrator": "使用管理员创建的账号登录",
@@ -73,6 +77,10 @@
     "Connecting…": "正在连接…",
     "Syncing…": "正在同步…",
     "Connected": "已连接",
-    "Disconnected": "未连接"
+    "Disconnected": "未连接",
+    "Created: %1": "创建于 %1",
+    "Modified: %1": "修改于 %1",
+    "Completed: %1": "完成于 %1",
+    "Delayed %1 times": "顺延 %1 次"
   }
 }

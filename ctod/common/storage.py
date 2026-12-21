@@ -60,6 +60,8 @@ class Todo:
     # user. Kept along a multi-day carry chain so sync can pair the copies the app and the server
     # both made for the same day.
     copied_from: Optional[int] = None
+    # How many times an uncompleted todo was carried over to a later day; reset to 0 when done.
+    delay_times: int = 0
     @property
     def plain(self) -> bool:
         """A diary or address entry: a record rather than a task, so it has no alarm or repeat
@@ -70,7 +72,7 @@ class Todo:
 _COLUMNS = ("id, title, notes, created_at, done, due_date, due_time, urgent, location, images, repeat,"
             " done_date, deleted_at, carried, last_alarm, done_at, reopened_at,"
             " repeat_unit, repeat_every, repeat_from, repeat_at, diary, address, sort_index, start_time,"
-            " end_time, modified_at, expanded, notes_format, copied_from")
+            " end_time, modified_at, expanded, notes_format, copied_from, delay_times")
 
 # Columns added after the first release, with their definitions for ALTER TABLE.
 _ADDED_COLUMNS = {
@@ -100,6 +102,7 @@ _ADDED_COLUMNS = {
     "expanded": "INTEGER",
     "notes_format": "TEXT NOT NULL DEFAULT ''",
     "copied_from": "INTEGER",
+    "delay_times": "INTEGER NOT NULL DEFAULT 0",
 }
 
 # Largest "every" of each repeat unit.
@@ -244,6 +247,7 @@ class TodoRepository:
             expanded=None if row["expanded"] is None else bool(row["expanded"]),
             notes_format=row["notes_format"] or "",
             copied_from=row["copied_from"],
+            delay_times=row["delay_times"] or 0,
         )
 
     def list(self) -> List[Todo]:
@@ -334,6 +338,7 @@ class TodoRepository:
         end_time: Optional[str] = None,
         notes_format: str = "",
         copied_from: Optional[int] = None,
+        delay_times: int = 0,
     ) -> Todo:
         title = self._clean_title(title)
         due_date, due_time = self._clean_due(due_date, due_time)
@@ -352,13 +357,14 @@ class TodoRepository:
             "INSERT INTO todos (title, notes, created_at, due_date, due_time, urgent, location,"
             " images, repeat, carried, last_alarm, repeat_unit, repeat_every,"
             " repeat_from, repeat_at, diary, address, sort_index, start_time, end_time, notes_format,"
-            " copied_from)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " copied_from, delay_times)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (title, notes, created_at, due_date, due_time, 1 if urgent else 0,
              location or "", json.dumps(list(images)), 1 if repeat else 0,
              1 if carried else 0, due_time,
              repeat_unit, repeat_every, repeat_from, repeat_at, 1 if diary else 0, 1 if address else 0,
-             sort_index, start_time, end_time, notes_format or "", copied_from),
+             sort_index, start_time, end_time, notes_format or "", copied_from,
+             max(0, int(delay_times or 0))),
         )
         self._conn.commit()
         return self.get(cur.lastrowid)
@@ -438,7 +444,7 @@ class TodoRepository:
             if row is not None and (row["diary"] or row["address"]):
                 return False  # a diary or address entry cannot be completed
             cur = self._conn.execute(
-                "UPDATE todos SET done = 1, done_date = ?, done_at = ? WHERE id = ?",
+                "UPDATE todos SET done = 1, done_date = ?, done_at = ?, delay_times = 0 WHERE id = ?",
                 ((today or date.today()).isoformat(), done_at or now, todo_id),
             )
         else:
