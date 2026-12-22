@@ -564,6 +564,8 @@ Page {
             id: dayList
             objectName: "dayList"
             property int draggingId: -1
+            // Where the list was scrolled to before a model reset (see the Connections below).
+            property real restoreContentY: -1
             clip: true
             model: page.dayFilter
             delegate: rowDelegate
@@ -585,6 +587,25 @@ Page {
         target: page.dayFilter
         property: "date"
         value: page.isoDate(dayCalendar.selectedDate)
+    }
+
+    // A sync that brings changes from elsewhere reloads the model (a reset); keep the list
+    // scrolled where it was instead of jumping back to the top.
+    Connections {
+        target: page.dayFilter
+        function onModelAboutToBeReset() {
+            dayList.restoreContentY = dayList.contentY
+        }
+        function onModelReset() {
+            if (dayList.restoreContentY < 0)
+                return
+            const y = dayList.restoreContentY
+            dayList.restoreContentY = -1
+            Qt.callLater(function() {
+                const highest = Math.max(0, dayList.contentHeight - dayList.height)
+                dayList.contentY = Math.min(y, highest)
+            })
+        }
     }
 
     // Opened from a locked (completed, earlier day) row: copy it to today or a later day.

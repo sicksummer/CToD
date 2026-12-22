@@ -23,7 +23,7 @@ from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequ
 from .model import TodoListModel
 from .patterns import dedupe_patterns, merge_synced_patterns, normalize_patterns
 from .storage import TodoRepository
-from .sync_merge import image_kind, referenced_images, row_hash
+from .sync_merge import coerce_row, image_kind, referenced_images, row_hash
 
 log = logging.getLogger(__name__)
 
@@ -370,7 +370,9 @@ class SyncService(QObject):
         # replacing them with the older answer: the answer becomes the new baseline and the next
         # sync, started right away, merges the local changes into it.
         local_changes = self._local_rows_changed()
-        if not local_changes:
+        # Nothing changed on either side (the usual periodic sync): leave the local rows and the
+        # model alone. Reloading them would reset the lists and jump back to the top.
+        if not local_changes and self._rows_differ(rows):
             try:
                 self._applying = True
                 self._repo.replace_sync_rows(rows)
@@ -388,6 +390,14 @@ class SyncService(QObject):
             self._sync_patterns(rows)
         else:
             self._sync_settings(rows)
+
+    def _rows_differ(self, rows: List[dict]) -> bool:
+        """Whether the server rows differ from the local rows (anything to apply)."""
+        try:
+            server_rows = [coerce_row(row) for row in rows]
+            return server_rows != self._repo.export_rows()
+        except Exception:
+            return True  # let replace_sync_rows handle (and report) the problem
 
     def _local_rows_changed(self) -> bool:
         """Whether the local rows differ from the ones sent with the sync request in flight."""
