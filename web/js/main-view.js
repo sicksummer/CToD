@@ -71,7 +71,7 @@ export class MainView {
 
   _build() {
     this.topbarStatus = h("button", { type: "button", class: "day-status topbar-status" },
-      h("span", { class: "day-status-dot" }),
+      iconEl("sync", 14, "#007AFF"),
       h("span", { class: "day-status-text" }));
     this.topbarStatus.addEventListener("click", () => this.refreshFromServer());
     this.backButton = h("button", { type: "button", class: "round-icon-button", text: "✕", "aria-label": "Back" });
@@ -829,11 +829,12 @@ export class MainView {
     this.backButton.style.display = "none";
     this.topbarTitle.style.display = "none";
     const connection = state.connection;
-    const connected = connection === "connected";
+    const ready = connection === "connected";
     const syncing = connection === "syncing";
-    const statusText = syncing ? t("Syncing…") : connected ? t("Connected") : t("Disconnected");
-    this.topbarStatus.classList.toggle("connected", connected);
-    this.topbarStatus.classList.toggle("disconnected", connection === "disconnected");
+    const disconnected = connection === "disconnected";
+    const statusText = syncing ? t("Syncing…") : t("Sync");
+    this.topbarStatus.classList.toggle("connected", ready);
+    this.topbarStatus.classList.toggle("disconnected", disconnected);
     this.topbarStatus.classList.toggle("syncing", syncing);
     this.topbarStatus.querySelector(".day-status-text").textContent = statusText;
     this.topbarStatus.setAttribute("aria-label", statusText);

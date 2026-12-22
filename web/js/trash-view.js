@@ -27,7 +27,8 @@ export function openTrashView() {
   }
 
   const unsubscribe = store.subscribe(detail => {
-    if (detail && (detail.kind === "refresh" || detail.kind === "bootstrap" || detail.kind === "settings")) render();
+    if (detail && (detail.kind === "refresh" || detail.kind === "bootstrap"
+                   || detail.kind === "settings" || detail.kind === "todos")) render();
   });
 
   closeButton.addEventListener("click", close);

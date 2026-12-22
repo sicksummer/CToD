@@ -29,7 +29,8 @@ export function openSearchView({ onOpenDetail } = {}) {
   const escHandler = () => close();
   pushEsc(escHandler);
   const unsubscribe = store.subscribe(detail => {
-    if (detail && (detail.kind === "refresh" || detail.kind === "bootstrap" || detail.kind === "settings")) {
+    if (detail && (detail.kind === "refresh" || detail.kind === "bootstrap"
+                   || detail.kind === "settings" || detail.kind === "todos")) {
       render();
     }
   });

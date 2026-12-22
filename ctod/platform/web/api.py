@@ -28,7 +28,7 @@ from ctod.common.sync_merge import (
 from . import amap_client
 from .accounts import SESSION_TTL_SECONDS, Accounts, LoginThrottle
 from .contexts import ContextManager, UserContext
-from .serialize import detail_dto, state_dto, trash_dto
+from .serialize import detail_dto, state_dto, todo_dto, trash_dto
 
 log = logging.getLogger(__name__)
 
@@ -710,14 +710,22 @@ class WebApp:
             except OSError:
                 pass
         ctx.touch()
-        return json_response({"id": saved_id, "revision": ctx.revision})
+        payload = {"id": saved_id, "revision": ctx.revision}
+        saved = ctx.repo.get(saved_id)
+        if saved is not None:
+            payload["todo"] = todo_dto(ctx, saved)
+        return json_response(payload)
 
     def _set_done(self, req: Request, ctx: UserContext, todo_id: int) -> Response:
         data = self._json_body(req)
         if not ctx.model.setDone(todo_id, bool(data.get("done"))):
             raise ApiError(400, "cannot_change", "the todo cannot be changed")
         ctx.touch()
-        return json_response({"revision": ctx.revision})
+        payload = {"revision": ctx.revision}
+        todo = ctx.repo.get(todo_id)
+        if todo is not None:
+            payload["todo"] = todo_dto(ctx, todo)
+        return json_response(payload)
 
     def _move_todo(self, req: Request, ctx: UserContext) -> Response:
         data = self._json_body(req)
@@ -733,7 +741,8 @@ class WebApp:
         if not ctx.model.move_row(from_row, to_row):
             raise ApiError(400, "move_failed")
         ctx.touch()
-        return json_response({"revision": ctx.revision})
+        return json_response({"revision": ctx.revision,
+                              "order": [todo.id for todo in ctx.model.todos()]})
 
     def _copy_todo(self, req: Request, ctx: UserContext, todo_id: int) -> Response:
         data = self._json_body(req)
@@ -742,20 +751,32 @@ class WebApp:
         if copy_id < 0:
             raise ApiError(400, "copy_failed")
         ctx.touch()
-        return json_response({"id": copy_id, "revision": ctx.revision})
+        payload = {"id": copy_id, "revision": ctx.revision}
+        copy_todo = ctx.repo.get(copy_id)
+        if copy_todo is not None:
+            payload["todo"] = todo_dto(ctx, copy_todo)
+        return json_response(payload)
 
     def _delete_todo(self, ctx: UserContext, todo_id: int) -> Response:
         if not ctx.model.remove(todo_id):
             raise ApiError(404, "not_found")
         ctx.touch()
-        return json_response({"revision": ctx.revision})
+        payload = {"revision": ctx.revision}
+        removed = ctx.repo.get(todo_id)
+        if removed is not None:
+            payload["todo"] = trash_dto(ctx, removed)
+        return json_response(payload)
 
     def _restore_todo(self, req: Request, ctx: UserContext, todo_id: int) -> Response:
         data = self._json_body(req)
         if not ctx.model.restore(todo_id, bool(data.get("toToday"))):
             raise ApiError(400, "restore_failed")
         ctx.touch()
-        return json_response({"revision": ctx.revision})
+        payload = {"revision": ctx.revision}
+        restored = ctx.repo.get(todo_id)
+        if restored is not None:
+            payload["todo"] = todo_dto(ctx, restored)
+        return json_response(payload)
 
     # --- images ---
 

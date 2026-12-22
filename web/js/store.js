@@ -179,21 +179,52 @@ export class Store {
   }
 
   async getTodo(todoId) {
-    const data = await apiGet(`/api/v1/todos/${todoId}`);
-    return data.todo;
+    // Data comes from the last bootstrap / manual Sync; opening the detail page does not hit
+    // the server.
+    return this.findTodo(todoId);
+  }
+
+  _applyExpandedTodo(todo) {
+    const saved = this._expanded[this._expandedKey(todo)];
+    todo.expanded = typeof saved === "boolean" ? saved : Boolean(todo.hasNotes);
+  }
+
+  _sortTodos() {
+    this.state.todos.sort((a, b) =>
+      (Number(a.sortIndex) || 0) - (Number(b.sortIndex) || 0)
+      || (Number(a.id) || 0) - (Number(b.id) || 0));
+  }
+
+  // Applies a mutation's own response locally; no server data is re-fetched (only clicking
+  // Sync fetches the account again).
+  _upsertTodo(todo) {
+    if (!todo) return;
+    const list = this.state.todos || (this.state.todos = []);
+    const index = list.findIndex(item => item.id === todo.id);
+    if (index >= 0) list[index] = todo;
+    else list.push(todo);
+    this._applyExpandedTodo(todo);
+    this._sortTodos();
+  }
+
+  _commitTodos(data) {
+    if (data && typeof data.revision === "number") this.state.revision = data.revision;
+    this.emit({ kind: "todos" });
   }
 
   async saveTodo(todoId, payload) {
     const data = todoId >= 0
       ? await apiPut(`/api/v1/todos/${todoId}`, payload)
       : await apiPost("/api/v1/todos", payload);
-    await this.refresh();
+    if (data && data.todo) this._upsertTodo(data.todo);
+    this._commitTodos(data);
     return data.id;
   }
 
   async setDone(todoId, done) {
-    await apiPost(`/api/v1/todos/${todoId}/done`, { done });
-    await this.refresh();
+    const data = await apiPost(`/api/v1/todos/${todoId}/done`, { done });
+    if (data && data.todo) this._upsertTodo(data.todo);
+    this._commitTodos(data);
   }
 
   _loadExpanded() {
@@ -237,29 +268,52 @@ export class Store {
   }
 
   async moveTodo(todoId, toId) {
-    await apiPost("/api/v1/todos/move", { id: todoId, toId });
-    await this.refresh();
+    const data = await apiPost("/api/v1/todos/move", { id: todoId, toId });
+    if (data && Array.isArray(data.order)) {
+      const byId = new Map((this.state.todos || []).map(todo => [todo.id, todo]));
+      const ordered = [];
+      data.order.forEach((id, index) => {
+        const todo = byId.get(id);
+        if (!todo) return;
+        todo.sortIndex = index + 1;
+        ordered.push(todo);
+        byId.delete(id);
+      });
+      for (const todo of byId.values()) ordered.push(todo);
+      this.state.todos = ordered;
+    }
+    this._commitTodos(data);
   }
 
   async copyTodo(todoId, day) {
     const data = await apiPost(`/api/v1/todos/${todoId}/copy`, { day });
-    await this.refresh();
+    if (data && data.todo) this._upsertTodo(data.todo);
+    this._commitTodos(data);
     return data.id;
   }
 
   async deleteTodo(todoId) {
-    await apiDelete(`/api/v1/todos/${todoId}`);
-    await this.refresh();
+    const data = await apiDelete(`/api/v1/todos/${todoId}`);
+    this.state.todos = (this.state.todos || []).filter(todo => todo.id !== todoId);
+    if (data && data.todo) {
+      const trash = (this.state.trash || []).filter(todo => todo.id !== todoId);
+      trash.unshift(data.todo);
+      this.state.trash = trash;
+    }
+    this._commitTodos(data);
   }
 
   async restoreTodo(todoId, toToday) {
-    await apiPost(`/api/v1/trash/${todoId}/restore`, { toToday });
-    await this.refresh();
+    const data = await apiPost(`/api/v1/trash/${todoId}/restore`, { toToday });
+    this.state.trash = (this.state.trash || []).filter(todo => todo.id !== todoId);
+    if (data && data.todo) this._upsertTodo(data.todo);
+    this._commitTodos(data);
   }
 
   async emptyTrash() {
-    await apiPost("/api/v1/trash/empty", {});
-    await this.refresh();
+    const data = await apiPost("/api/v1/trash/empty", {});
+    this.state.trash = [];
+    this._commitTodos(data);
   }
 
   async updateSettings(partial) {
