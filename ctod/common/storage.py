@@ -292,7 +292,6 @@ class TodoRepository:
             data["images"] = json.loads(row["images"] or "[]")
             for name in ("done", "urgent", "repeat", "carried", "diary", "address", "achievable"):
                 data[name] = bool(row[name])
-            data["expanded"] = None if row["expanded"] is None else bool(row["expanded"])
             out.append(coerce_row(data))
         return out
 
@@ -308,12 +307,18 @@ class TodoRepository:
         return max(int(max_id), int(seq or 0)) + 1
 
     def replace_sync_rows(self, rows: Sequence[dict]) -> None:
-        """Replace every row (including the trash) with the given sync rows."""
+        """Replace every row (including the trash) with the given sync rows.
+
+        `expanded` is not synced: each row that is still there keeps this device's own value
+        (rows new to this device start unset, see Todo.expanded).
+        """
         normalized = [coerce_row(row) for row in rows]
-        columns = ("id",) + SYNC_FIELDS
+        columns = ("id",) + SYNC_FIELDS + ("expanded",)
         placeholders = ", ".join("?" for _ in columns)
         insert = f"INSERT INTO todos ({', '.join(columns)}) VALUES ({placeholders})"
         with self._conn:
+            expanded = {row["id"]: row["expanded"] for row in self._conn.execute(
+                "SELECT id, expanded FROM todos")}
             self._conn.execute("DELETE FROM todos")
             for row in normalized:
                 values = [row["id"]]
@@ -323,9 +328,8 @@ class TodoRepository:
                         value = json.dumps(value)
                     elif name in ("done", "urgent", "repeat", "carried", "diary", "address", "achievable"):
                         value = 1 if value else 0
-                    elif name == "expanded":
-                        value = None if value is None else 1 if value else 0
                     values.append(value)
+                values.append(expanded.get(row["id"]))
                 self._conn.execute(insert, values)
 
     def list_deleted(self) -> List[Todo]:
@@ -516,7 +520,7 @@ class TodoRepository:
 
     def set_expanded(self, todo_id: int, expanded: Optional[bool]) -> bool:
         """Remember whether the row shows its notes (see Todo.expanded); None forgets the choice, so
-        the row follows its notes again."""
+        the row follows its notes again. Local only: it is not part of the synced rows."""
         value = None if expanded is None else 1 if expanded else 0
         cur = self._conn.execute(
             "UPDATE todos SET expanded = ? WHERE id = ?", (value, todo_id))

@@ -15,6 +15,9 @@ function pad2(n) {
   return (n < 10 ? "0" : "") + n;
 }
 
+// localStorage key of this browser's notes expand / collapse choices (event uuid -> true / false).
+const EXPANDED_KEY = "ctod.expanded";
+
 export class Store {
   constructor() {
     this.state = null;
@@ -25,8 +28,10 @@ export class Store {
     this._pollingRevision = null;
     this._lastPollStarted = 0;
     this._manualSyncing = false;
-    // Expand / collapse choices the server data may not include yet (see setExpanded, refresh).
-    this._pendingExpand = new Map();
+    // Whether each row shows its notes is kept in this browser only (see setExpanded); it is not
+    // saved on the server and not synced between devices.
+    this._expanded = {};
+    this._loadExpanded();
     this.listening = false;
     setConnectionHandler(connected => this._setConnection(connected ? "connected" : "disconnected"));
   }
@@ -82,7 +87,6 @@ export class Store {
   }
 
   applyBootstrap(data) {
-    this._pendingExpand.clear();
     const settings = data.settings || {};
     this.state = {
       user: data.user,
@@ -100,6 +104,7 @@ export class Store {
       calendarShown: settings.calendarShown !== false,
       showCompleted: settings.showCompleted !== false,
     };
+    this._applyExpanded();
     this.clockBase = null;
     this.syncClock(data.serverNow, data.today);
   }
@@ -122,7 +127,6 @@ export class Store {
     this.stopPolling();
     this.state = null;
     this.clockBase = null;
-    this._pendingExpand.clear();
   }
 
   startPolling() {
@@ -180,17 +184,9 @@ export class Store {
         apiGet("/api/v1/patterns"),
       ]);
       if (!this.state) return;
-      const revision = Number(todosData.revision) || 0;
       this.state.todos = todosData.todos || [];
-      if (revision > (this.state.revision || 0)) this.state.revision = revision;
-      // A refresh already on its way when the user expanded or collapsed a row carries the state
-      // from before that change: keep the user's choice until the data includes it.
-      for (const todo of this.state.todos) {
-        const pending = this._pendingExpand.get(todo.id);
-        if (!pending) continue;
-        if (revision >= pending.revision) this._pendingExpand.delete(todo.id);
-        else todo.expanded = pending.expanded;
-      }
+      this.state.revision = todosData.revision;
+      this._applyExpanded();
       this.state.trash = trashData.trash || [];
       if (patternsData && Array.isArray(patternsData.patterns)) {
         this.state.patterns = patternsData.patterns;
@@ -248,24 +244,44 @@ export class Store {
     await this.refresh();
   }
 
-  async setExpanded(todoId, expanded) {
-    const todo = this.findTodo(todoId);
-    const pending = { expanded, revision: Infinity };
-    this._pendingExpand.set(todoId, pending);
-    if (todo) {
-      todo.expanded = expanded;
-      this.emit({ kind: "expand", todoId });
-    }
+  _loadExpanded() {
     try {
-      const data = await apiPost(`/api/v1/todos/${todoId}/expanded`, { expanded });
-      if (this._pendingExpand.get(todoId) === pending) {
-        pending.revision = data && typeof data.revision === "number" ? data.revision : 0;
-      }
+      const saved = JSON.parse(localStorage.getItem(EXPANDED_KEY) || "{}");
+      this._expanded = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
     } catch (err) {
-      if (this._pendingExpand.get(todoId) === pending) this._pendingExpand.delete(todoId);
-      await this.refresh();
-      throw err;
+      this._expanded = {};
     }
+  }
+
+  _saveExpanded() {
+    try {
+      localStorage.setItem(EXPANDED_KEY, JSON.stringify(this._expanded));
+    } catch (err) {
+      // Storage unavailable (e.g. private mode): the choice then lasts until the page is closed.
+    }
+  }
+
+  _expandedKey(todo) {
+    return String(todo.uuid || todo.id);
+  }
+
+  // Each todo's `expanded`: this browser's remembered choice, or shown by default when it has
+  // notes. The server does not send or store this state.
+  _applyExpanded() {
+    for (const todo of this.state.todos || []) {
+      const saved = this._expanded[this._expandedKey(todo)];
+      todo.expanded = typeof saved === "boolean" ? saved : Boolean(todo.hasNotes);
+    }
+  }
+
+  // Local only: remembered in this browser, nothing is sent to the server.
+  setExpanded(todoId, expanded) {
+    const todo = this.findTodo(todoId);
+    if (!todo) return;
+    todo.expanded = Boolean(expanded);
+    this._expanded[this._expandedKey(todo)] = todo.expanded;
+    this._saveExpanded();
+    this.emit({ kind: "expand", todoId });
   }
 
   async moveTodo(todoId, toId) {

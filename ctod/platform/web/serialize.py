@@ -55,7 +55,6 @@ def todo_dto(ctx: UserContext, todo: Todo) -> Dict:
         "doneAt": (todo.done_at or todo.done_date or "") if todo.done else "",
         "reopenedAt": ("" if todo.done else (todo.reopened_at or "")),
         "carried": bool(todo.carried),
-        "expanded": (todo.expanded if todo.expanded is not None else bool(todo.notes)),
         "hasNotes": bool(todo.notes),
         "locked": bool(ctx.model._locked(todo)),
         "sortIndex": int(todo.sort_index),

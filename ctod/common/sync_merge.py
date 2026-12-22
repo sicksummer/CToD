@@ -20,8 +20,10 @@ SYNC_FIELDS = (
     "images", "repeat", "done_date", "deleted_at", "carried",
     "last_alarm", "done_at", "reopened_at", "repeat_unit", "repeat_every", "repeat_from",
     "repeat_at", "diary", "address", "sort_index", "start_time", "end_time", "modified_at",
-    "expanded", "notes_format", "copied_from", "delay_times", "uuid", "achievable",
+    "notes_format", "copied_from", "delay_times", "uuid", "achievable",
 )
+# Not synced: Todo.expanded (whether a row shows its notes) is kept on each device only, so sync
+# rows neither carry it nor let another device change it (see storage.replace_sync_rows).
 _BOOL_FIELDS = ("done", "urgent", "repeat", "carried", "diary", "address")
 _OPTIONAL_STR_FIELDS = (
     "due_date", "due_time", "done_date", "deleted_at", "last_alarm", "done_at", "reopened_at",
@@ -79,7 +81,6 @@ def coerce_row(raw) -> Dict:
         "sort_index": int(raw.get("sort_index") or 0),
         "delay_times": max(0, int(raw.get("delay_times") or 0)),
         "notes_format": str(raw.get("notes_format") or ""),
-        "expanded": None if raw.get("expanded") is None else bool(raw.get("expanded")),
         "copied_from": copied_from,
     }
     for name in _BOOL_FIELDS:

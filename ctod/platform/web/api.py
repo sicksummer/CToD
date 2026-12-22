@@ -310,7 +310,7 @@ class WebApp:
             if method == "DELETE":
                 return self._delete_todo(ctx, todo_id)
             raise ApiError(405, "method_not_allowed")
-        match = re.fullmatch(r"/api/v1/todos/(\d+)/(done|expanded|copy)", path)
+        match = re.fullmatch(r"/api/v1/todos/(\d+)/(done|copy)", path)
         if match:
             if method != "POST":
                 raise ApiError(405, "method_not_allowed")
@@ -318,8 +318,6 @@ class WebApp:
             action = match.group(2)
             if action == "done":
                 return self._set_done(req, ctx, todo_id)
-            if action == "expanded":
-                return self._set_expanded(req, ctx, todo_id)
             return self._copy_todo(req, ctx, todo_id)
         if path == "/api/v1/trash" and method == "GET":
             deleted = ctx.repo.list_deleted()
@@ -590,13 +588,6 @@ class WebApp:
         data = self._json_body(req)
         if not ctx.model.setDone(todo_id, bool(data.get("done"))):
             raise ApiError(400, "cannot_change", "the todo cannot be changed")
-        ctx.touch()
-        return json_response({"revision": ctx.revision})
-
-    def _set_expanded(self, req: Request, ctx: UserContext, todo_id: int) -> Response:
-        data = self._json_body(req)
-        if not ctx.model.setExpanded(todo_id, bool(data.get("expanded"))):
-            raise ApiError(404, "not_found")
         ctx.touch()
         return json_response({"revision": ctx.revision})
 

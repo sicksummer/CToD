@@ -103,9 +103,9 @@ class SyncService(QObject):
         self._poll.setInterval(15 * 1000)
         self._poll.timeout.connect(self._poll_sync)
         self._poll.start()
-        for signal in (model.rowsInserted, model.rowsRemoved, model.rowsMoved,
-                       model.dataChanged, model.modelReset):
+        for signal in (model.rowsInserted, model.rowsRemoved, model.rowsMoved, model.modelReset):
             signal.connect(self._schedule_sync)
+        model.dataChanged.connect(self._on_data_changed)
         if pattern_store is not None:
             pattern_store.changed.connect(self._schedule_sync)
         if amap_service is not None:
@@ -247,6 +247,13 @@ class SyncService(QObject):
     def _poll_sync(self) -> None:
         if self._logged_in and not self._connecting and not self._syncing:
             self.syncNow()
+
+    def _on_data_changed(self, _top_left=None, _bottom_right=None, roles=()) -> None:
+        """Sync after a todo changed, except when only the local row display (expanded) changed."""
+        roles = list(roles or [])
+        if roles and all(role == self._model.ExpandedRole for role in roles):
+            return
+        self._schedule_sync()
 
     def _schedule_sync(self, *_args) -> None:
         if not self._logged_in or self._applying:

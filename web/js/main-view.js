@@ -434,7 +434,7 @@ export class MainView {
         this._closeSwipe();
         return;
       }
-      store.setExpanded(todo.id, !todo.expanded).catch(err => showToast(err.detail || err.code));
+      store.setExpanded(todo.id, !todo.expanded);
     });
     main.appendChild(titleLine);
 

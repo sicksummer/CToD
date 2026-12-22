@@ -638,7 +638,9 @@ class TodoListModel(QAbstractListModel):
     @Slot(int, bool, result=bool)
     def setExpanded(self, todo_id, expanded):
         """Remember whether the todo's row shows its notes in the list (see ExpandedRole). Allowed
-        for locked todos too: it is how the row is shown, not a change of the todo."""
+        for locked todos too: it is how the row is shown, not a change of the todo. Kept on this
+        device only: it is not synced to the server, and does not trigger a sync (see
+        SyncService._on_data_changed)."""
         row = self._row_of(todo_id)
         if row < 0 or not self._repo.set_expanded(todo_id, bool(expanded)):
             return False
