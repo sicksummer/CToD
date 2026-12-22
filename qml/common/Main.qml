@@ -21,7 +21,7 @@ ApplicationWindow {
     property var imagePaster: null
     // AMap services (search, address lookup, navigation links, coordinate conversion).
     property var amapService: null
-    // Login and automatic sync with a CToD server account (SyncService).
+    // Login and manual sync with a CToD server account (SyncService).
     property var syncService: null
     // Deleted todos (TrashModel).
     property var trashModel: null
@@ -46,6 +46,30 @@ ApplicationWindow {
     // earlier day creates it today, a later day on that day (see TodoDetailPage.load()).
     function openDetail(todoId, defaultDate) {
         stack.push(detailComponent, { todoId: todoId, defaultDate: defaultDate || "" })
+    }
+
+    // The red exclamation icon on a conflicted event: open the compare/merge view for it.
+    function openConflict(todoId) {
+        if (!root.syncService)
+            return
+        const item = root.todoModel.get(todoId)
+        const uuid = item && item.uuid ? String(item.uuid) : ""
+        if (!uuid)
+            return
+        if (typeof root.syncService.prepareConflict === "function")
+            root.syncService.prepareConflict(uuid)
+        const list = root.syncService.conflicts || []
+        let found = false
+        for (let i = 0; i < list.length; ++i) {
+            if (list[i].uuid === uuid) {
+                found = true
+                break
+            }
+        }
+        if (!found)
+            return
+        conflictDialog.targetUuid = uuid
+        conflictDialog.open()
     }
 
     function showFromTray() {
@@ -231,6 +255,7 @@ ApplicationWindow {
             notesEditor: root.notesEditor
             appInfo: root.appInfo
             onOpenRequested: function(todoId) { root.openDetail(todoId) }
+            onConflictRequested: function(todoId) { root.openConflict(todoId) }
             onNewRequested: function(date) { root.openDetail(-1, date) }
             onImageRequested: function(url) { imageViewer.show(url) }
             onTrashRequested: stack.push(trashComponent)
@@ -247,7 +272,6 @@ ApplicationWindow {
             imagePaster: root.imagePaster
             notesEditor: root.notesEditor
             patternStore: root.patternStore
-            syncService: root.syncService
             onCloseRequested: stack.pop()
             onImageRequested: function(url) { imageViewer.show(url) }
         }
@@ -528,7 +552,38 @@ ApplicationWindow {
     Connections {
         target: root.syncService
         ignoreUnknownSignals: true
-        function onConflictsChanged() { Qt.callLater(conflictDialog.sync) }
+        function onConflictsChanged() { Qt.callLater(conflictDialog.refreshState) }
+        function onConflictsDetected(count) { syncConflictNoticeDialog.open() }
+    }
+
+    // First prompt when a manual sync finds conflicts; the red ! icons mark the events.
+    Dialog {
+        id: syncConflictNoticeDialog
+        objectName: "syncConflictNoticeDialog"
+        anchors.centerIn: parent
+        width: Math.max(240, Math.min(root.width - 32, 360))
+        modal: true
+        title: qsTr("Sync conflict")
+
+        ColumnLayout {
+            anchors.fill: parent
+
+            Label {
+                objectName: "syncConflictNoticeText"
+                text: qsTr("Conflicts found. Click the red ! icon on an event to resolve.")
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                objectName: "syncConflictNoticeOkButton"
+                text: qsTr("OK")
+                flat: true
+                onClicked: syncConflictNoticeDialog.close()
+            }
+        }
     }
 
     Dialog {
@@ -540,22 +595,22 @@ ApplicationWindow {
         modal: true
         closePolicy: Popup.CloseOnEscape
         title: qsTr("Sync conflict")
-        property var conflict: root.syncService && root.syncService.conflicts
-                               && root.syncService.conflicts.length > 0
-                               ? root.syncService.conflicts[0] : null
+        property string targetUuid: ""
+        property var conflict: {
+            const list = root.syncService && root.syncService.conflicts ? root.syncService.conflicts : []
+            for (let i = 0; i < list.length; ++i) {
+                if (list[i].uuid === targetUuid)
+                    return list[i]
+            }
+            return null
+        }
         property var localRow: conflict ? conflict.local : null
         property var serverRow: conflict ? conflict.server : null
         property string sourceChoice: "local"
 
-        function sync() {
-            const list = root.syncService && root.syncService.conflicts ? root.syncService.conflicts : []
-            if (list && list.length > 0) {
-                prepare()
-                if (!opened)
-                    open()
-            } else {
+        function refreshState() {
+            if (opened && !conflict)
                 close()
-            }
         }
 
         function prepare() {
@@ -584,23 +639,23 @@ ApplicationWindow {
             const c = conflict
             if (!c)
                 return
-            root.syncService.resolveConflict(c.uuid, {
+            if (root.syncService.resolveConflict(c.uuid, {
                 source: sourceChoice,
                 title: titleField.text,
                 notes: notesArea.text
-            })
+            }))
+                close()
         }
 
         function removeEvent() {
             const c = conflict
             if (!c)
                 return
-            root.syncService.resolveConflict(c.uuid, { delete: true })
+            if (root.syncService.resolveConflict(c.uuid, { delete: true }))
+                close()
         }
 
         onOpened: prepare()
-        Component.onCompleted: if (root.syncService && root.syncService.conflicts
-                                    && root.syncService.conflicts.length > 0) sync()
 
         ColumnLayout {
             anchors.fill: parent

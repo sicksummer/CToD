@@ -23,46 +23,33 @@ Page {
     property var amapService: null
     // Notes clipboard (copying notes with their images; see ctod/common/notes.py).
     property var notesEditor: null
-    // Login and automatic sync with a CToD server account (SyncService); null without it.
+    // Manual sync with a CToD server account (SyncService); null without it.
     property var syncService: null
-    // Server connection shown after the lunar date in the selected day's header.
-    readonly property string serverStatus: {
+    // Top-left sync button: clicking it tells the server a manual sync is requested and pushes
+    // only the events changed since the last sync.
+    readonly property string serverStatusText: {
         const s = page.syncService
         if (!s)
             return ""
         if (s.connecting)
-            return "connecting"
-        if (!s.loggedIn)
-            return "disconnected"
-        if (s.syncing)
-            return "syncing"
-        if (s.lastError === "network" || s.lastError === "server_error" || s.lastError === "unauthorized")
-            return "disconnected"
-        return "connected"
-    }
-    readonly property string serverStatusText: {
-        if (page.serverStatus === "connecting")
             return qsTr("Connecting…")
-        if (page.serverStatus === "syncing")
+        if (s.syncing)
             return qsTr("Syncing…")
-        if (page.serverStatus === "connected")
-            return qsTr("Connected")
-        if (page.serverStatus === "disconnected")
-            return qsTr("Disconnected")
-        return ""
+        return qsTr("Sync")
     }
     readonly property color serverStatusColor: {
-        if (page.serverStatus === "connected")
-            return "#34C759"
-        if (page.serverStatus === "syncing")
-            return "#007AFF"
-        if (page.serverStatus === "connecting")
+        const s = page.syncService
+        if (!s)
+            return "#8E8E93"
+        if (s.connecting)
             return "#FF9500"
-        if (page.syncService && page.syncService.lastError !== "")
+        if (s.syncing)
+            return "#007AFF"
+        if (s.lastError !== "")
             return "#FF3B30"
-        return "#8E8E93"
+        return "#007AFF"
     }
-    // Clicking the connection status button syncs with the server (or opens the login dialog).
+    // Clicking the sync button performs a manual sync (or opens the login dialog).
     function refreshFromServer() {
         if (!page.syncService)
             return
@@ -77,6 +64,8 @@ Page {
     property var appInfo: ({})
 
     signal openRequested(int todoId)
+    // The red conflict icon of a row: open the compare/merge view for that event.
+    signal conflictRequested(int todoId)
     // date: the due date for the new todo ("YYYY-MM-DD", or "" for none)
     signal newRequested(string date)
     signal imageRequested(string url)
@@ -161,7 +150,7 @@ Page {
     header: Item {
         implicitHeight: 56
 
-        // Server connection button at the far left of the top bar, on the same row as "•••".
+        // Manual sync button at the far left of the top bar, on the same row as "•••".
         // Clicking it syncs with the server (or opens the login dialog when not logged in).
         AbstractButton {
             id: serverStatusButton
@@ -176,6 +165,8 @@ Page {
             rightPadding: 9
             topPadding: 4
             bottomPadding: 4
+            enabled: page.syncService !== null && !page.syncService.connecting
+                          && !page.syncService.syncing
             onClicked: page.refreshFromServer()
 
             background: Rectangle {
@@ -196,10 +187,9 @@ Page {
                     anchors.centerIn: parent
                     spacing: 4
 
-                    Rectangle {
-                        width: 6
-                        height: 6
-                        radius: 3
+                    Icon {
+                        name: "sync"
+                        size: 14
                         color: page.serverStatusColor
                         anchors.verticalCenter: parent.verticalCenter
                     }
@@ -338,6 +328,7 @@ Page {
             todoModel: page.todoModel
             notesEditor: page.notesEditor
             onEditRequested: page.openRequested(row.todoId)
+            onConflictRequested: page.conflictRequested(row.todoId)
             onPointerOverChanged: {
                 if (pointerOver)
                     page.hoveredRow = row

@@ -38,6 +38,8 @@ SwipeDelegate {
     required property bool hasModified  // whether it was changed after it was created
     // How many days the todo was carried over (see model.delayed_days).
     required property int delayTimes
+    // Whether this event has an unresolved manual-sync conflict.
+    required property bool conflict
     required property int index          // row in the view
     // The todo model and the notes clipboard (see copyNotes); given by the list page.
     property var todoModel: null
@@ -125,6 +127,8 @@ SwipeDelegate {
     // Show or hide the row's notes; the list page remembers the choice.
     signal expandToggled(bool expanded)
     signal deleteRequested()
+    // The red conflict icon at the far left was clicked: open the conflict merge view.
+    signal conflictRequested()
     signal imageRequested(string url)
     // A non-network link (🔗) tapped in the notes: show its content with a copy button.
     signal linkCopyRequested(string content)
@@ -360,6 +364,40 @@ SwipeDelegate {
 
     contentItem: RowLayout {
         spacing: 12
+
+        // Unresolved sync conflict: a red exclamation at the far left. Clicking it opens the
+        // compare/merge view; the row's swipe actions (edit local content / delete) still work.
+        AbstractButton {
+            id: conflictButton
+            objectName: "conflictButton"
+            visible: delegate.conflict
+            implicitWidth: visible ? 24 : 0
+            implicitHeight: 32
+            Layout.alignment: Qt.AlignTop
+            onClicked: delegate.conflictRequested()
+
+            background: Item {}
+            contentItem: Item {
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 18
+                    height: 18
+                    radius: width / 2
+                    color: "#FF3B30"
+
+                    Label {
+                        anchors.centerIn: parent
+                        text: "!"
+                        color: "white"
+                        font.pixelSize: 13
+                        font.bold: true
+                    }
+                }
+            }
+            QQC.ToolTip.visible: conflictButton.hovered
+            QQC.ToolTip.delay: 500
+            QQC.ToolTip.text: qsTr("Sync conflict")
+        }
 
         AbstractButton {
             id: doneButton

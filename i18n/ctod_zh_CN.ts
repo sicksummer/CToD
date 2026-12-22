@@ -134,137 +134,148 @@
 <context>
     <name>Main</name>
     <message>
-        <location filename="../qml/common/Main.qml" line="289"/>
+        <location filename="../qml/common/Main.qml" line="313"/>
         <source>Trash</source>
         <translation>垃圾箱</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="299"/>
-        <location filename="../qml/common/Main.qml" line="384"/>
+        <location filename="../qml/common/Main.qml" line="323"/>
+        <location filename="../qml/common/Main.qml" line="408"/>
         <source>Clear all</source>
         <translation>全部清除</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="334"/>
+        <location filename="../qml/common/Main.qml" line="358"/>
         <source>No date</source>
         <translation>无日期</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="335"/>
+        <location filename="../qml/common/Main.qml" line="359"/>
         <source>Completed</source>
         <translation>已完成</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="347"/>
+        <location filename="../qml/common/Main.qml" line="371"/>
         <source>Trash is empty</source>
         <translation>垃圾箱是空的</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="367"/>
+        <location filename="../qml/common/Main.qml" line="391"/>
         <source>Restore to %1</source>
         <translation>恢复到 %1</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="368"/>
+        <location filename="../qml/common/Main.qml" line="392"/>
         <source>Restore</source>
         <translation>恢复</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="373"/>
+        <location filename="../qml/common/Main.qml" line="397"/>
         <source>Restore to today</source>
         <translation>恢复到今天</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="393"/>
+        <location filename="../qml/common/Main.qml" line="417"/>
         <source>Permanently delete all %1 tasks in the trash? This cannot be undone.</source>
         <translation>永久删除垃圾箱中的全部 %1 个任务？此操作无法撤销。</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="523"/>
+        <location filename="../qml/common/Main.qml" line="547"/>
         <source>Copy</source>
         <translation>复制</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="542"/>
+        <location filename="../qml/common/Main.qml" line="566"/>
+        <location filename="../qml/common/Main.qml" line="597"/>
         <source>Sync conflict</source>
         <translation>同步冲突</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="609"/>
+        <location filename="../qml/common/Main.qml" line="573"/>
+        <source>Conflicts found. Click the red ! icon on an event to resolve.</source>
+        <translation>发现冲突，请点击事件左侧的红色感叹号进行解决。</translation>
+    </message>
+    <message>
+        <location filename="../qml/common/Main.qml" line="582"/>
+        <source>OK</source>
+        <translation>确定</translation>
+    </message>
+    <message>
+        <location filename="../qml/common/Main.qml" line="664"/>
         <source>Local</source>
         <translation>本地</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="612"/>
-        <location filename="../qml/common/Main.qml" line="629"/>
+        <location filename="../qml/common/Main.qml" line="667"/>
+        <location filename="../qml/common/Main.qml" line="684"/>
         <source>Deleted</source>
         <translation>已删除</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="626"/>
+        <location filename="../qml/common/Main.qml" line="681"/>
         <source>Server</source>
         <translation>服务器</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="647"/>
+        <location filename="../qml/common/Main.qml" line="702"/>
         <source>Use local</source>
         <translation>使用本地版本</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="653"/>
+        <location filename="../qml/common/Main.qml" line="708"/>
         <source>Use server</source>
         <translation>使用服务器版本</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="658"/>
+        <location filename="../qml/common/Main.qml" line="713"/>
         <source>Merged event</source>
         <translation>合并后的事件</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="662"/>
+        <location filename="../qml/common/Main.qml" line="717"/>
         <source>Title</source>
         <translation>标题</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="668"/>
+        <location filename="../qml/common/Main.qml" line="723"/>
         <source>Notes</source>
         <translation>备注</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="678"/>
+        <location filename="../qml/common/Main.qml" line="733"/>
         <source>Save &amp; push</source>
         <translation>保存并推送</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="139"/>
-        <location filename="../qml/common/Main.qml" line="402"/>
-        <location filename="../qml/common/Main.qml" line="691"/>
+        <location filename="../qml/common/Main.qml" line="163"/>
+        <location filename="../qml/common/Main.qml" line="426"/>
+        <location filename="../qml/common/Main.qml" line="746"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="124"/>
+        <location filename="../qml/common/Main.qml" line="148"/>
         <source>Close CToD</source>
         <translation>关闭 CToD</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="130"/>
+        <location filename="../qml/common/Main.qml" line="154"/>
         <source>Minimize CToD to the notification area, or quit?</source>
         <translation>将 CToD 最小化到系统托盘，还是退出？</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="145"/>
+        <location filename="../qml/common/Main.qml" line="169"/>
         <source>Minimize</source>
         <translation>最小化</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="154"/>
+        <location filename="../qml/common/Main.qml" line="178"/>
         <source>Quit</source>
         <translation>退出</translation>
     </message>
     <message>
-        <location filename="../qml/common/Main.qml" line="408"/>
-        <location filename="../qml/common/Main.qml" line="685"/>
+        <location filename="../qml/common/Main.qml" line="432"/>
+        <location filename="../qml/common/Main.qml" line="740"/>
         <source>Delete</source>
         <translation>删除</translation>
     </message>
@@ -398,94 +409,99 @@
 <context>
     <name>TodoDelegate</name>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="74"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="76"/>
         <source>Every year</source>
         <translation>每年</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="75"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="77"/>
         <source>Every %1 hours</source>
         <translation>每 %1 小时</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="76"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="78"/>
         <source>Every %1 minutes</source>
         <translation>每 %1 分钟</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="77"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="79"/>
         <source>Every %1 days</source>
         <translation>每 %1 天</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="89"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="91"/>
         <source>Today</source>
         <translation>今天</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="91"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="93"/>
         <source>Tomorrow</source>
         <translation>明天</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="93"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="95"/>
         <source>Yesterday</source>
         <translation>昨天</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="111"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="113"/>
         <source>Created: %1</source>
         <translation>创建于 %1</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="113"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="115"/>
         <source>Modified: %1</source>
         <translation>修改于 %1</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="73"/>
-        <location filename="../qml/common/TodoDelegate.qml" line="78"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="75"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="80"/>
         <source>Repeat</source>
         <translation>重复</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="77"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="79"/>
         <source>Every day</source>
         <translation>每天</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="115"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="117"/>
         <source>Completed: %1</source>
         <translation>完成于 %1</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="117"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="119"/>
         <source>Delayed %1 times</source>
         <translation>顺延 %1 次</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="611"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="399"/>
+        <source>Sync conflict</source>
+        <translation>同步冲突</translation>
+    </message>
+    <message>
+        <location filename="../qml/common/TodoDelegate.qml" line="649"/>
         <source>Copy all</source>
         <translation>全部复制</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="701"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="739"/>
         <source>Edit</source>
         <translation>编辑</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="701"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="739"/>
         <source>View</source>
         <translation>详情</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="605"/>
-        <location filename="../qml/common/TodoDelegate.qml" line="712"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="643"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="750"/>
         <source>Copy</source>
         <translation>复制</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDelegate.qml" line="722"/>
+        <location filename="../qml/common/TodoDelegate.qml" line="760"/>
         <source>Delete</source>
         <translation>删除</translation>
     </message>
@@ -493,201 +509,201 @@
 <context>
     <name>TodoDetailPage</name>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="858"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="835"/>
         <source>Details</source>
         <translation>详细信息</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="937"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="914"/>
         <source>Title</source>
         <translation>标题</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1064"/>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1278"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1041"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1255"/>
         <source>Notes</source>
         <translation>备注</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1301"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1278"/>
         <source>Add image</source>
         <translation>添加图片</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1414"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1391"/>
         <source>Repeat</source>
         <translation>重复</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="540"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="517"/>
         <source>Every day</source>
         <translation>每天</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="537"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="514"/>
         <source>Every year</source>
         <translation>每年</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="538"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="515"/>
         <source>Every %1 hours</source>
         <translation>每 %1 小时</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="539"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="516"/>
         <source>Every %1 minutes</source>
         <translation>每 %1 分钟</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="540"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="517"/>
         <source>Every %1 days</source>
         <translation>每 %1 天</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="898"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="875"/>
         <source>Completed on an earlier day: it can no longer be changed. Copy it to do it again.</source>
         <translation>这是往日已完成的任务，不能再修改；如需再做一次，请复制。</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1364"/>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1372"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1341"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1349"/>
         <source>Alarm</source>
         <translation>闹钟</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1401"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1378"/>
         <source>This time has already passed</source>
         <translation>该时间已过，不能设置</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="673"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="650"/>
         <source>No patterns</source>
         <translation>没有固定文字</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="746"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="723"/>
         <source>Add</source>
         <translation>添加</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="962"/>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1099"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="939"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1076"/>
         <source>Insert a number</source>
         <translation>插入数字</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="989"/>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1127"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="966"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1104"/>
         <source>Insert an icon</source>
         <translation>插入图标</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1015"/>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1155"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="992"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1132"/>
         <source>Patterns</source>
         <translation>固定文字</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1055"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1032"/>
         <source>Achievable</source>
         <translation>可完成</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1056"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1033"/>
         <source>Can be completed; until then it also shows on every later day</source>
         <translation>可以标记完成；完成之前之后每天都会显示（顺延）</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1318"/>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1328"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1295"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1305"/>
         <source>Date</source>
         <translation>日期</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1330"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1307"/>
         <source>No date</source>
         <translation>无日期</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1353"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1330"/>
         <source>Choose today or a later day</source>
         <translation>请选择今天或之后的日期</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1441"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1418"/>
         <source>Location</source>
         <translation>位置</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1468"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1445"/>
         <source>Address or place</source>
         <translation>地址或地点</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1483"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1460"/>
         <source>Choose on map</source>
         <translation>在地图上选择</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1524"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1501"/>
         <source>Choose images</source>
         <translation>选择图片</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1526"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1503"/>
         <source>Images</source>
         <translation>图片</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1082"/>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1541"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1059"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1518"/>
         <source>Add link</source>
         <translation>添加链接</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1568"/>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1647"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1545"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1624"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1574"/>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1666"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1551"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1643"/>
         <source>OK</source>
         <translation>确定</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1597"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1574"/>
         <source>Edit pattern</source>
         <translation>编辑固定文字</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1597"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1574"/>
         <source>Add pattern</source>
         <translation>添加固定文字</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1627"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1604"/>
         <source>Fixed text</source>
         <translation>固定文字</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1654"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1631"/>
         <source>Delete</source>
         <translation>删除</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1678"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1655"/>
         <source>Discard changes?</source>
         <translation>放弃更改？</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1686"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1660"/>
         <source>Keep editing</source>
         <translation>继续编辑</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoDetailPage.qml" line="1692"/>
+        <location filename="../qml/common/TodoDetailPage.qml" line="1666"/>
         <source>Discard</source>
         <translation>放弃</translation>
     </message>
@@ -695,240 +711,235 @@
 <context>
     <name>TodoListPage</name>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="260"/>
+        <location filename="../qml/common/TodoListPage.qml" line="250"/>
         <source>Trash</source>
         <translation>垃圾箱</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="265"/>
+        <location filename="../qml/common/TodoListPage.qml" line="255"/>
         <source>AMap key…</source>
         <translation>高德地图 Key…</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="274"/>
+        <location filename="../qml/common/TodoListPage.qml" line="264"/>
         <source>Language</source>
         <translation>语言</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="279"/>
+        <location filename="../qml/common/TodoListPage.qml" line="269"/>
         <source>Follow system</source>
         <translation>跟随系统</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="318"/>
+        <location filename="../qml/common/TodoListPage.qml" line="308"/>
         <source>About</source>
         <translation>关于</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="377"/>
+        <location filename="../qml/common/TodoListPage.qml" line="368"/>
         <source>Completed %1 / %2</source>
         <translation>已完成 %1 / %2</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="532"/>
+        <location filename="../qml/common/TodoListPage.qml" line="523"/>
         <source>Hide calendar</source>
         <translation>隐藏日历</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="532"/>
+        <location filename="../qml/common/TodoListPage.qml" line="523"/>
         <source>Show calendar</source>
         <translation>显示日历</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="580"/>
+        <location filename="../qml/common/TodoListPage.qml" line="571"/>
         <source>No tasks</source>
         <translation>没有待办事项</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="630"/>
+        <location filename="../qml/common/TodoListPage.qml" line="621"/>
         <source>Copy to</source>
         <translation>复制到</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="456"/>
-        <location filename="../qml/common/TodoListPage.qml" line="640"/>
+        <location filename="../qml/common/TodoListPage.qml" line="447"/>
+        <location filename="../qml/common/TodoListPage.qml" line="631"/>
         <source>Today</source>
         <translation>今天</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="45"/>
+        <location filename="../qml/common/TodoListPage.qml" line="35"/>
         <source>Connecting…</source>
         <translation>正在连接…</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="47"/>
+        <location filename="../qml/common/TodoListPage.qml" line="37"/>
         <source>Syncing…</source>
         <translation>正在同步…</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="49"/>
-        <source>Connected</source>
-        <translation>已连接</translation>
-    </message>
-    <message>
-        <location filename="../qml/common/TodoListPage.qml" line="51"/>
-        <source>Disconnected</source>
-        <translation>未连接</translation>
-    </message>
-    <message>
-        <location filename="../qml/common/TodoListPage.qml" line="308"/>
+        <location filename="../qml/common/TodoListPage.qml" line="298"/>
         <source>Login…</source>
         <translation>登录…</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="313"/>
+        <location filename="../qml/common/TodoListPage.qml" line="303"/>
         <source>Search…</source>
         <translation>搜索…</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="455"/>
+        <location filename="../qml/common/TodoListPage.qml" line="446"/>
         <source>Previous day</source>
         <translation>前一天</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="457"/>
+        <location filename="../qml/common/TodoListPage.qml" line="448"/>
         <source>Next day</source>
         <translation>后一天</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="499"/>
+        <location filename="../qml/common/TodoListPage.qml" line="490"/>
         <source>Show completed</source>
         <translation>显示已完成</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="499"/>
+        <location filename="../qml/common/TodoListPage.qml" line="490"/>
         <source>Hide completed</source>
         <translation>隐藏已完成</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="646"/>
+        <location filename="../qml/common/TodoListPage.qml" line="637"/>
         <source>Another day</source>
         <translation>其他日期</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="658"/>
+        <location filename="../qml/common/TodoListPage.qml" line="649"/>
         <source>Choose today or a later day</source>
         <translation>请选择今天或之后的日期</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="673"/>
+        <location filename="../qml/common/TodoListPage.qml" line="664"/>
         <source>Copy</source>
         <translation>复制</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="706"/>
+        <location filename="../qml/common/TodoListPage.qml" line="697"/>
         <source>Search</source>
         <translation>搜索</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="722"/>
+        <location filename="../qml/common/TodoListPage.qml" line="713"/>
         <source>Search title and notes</source>
         <translation>搜索标题和备注</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="730"/>
+        <location filename="../qml/common/TodoListPage.qml" line="721"/>
         <source>Type to search</source>
         <translation>输入关键字搜索</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="111"/>
+        <location filename="../qml/common/TodoListPage.qml" line="100"/>
         <source>Created: %1</source>
         <translation>创建于 %1</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="113"/>
+        <location filename="../qml/common/TodoListPage.qml" line="38"/>
+        <source>Sync</source>
+        <translation>同步</translation>
+    </message>
+    <message>
+        <location filename="../qml/common/TodoListPage.qml" line="102"/>
         <source>Modified: %1</source>
         <translation>修改于 %1</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="115"/>
+        <location filename="../qml/common/TodoListPage.qml" line="104"/>
         <source>Completed: %1</source>
         <translation>完成于 %1</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="117"/>
+        <location filename="../qml/common/TodoListPage.qml" line="106"/>
         <source>Delayed %1 times</source>
         <translation>顺延 %1 次</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="738"/>
+        <location filename="../qml/common/TodoListPage.qml" line="729"/>
         <source>No matching events</source>
         <translation>没有匹配的事件</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="817"/>
+        <location filename="../qml/common/TodoListPage.qml" line="808"/>
         <source>Close</source>
         <translation>关闭</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="862"/>
+        <location filename="../qml/common/TodoListPage.qml" line="853"/>
         <source>Version %1</source>
         <translation>版本 %1</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="871"/>
+        <location filename="../qml/common/TodoListPage.qml" line="862"/>
         <source>Author: %1</source>
         <translation>作者：%1</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="877"/>
+        <location filename="../qml/common/TodoListPage.qml" line="868"/>
         <source>Test mode is on until the app restarts: tasks can be added on earlier days, and completed tasks there can be edited or reopened.</source>
         <translation>测试模式已开启，重启应用后恢复正常：可以在今天之前的日期添加任务，并可编辑或取消完成那些日期中已完成的任务。</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="888"/>
+        <location filename="../qml/common/TodoListPage.qml" line="879"/>
         <source>OK</source>
         <translation>确定</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="913"/>
+        <location filename="../qml/common/TodoListPage.qml" line="904"/>
         <source>Delete task?</source>
         <translation>删除任务？</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="927"/>
+        <location filename="../qml/common/TodoListPage.qml" line="918"/>
         <source>“%1” will be moved to the trash, where it can be restored.</source>
         <translation>“%1”将移到垃圾箱，可以从垃圾箱恢复。</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="667"/>
-        <location filename="../qml/common/TodoListPage.qml" line="935"/>
-        <location filename="../qml/common/TodoListPage.qml" line="1006"/>
+        <location filename="../qml/common/TodoListPage.qml" line="658"/>
+        <location filename="../qml/common/TodoListPage.qml" line="926"/>
+        <location filename="../qml/common/TodoListPage.qml" line="997"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="224"/>
+        <location filename="../qml/common/TodoListPage.qml" line="214"/>
         <source>Test mode</source>
         <translation>测试模式</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="941"/>
+        <location filename="../qml/common/TodoListPage.qml" line="932"/>
         <source>Delete</source>
         <translation>删除</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="969"/>
+        <location filename="../qml/common/TodoListPage.qml" line="960"/>
         <source>AMap key</source>
         <translation>高德地图 Key</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="983"/>
+        <location filename="../qml/common/TodoListPage.qml" line="974"/>
         <source>Web service key from the AMap console, needed for place search and address lookup. Without it the map can still be dragged and navigation opens an AMap search.</source>
         <translation>高德开放平台控制台中的「Web服务」Key，用于地点搜索和地址查询。没有 Key 时仍可拖动地图选点，导航会打开高德搜索。</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="991"/>
+        <location filename="../qml/common/TodoListPage.qml" line="982"/>
         <source>Web service key</source>
         <translation>Web服务 Key</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="998"/>
+        <location filename="../qml/common/TodoListPage.qml" line="989"/>
         <source>Signature secret (optional)</source>
         <translation>数字签名私钥（可选）</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1012"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1003"/>
         <source>Save</source>
         <translation>保存</translation>
     </message>

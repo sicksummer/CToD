@@ -19,7 +19,6 @@ Page {
     property var locationService: null
     property var amapService: null
     property var imagePaster: null
-    property var syncService: null
     // The map picker's current-location button (Windows location service; reports a failure where
     // no position source is available).
     property bool showLocateButton: true
@@ -108,7 +107,6 @@ Page {
         return Math.max(0, height - keyboard.y)
     }
 
-    property bool editLockHeld: false
     readonly property bool canSave: titleText.trim().length > 0 && !alarmInvalid && !dateInvalid
                                     && !(repeat && !repeatEditor.valid) && !readOnly
     readonly property bool dirty: JSON.stringify(currentData()) !== JSON.stringify(initialData)
@@ -391,10 +389,6 @@ Page {
             locationText = t.location
             hasLocation = t.location !== ""
             achievable = t.achievable
-            if (!readOnly && syncService && t.uuid && typeof syncService.beginEdit === "function") {
-                editLockHeld = true
-                syncService.beginEdit(t.uuid)
-            }
         } else {
             hasDate = true
             // The date is not chosen here: created on the picked day when that is later, otherwise
@@ -409,26 +403,11 @@ Page {
         initialData = currentData()
     }
 
-    function releaseEdit() {
-        if (!editLockHeld)
-            return
-        editLockHeld = false
-        if (syncService && todoId >= 0) {
-            const t = todoModel.get(todoId)
-            if (t && t.uuid && typeof syncService.endEdit === "function")
-                syncService.endEdit(t.uuid)
-        }
-    }
-
-    Component.onDestruction: releaseEdit()
-
     // Undoing a link changes no text, so the notes are read back once more first.
     function save() {
         syncNotes()
-        if (canSave && todoModel.save(todoId, currentData()) >= 0) {
-            releaseEdit()
+        if (canSave && todoModel.save(todoId, currentData()) >= 0)
             closeRequested()
-        }
     }
 
     function saveIfValid() {
@@ -444,10 +423,8 @@ Page {
             picker.close()
         else if (dirty)
             discardDialog.open()
-        else {
-            releaseEdit()
+        else
             closeRequested()
-        }
     }
 
     // Ctrl+V with images (or image files) on the clipboard inserts them instead of pasting text.
@@ -1676,10 +1653,7 @@ Page {
         anchors.centerIn: parent
         modal: true
         title: qsTr("Discard changes?")
-        onAccepted: {
-            page.releaseEdit()
-            page.closeRequested()
-        }
+        onAccepted: page.closeRequested()
 
         footer: DialogButtonBox {
             Button {

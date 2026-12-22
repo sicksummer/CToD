@@ -188,6 +188,76 @@ def _apply_order(result: List[Dict], local: Dict[int, Dict], server: Dict[int, D
         active[row_id]["sort_index"] = index
 
 
+def row_matches_baseline(row: Dict, base_hash: Optional[str]) -> bool:
+    """Whether a row's synced content still matches the hash saved at the last sync."""
+    return _matches_baseline(row, base_hash)
+
+
+def apply_manual_order(result: List[Dict], client_order: Optional[Sequence],
+                       baseline_order: Optional[Sequence],
+                       server_order: Optional[Sequence]) -> None:
+    """Applies the active-row order for a manual sync that sends only changed events.
+
+    client_order is the app's current active order, baseline_order the order at the last sync
+    (sent by the app), server_order the account's active order before merging. Like _apply_order,
+    the side that changed the order since the baseline wins; when both changed, the manually
+    synchronizing app wins, and when neither changed the server order is kept.
+    """
+    if client_order is None:
+        return
+    active = {int(row["id"]): row for row in result if not row.get("deleted_at")}
+    if not active:
+        return
+
+    def parse_ids(values) -> List[int]:
+        ids: List[int] = []
+        if not isinstance(values, (list, tuple)):
+            return ids
+        for value in values:
+            if isinstance(value, bool):
+                continue
+            try:
+                row_id = int(value)
+            except (TypeError, ValueError):
+                continue
+            if row_id not in ids:
+                ids.append(row_id)
+        return ids
+
+    client_ids = parse_ids(client_order)
+    server_ids = parse_ids(server_order)
+    if baseline_order is None:
+        chosen = server_ids
+    else:
+        base_ids = parse_ids(baseline_order)
+        base_set, client_set, server_set = set(base_ids), set(client_ids), set(server_ids)
+        local_changed = ([row_id for row_id in client_ids if row_id in base_set]
+                         != [row_id for row_id in base_ids if row_id in client_set])
+        server_changed = ([row_id for row_id in server_ids if row_id in base_set]
+                          != [row_id for row_id in base_ids if row_id in server_set])
+        if local_changed and not server_changed:
+            chosen = client_ids
+        elif server_changed and not local_changed:
+            chosen = server_ids
+        elif local_changed and server_changed:
+            chosen = client_ids
+        else:
+            chosen = server_ids
+    ordered: List[int] = []
+    seen: Set[int] = set()
+    for source in (chosen, client_ids, server_ids):
+        for row_id in source:
+            if row_id in active and row_id not in seen:
+                ordered.append(row_id)
+                seen.add(row_id)
+    remaining = sorted((row_id for row_id in active if row_id not in seen),
+                       key=lambda row_id: (int(active[row_id].get("sort_index") or 0),
+                                           row_id))
+    ordered.extend(remaining)
+    for index, row_id in enumerate(ordered, 1):
+        active[row_id]["sort_index"] = index
+
+
 def referenced_images(rows: Iterable[Dict]) -> Set[str]:
     """Safe image file names referenced by the rows."""
     names: Set[str] = set()

@@ -4,7 +4,6 @@ import hashlib
 import json
 import logging
 import urllib.parse
-import uuid as uuid_module
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -24,7 +23,13 @@ from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequ
 from .model import TodoListModel
 from .patterns import dedupe_patterns, merge_synced_patterns, normalize_patterns
 from .storage import TodoRepository
-from .sync_merge import coerce_row, image_kind, referenced_images, row_hash
+from .sync_merge import (
+    coerce_row,
+    image_kind,
+    referenced_images,
+    row_hash,
+    row_matches_baseline,
+)
 
 log = logging.getLogger(__name__)
 
@@ -32,9 +37,7 @@ HOST_SETTING = "sync/host"
 PORT_SETTING = "sync/port"
 USER_SETTING = "sync/username"
 TOKEN_SETTING = "sync/token"
-DEVICE_SETTING = "sync/device"
 DEFAULT_PORT = "8080"
-HEARTBEAT_INTERVAL_MS = 5000
 
 
 def build_base_url(host: str, port: str) -> str:
@@ -61,16 +64,14 @@ def build_base_url(host: str, port: str) -> str:
 
 
 class SyncService(QObject):
-    """The login dialog and automatic two-way sync with a CToD web server account."""
+    """The login dialog and manual two-way sync with a CToD web server account."""
 
     stateChanged = Signal()
     loginSucceeded = Signal()
     loginFailed = Signal(str)
     syncFinished = Signal(bool)
     conflictsChanged = Signal()
-    editStateChanged = Signal()
-    editLockLost = Signal(str)
-    editLockBlocked = Signal(str)
+    conflictsDetected = Signal(int)
 
     def __init__(self, repo: TodoRepository, model: TodoListModel, data_dir: Path,
                  settings: QSettings, parent=None, pattern_store=None, amap_service=None):
@@ -86,13 +87,6 @@ class SyncService(QObject):
         self._patterns = pattern_store
         self._amap = amap_service
         self._network = QNetworkAccessManager(self)
-        self._aux_network = QNetworkAccessManager(self)
-        self._aux_replies: List[QNetworkReply] = []
-        self._device = str(settings.value(DEVICE_SETTING, "") or "")
-        if not self._device:
-            self._device = str(uuid_module.uuid4())
-            settings.setValue(DEVICE_SETTING, self._device)
-            settings.sync()
         self._host = str(settings.value(HOST_SETTING, "") or "")
         saved_port = str(settings.value(PORT_SETTING, "") or "")
         self._port = saved_port or (DEFAULT_PORT if self._host else "")
@@ -104,16 +98,11 @@ class SyncService(QObject):
         self._syncing = False
         self._applying = False
         self._sync_pending = False
-        self._drag_sync_pending = False
         # The local rows sent with the sync request in flight (see _apply_sync).
         self._sent_rows: Optional[List[dict]] = None
         self._last_error = ""
         self._last_sync = ""
-        self._online = self._logged_in
-        self._editing_uuid = ""
-        self._edit_lock_held = False
-        self._edit_lock_lost = False
-        self._heartbeat_busy = False
+        self._last_changed: List[dict] = []
         self._conflicts: List[dict] = []
         self._forced_rows: List[dict] = []
         self._forced_deleted: List[str] = []
@@ -121,26 +110,6 @@ class SyncService(QObject):
         self._handler = None
         if self._logged_in:
             self._load_saved_state()
-
-        self._heartbeat = QTimer(self)
-        self._heartbeat.setInterval(HEARTBEAT_INTERVAL_MS)
-        self._heartbeat.timeout.connect(self._heartbeat_tick)
-
-        self._debounce = QTimer(self)
-        self._debounce.setSingleShot(True)
-        self._debounce.setInterval(800)
-        self._debounce.timeout.connect(self.syncNow)
-        for signal in (model.rowsInserted, model.rowsRemoved, model.rowsMoved, model.modelReset):
-            signal.connect(self._schedule_sync)
-        model.dataChanged.connect(self._on_data_changed)
-        model.dragStarted.connect(self._on_drag_started)
-        model.dragFinished.connect(self._on_drag_finished)
-        if pattern_store is not None:
-            pattern_store.changed.connect(self._schedule_sync)
-        if amap_service is not None:
-            amap_service.credentialsChanged.connect(self._schedule_sync)
-        # Resume the session saved before the last exit (the token is kept until logging out).
-        QTimer.singleShot(0, self, self._resume)
 
     # --- properties for QML ---
 
@@ -168,14 +137,8 @@ class SyncService(QObject):
     def _get_last_sync(self) -> str:
         return self._last_sync
 
-    def _get_online(self) -> bool:
-        return self._online
-
     def _get_conflicts(self) -> List[dict]:
         return self._conflicts
-
-    def _get_editing(self) -> bool:
-        return bool(self._editing_uuid)
 
     host = Property(str, _get_host, notify=stateChanged)
     port = Property(str, _get_port, notify=stateChanged)
@@ -185,9 +148,7 @@ class SyncService(QObject):
     syncing = Property(bool, _get_syncing, notify=stateChanged)
     lastError = Property(str, _get_last_error, notify=stateChanged)
     lastSync = Property(str, _get_last_sync, notify=stateChanged)
-    online = Property(bool, _get_online, notify=stateChanged)
     conflicts = Property("QVariantList", _get_conflicts, notify=conflictsChanged)
-    editing = Property(bool, _get_editing, notify=editStateChanged)
 
     # --- login / logout ---
 
@@ -238,13 +199,10 @@ class SyncService(QObject):
         self._settings.setValue(TOKEN_SETTING, token)
         self._settings.sync()
         self._logged_in = True
-        self._online = True
         self._last_error = ""
         self._load_saved_state()
-        self._start_heartbeat()
         self.stateChanged.emit()
         self.loginSucceeded.emit()
-        self.syncNow()
 
     def _fail_login(self, code: str) -> None:
         self._connecting = False
@@ -253,38 +211,28 @@ class SyncService(QObject):
         self.loginFailed.emit(code)
 
     def shutdown(self) -> None:
-        """Stops the timers and requests in flight when the app exits."""
-        self._debounce.stop()
-        self._heartbeat.stop()
+        """Stops the request in flight when the app exits."""
         self._logged_in = False
         self._syncing = False
         self._connecting = False
         self._cancel_request()
-        self._abort_aux()
 
     @Slot()
     def logout(self) -> None:
         token = self._token
-        if self._editing_uuid and self._logged_in:
-            self._release_lock(self._editing_uuid)
-        self._editing_uuid = ""
-        self._edit_lock_held = False
-        self._edit_lock_lost = False
-        self.editStateChanged.emit()
         self._cancel_request()
-        self._debounce.stop()
-        self._heartbeat.stop()
-        self._heartbeat_busy = False
         self._token = ""
         self._settings.setValue(TOKEN_SETTING, "")
         self._settings.sync()
         self._logged_in = False
-        self._online = False
         self._connecting = False
         self._syncing = False
         self._sync_pending = False
         self._last_error = ""
         self._conflicts = []
+        self._forced_rows = []
+        self._forced_deleted = []
+        self._update_model_conflicts()
         self.conflictsChanged.emit()
         self.stateChanged.emit()
         if token and self._base_url:
@@ -294,172 +242,31 @@ class SyncService(QObject):
             reply = self._network.post(request, QByteArray(b"{}"))
             reply.finished.connect(reply.deleteLater)
 
-    # --- heartbeat, offline detection and edit locks ---
+    # --- syncing (manual: only the sync button / explicit merge push) ---
 
-    def _start_heartbeat(self) -> None:
-        if self._logged_in:
-            self._heartbeat.start()
-
-    def _set_online(self, online: bool) -> None:
-        if self._online != online:
-            self._online = online
-            self.stateChanged.emit()
-
-    def _heartbeat_tick(self) -> None:
-        if not self._logged_in or not self._token or not self._base_url:
-            return
-        if self._heartbeat_busy:
-            return
-        if self._editing_uuid and not self._edit_lock_held and not self._edit_lock_lost:
-            self._request_edit_lock(self._editing_uuid)
-        locks = [self._editing_uuid] if self._editing_uuid and self._edit_lock_held else []
-        body = {"device": self._device, "locks": locks}
-        self._heartbeat_busy = True
-        self._aux_post("/api/v1/sync/heartbeat", body, self._on_heartbeat_reply)
-
-    def _on_heartbeat_reply(self, status: int, data: bytes, error: str) -> None:
-        self._heartbeat_busy = False
-        if not self._logged_in:
-            return
-        if error or status == 0:
-            if self._online or self._last_error != "network":
-                self._online = False
-                self._last_error = "network"
-                self.stateChanged.emit()
-            return
-        if status == 401:
-            self._clear_session("unauthorized")
-            self._heartbeat.stop()
-            return
-        if status != 200:
-            return
-        payload = self._json(data) or {}
-        lost = payload.get("lockLost")
-        if isinstance(lost, list) and self._editing_uuid and self._editing_uuid in lost:
-            self._edit_lock_held = False
-            if not self._edit_lock_lost:
-                self._edit_lock_lost = True
-                self.editLockLost.emit(self._editing_uuid)
-        was_offline = not self._online
-        if was_offline or self._last_error == "network":
-            self._online = True
-            if self._last_error == "network":
-                self._last_error = ""
-            self.stateChanged.emit()
-        if was_offline and not self._syncing and not self._connecting:
-            # Back online: exchange data and push local changes not yet on the server.
-            QTimer.singleShot(0, self, self.syncNow)
-
-    @Slot(str)
-    def beginEdit(self, uuid: str) -> None:
-        uuid = str(uuid or "").strip()
-        if not uuid:
-            return
-        if self._editing_uuid and self._editing_uuid != uuid:
-            self.endEdit(self._editing_uuid)
-        self._editing_uuid = uuid
-        self._edit_lock_held = False
-        self._edit_lock_lost = False
-        self.editStateChanged.emit()
-        if not self._logged_in or not self._token or not self._base_url:
-            return
-        self._request_edit_lock(uuid)
-
-    def _request_edit_lock(self, uuid: str) -> None:
-        if not self._logged_in or not self._token or not self._base_url:
-            return
-        self._aux_post("/api/v1/sync/lock", {"uuid": uuid, "device": self._device},
-                       lambda s, d, e, u=uuid: self._on_lock_reply(u, s, d, e))
-
-    def _on_lock_reply(self, uuid: str, status: int, data: bytes, error: str) -> None:
-        if not self._logged_in:
-            return
-        if not error and status == 200:
-            if uuid == self._editing_uuid:
-                self._edit_lock_held = True
-            else:
-                # The page was closed while the lock request was in flight.
-                self._release_lock(uuid)
-            return
-        if uuid != self._editing_uuid:
-            return
-        if status == 409:
-            self._edit_lock_lost = True
-            self.editLockBlocked.emit(uuid)
-
-    @Slot(str)
-    def endEdit(self, uuid: str) -> None:
-        target = str(uuid or "").strip() or self._editing_uuid
-        if not target:
-            return
-        if self._editing_uuid == target:
-            self._editing_uuid = ""
-            self._edit_lock_held = False
-            self._edit_lock_lost = False
-            self.editStateChanged.emit()
-        if self._logged_in and self._token and self._base_url:
-            self._release_lock(target)
-
-    def _release_lock(self, uuid: str) -> None:
-        if not self._logged_in or not self._token or not self._base_url:
-            return
-        self._aux_post("/api/v1/sync/lock/release",
-                       {"uuid": uuid, "device": self._device},
-                       lambda _s, _d, _e: None)
-
-    def _abort_aux(self) -> None:
-        replies, self._aux_replies = self._aux_replies, []
-        for reply in replies:
+    def _changed_events(self, rows: List[dict], baseline: Dict[str, str]) -> List[dict]:
+        """Only the events changed locally since the last sync, with their content hash."""
+        changed: List[dict] = []
+        local_keys = set()
+        for row in rows:
+            row_id = int(row["id"])
+            key = str(row_id)
+            local_keys.add(key)
+            base_hash = baseline.get(key)
+            content_hash = row_hash(row)
+            if base_hash is None or not row_matches_baseline(row, base_hash):
+                changed.append({"uuid": row["uuid"], "id": row_id,
+                                "hash": content_hash, "row": row})
+        for key, old_hash in baseline.items():
+            if key in local_keys:
+                continue
             try:
-                reply.abort()
-                reply.deleteLater()
-            except RuntimeError:
-                pass
-
-    # --- syncing ---
-
-    def _resume(self) -> None:
-        if self._logged_in:
-            self._start_heartbeat()
-            self.syncNow()
-
-    def _on_data_changed(self, _top_left=None, _bottom_right=None, roles=()) -> None:
-        """Sync after a todo actually changed. The local row display (expanded) and values that
-        only depend on the current day (last day, delay count) are not saved changes, so they do
-        not trigger a sync."""
-        roles = list(roles or [])
-        derived = {self._model.ExpandedRole, self._model.LastDayRole, self._model.DelayTimesRole}
-        if roles and all(role in derived for role in roles):
-            return
-        self._schedule_sync()
-
-    def _on_drag_started(self) -> None:
-        """Hold sync while a row is being dragged: the intermediate order is not final."""
-        if self._debounce.isActive():
-            self._drag_sync_pending = True
-            self._debounce.stop()
-
-    def _on_drag_finished(self, changed: bool) -> None:
-        pending = self._drag_sync_pending or changed or self._sync_pending
-        self._drag_sync_pending = False
-        self._sync_pending = False
-        if pending:
-            self._schedule_sync()
-
-    def _schedule_sync(self, *_args) -> None:
-        if self._model.drag_active():
-            return
-        if not self._logged_in or self._applying:
-            return
-        if self._syncing:
-            self._sync_pending = True
-            return
-        if not self._online:
-            # Offline: keep the local change; the heartbeat reconnects and pushes it.
-            self._sync_pending = True
-            return
-        if not self._connecting:
-            self._debounce.start()
+                old_id = int(key)
+            except (TypeError, ValueError):
+                continue
+            changed.append({"id": old_id, "hash": old_hash, "deleted": True})
+        changed.sort(key=lambda item: (int(item.get("id") or 0), bool(item.get("deleted"))))
+        return changed
 
     @Slot()
     def syncNow(self) -> None:
@@ -470,7 +277,8 @@ class SyncService(QObject):
         if self._syncing:
             self._sync_pending = True
             return
-        self._debounce.stop()
+        if self._model.drag_active():
+            return
         self._syncing = True
         self._last_error = ""
         self.stateChanged.emit()
@@ -481,8 +289,19 @@ class SyncService(QObject):
             self._finish_sync(False, "local_error")
             return
         self._sent_rows = rows
-        body = {"rows": rows, "baseline": self._load_baseline(),
-                "order": self._load_order_baseline()}
+        baseline = self._load_baseline()
+        active = sorted((row for row in rows if not row.get("deleted_at")),
+                        key=lambda row: (int(row.get("sort_index") or 0), int(row["id"])))
+        order = [int(row["id"]) for row in active]
+        changed = self._changed_events(rows, baseline)
+        self._last_changed = changed
+        body = {
+            "sync": True,
+            "changed": changed,
+            "baseline": baseline,
+            "order": order,
+            "baselineOrder": self._load_order_baseline(),
+        }
         if self._forced_rows:
             body["resolved"] = list(self._forced_rows)
         if self._forced_deleted:
@@ -510,7 +329,6 @@ class SyncService(QObject):
         conflicts = (payload or {}).get("conflicts")
         if not isinstance(conflicts, list):
             conflicts = []
-        self._online = True
         missing = (payload or {}).get("missingImages") or []
         if not isinstance(missing, list):
             missing = []
@@ -610,10 +428,51 @@ class SyncService(QObject):
             result.append(conflict)
         return result
 
+    def _update_model_conflicts(self) -> None:
+        setter = getattr(self._model, "set_conflict_uuids", None)
+        if callable(setter):
+            setter({conflict["uuid"] for conflict in self._conflicts
+                    if isinstance(conflict, dict) and conflict.get("uuid")})
+
     def _set_conflicts(self, conflicts: List[dict]) -> None:
         self._conflicts = conflicts
         self._persist_conflicts()
+        self._update_model_conflicts()
         self.conflictsChanged.emit()
+
+    @Slot(str)
+    def prepareConflict(self, uuid: str) -> None:
+        """Refresh the conflict's local snapshot with the latest local edits before merging."""
+        uuid = str(uuid or "")
+        conflict = self._find_conflict(uuid)
+        if conflict is None:
+            return
+        try:
+            rows = self._repo.export_rows()
+        except Exception:
+            return
+        local_live = next((row for row in rows if row.get("uuid") == uuid), None)
+        local_row = conflict.get("local")
+        server_row = conflict.get("server")
+        changed = False
+        if local_live is not None:
+            if conflict.get("kind") == "server_only" and local_row is None:
+                if server_row is None or row_hash(local_live) != row_hash(server_row):
+                    conflict["local"] = local_live
+                    conflict["kind"] = "both" if server_row is not None else "local_only"
+                    changed = True
+            elif local_row is None or row_hash(local_live) != row_hash(local_row):
+                conflict["local"] = local_live
+                if server_row is not None and conflict.get("kind") == "server_only":
+                    conflict["kind"] = "both"
+                changed = True
+        elif local_row is not None:
+            conflict["local"] = None
+            if server_row is not None:
+                conflict["kind"] = "server_only"
+            changed = True
+        if changed:
+            self._set_conflicts(self._conflicts)
 
     def _apply_local_rows(self, rows: List[dict]) -> bool:
         try:
@@ -634,13 +493,13 @@ class SyncService(QObject):
         # Local changes made while the request was in flight (expanding / collapsing a row,
         # completing a todo, ...) are not in the server's answer. Keep the local rows instead of
         # replacing them with the older answer: the answer becomes the new baseline and the next
-        # sync, started right away, merges the local changes into it.
+        # manual sync picks the local changes up as changed events.
         local_changes = self._local_rows_changed() or self._model.drag_active()
+        previous_uuids = {item.get("uuid") for item in self._conflicts}
         if local_changes:
             if clean_conflicts:
                 self._set_conflicts(clean_conflicts)
             self._save_baseline(rows)
-            self._sync_pending = True
         else:
             if clean_conflicts:
                 conflict_by_uuid = {item["uuid"]: item for item in clean_conflicts}
@@ -666,8 +525,11 @@ class SyncService(QObject):
                         if local_row is not None:
                             applied.append(local_row)
                             added_uuids.add(uuid)
-                        # Local deleted while the server changed: keep it absent locally until
-                        # the merge view decides.
+                        else:
+                            # Local deleted while the server changed: show the server row in
+                            # the list with the red conflict icon until it is resolved.
+                            applied.append(server_row)
+                            added_uuids.add(uuid)
                     else:
                         applied.append(server_row)
                         added_uuids.add(uuid)
@@ -685,6 +547,8 @@ class SyncService(QObject):
                         self._finish_sync(False, "local_error")
                         return
                 self._set_conflicts(clean_conflicts)
+                if any(item["uuid"] not in previous_uuids for item in clean_conflicts):
+                    self.conflictsDetected.emit(len(clean_conflicts))
             else:
                 # Nothing changed on either side: leave the local rows and the model alone.
                 # Reloading them would reset the lists and jump back to the top.
@@ -721,6 +585,15 @@ class SyncService(QObject):
         except Exception:
             log.exception("sync: cannot read local rows")
             return False
+        local_live = next((row for row in rows if row.get("uuid") == uuid), None)
+        if local_live is not None:
+            if conflict.get("kind") == "server_only" and local_row is None:
+                if server_row is None or row_hash(local_live) != row_hash(server_row):
+                    local_row = local_live
+            else:
+                local_row = local_live
+        elif local_row is not None:
+            local_row = None
         rows = [row for row in rows if row.get("uuid") != uuid]
         if not accept_delete:
             source = str(merged.get("source") or "")
@@ -778,10 +651,7 @@ class SyncService(QObject):
         remaining = [item for item in self._conflicts if item.get("uuid") != uuid]
         self._set_conflicts(remaining)
         if self._logged_in:
-            if self._online:
-                self.syncNow()
-            else:
-                self._sync_pending = True
+            self.syncNow()
         return True
 
     def _load_saved_state(self) -> None:
@@ -808,6 +678,7 @@ class SyncService(QObject):
                                             if isinstance(value, str) and value]
         except (OSError, ValueError):
             pass
+        self._update_model_conflicts()
         self.conflictsChanged.emit()
 
     def _persist_conflicts(self) -> None:
@@ -1035,10 +906,6 @@ class SyncService(QObject):
     def _finish_sync(self, ok: bool, code: str) -> None:
         self._syncing = False
         self._sent_rows = None
-        if ok:
-            self._online = True
-        elif code == "network":
-            self._online = False
         self._last_error = code
         self.stateChanged.emit()
         self.syncFinished.emit(ok)
@@ -1052,13 +919,11 @@ class SyncService(QObject):
         self._settings.setValue(TOKEN_SETTING, "")
         self._settings.sync()
         self._logged_in = False
-        self._online = False
-        self._heartbeat.stop()
-        self._heartbeat_busy = False
-        self._editing_uuid = ""
-        self._edit_lock_held = False
-        self._edit_lock_lost = False
-        self.editStateChanged.emit()
+        self._conflicts = []
+        self._forced_rows = []
+        self._forced_deleted = []
+        self._update_model_conflicts()
+        self.conflictsChanged.emit()
         self._last_error = code
         self.stateChanged.emit()
 
@@ -1252,35 +1117,6 @@ class SyncService(QObject):
             self._settings.setValue(PORT_SETTING, new_port)
             self._settings.sync()
             self.stateChanged.emit()
-
-    def _aux_post(self, path: str, body: Dict, handler) -> None:
-        """A request that does not share the single sync reply slot (heartbeat and locks)."""
-        if not self._token or not self._base_url:
-            return
-        request = self._build_request("POST", path, body=body)
-        payload = QByteArray(json.dumps(body, ensure_ascii=False).encode("utf-8"))
-        reply = self._aux_network.post(request, payload)
-        self._aux_replies.append(reply)
-
-        def done(r: QNetworkReply = reply) -> None:
-            try:
-                self._aux_replies.remove(r)
-            except ValueError:
-                pass
-            status = r.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
-            status = int(status) if status is not None else 0
-            data = bytes(r.readAll())
-            error = ""
-            if r.error() != QNetworkReply.NetworkError.NoError and status == 0:
-                error = "network"
-            r.deleteLater()
-            if handler is not None:
-                try:
-                    handler(status, data, error)
-                except RuntimeError:
-                    pass
-
-        reply.finished.connect(done)
 
     def _on_reply(self, reply: QNetworkReply) -> None:
         if reply is not self._reply:

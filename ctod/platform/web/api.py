@@ -18,6 +18,7 @@ from PySide6.QtGui import QImageReader
 from ctod import __author__, __version__
 from ctod.common.lunar import day_label, full_text
 from ctod.common.sync_merge import (
+    apply_manual_order,
     coerce_row,
     image_kind,
     merge_rows_report,
@@ -27,7 +28,6 @@ from ctod.common.sync_merge import (
 from . import amap_client
 from .accounts import SESSION_TTL_SECONDS, Accounts, LoginThrottle
 from .contexts import ContextManager, UserContext
-from .locks import EditingLocks
 from .serialize import detail_dto, state_dto, trash_dto
 
 log = logging.getLogger(__name__)
@@ -136,8 +136,7 @@ class WebApp:
     def __init__(self, data_dir: Path, web_dir: Path, project_dir: Path,
                  accounts: Accounts, contexts: ContextManager,
                  translations: Dict[str, Dict[str, str]],
-                 behind_proxy: bool = False, secure_cookies: bool = False,
-                 lock_ttl: Optional[float] = None):
+                 behind_proxy: bool = False, secure_cookies: bool = False):
         self.data_dir = Path(data_dir)
         self.web_dir = Path(web_dir).resolve()
         self.project_dir = Path(project_dir).resolve()
@@ -147,7 +146,6 @@ class WebApp:
         self.behind_proxy = behind_proxy
         self.secure_cookies = secure_cookies
         self.throttle = LoginThrottle()
-        self.locks = EditingLocks() if lock_ttl is None else EditingLocks(ttl=lock_ttl)
 
     # --- helpers ---
 
@@ -283,12 +281,6 @@ class WebApp:
         if not user:
             raise ApiError(401, "unauthorized", "login required")
         ctx = self.contexts.get(user)
-        if path == "/api/v1/sync/heartbeat" and method == "POST":
-            return self._sync_heartbeat(req, ctx, user)
-        if path == "/api/v1/sync/lock" and method == "POST":
-            return self._sync_lock(req, user)
-        if path == "/api/v1/sync/lock/release" and method == "POST":
-            return self._sync_unlock(req, user)
         if path == "/api/v1/sync" and method == "POST":
             return self._sync(req, ctx)
         match = re.fullmatch(r"/api/v1/sync/images/(.+)", path)
@@ -478,69 +470,42 @@ class WebApp:
     # --- sync ---
 
     @staticmethod
-    def _lock_args(data: Dict) -> Tuple[str, str]:
-        uuid = str(data.get("uuid") or "").strip()
-        device = str(data.get("device") or "").strip()
-        if not uuid or not device or len(device) > 200:
-            raise ApiError(400, "invalid_lock", "uuid and device are required")
-        return uuid, device
-
-    def _sync_lock(self, req: Request, user: Dict) -> Response:
-        data = self._json_body(req)
-        uuid, device = self._lock_args(data)
-        acquired, owner = self.locks.acquire(user["id"], uuid, device)
-        if not acquired:
-            raise ApiError(409, "locked", "this event is being edited on another device")
-        return json_response({"ok": True, "ttl": self.locks._ttl})
-
-    def _sync_unlock(self, req: Request, user: Dict) -> Response:
-        data = self._json_body(req)
-        uuid, device = self._lock_args(data)
-        self.locks.release(user["id"], uuid, device)
-        return json_response({"ok": True})
-
-    def _sync_heartbeat(self, req: Request, ctx: UserContext, user: Dict) -> Response:
-        data = self._json_body(req)
-        device = str(data.get("device") or "").strip()
-        if not device or len(device) > 200:
-            raise ApiError(400, "invalid_heartbeat", "device is required")
-        raw_locks = data.get("locks") or []
-        if not isinstance(raw_locks, list):
-            raise ApiError(400, "invalid_heartbeat", "locks must be a list")
-        uuids = [str(value) for value in raw_locks if isinstance(value, str)]
-        kept, lost = self.locks.heartbeat(user["id"], device, uuids)
-        return json_response({"ok": True, "serverNow": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                              "revision": ctx.revision, "kept": kept, "lockLost": lost,
-                              "ttl": self.locks._ttl})
+    def _parse_id_list(raw) -> Optional[List[int]]:
+        if not isinstance(raw, list):
+            return None
+        ids: List[int] = []
+        for value in raw:
+            if isinstance(value, bool):
+                continue
+            try:
+                row_id = int(value)
+            except (TypeError, ValueError):
+                continue
+            if row_id not in ids:
+                ids.append(row_id)
+        return ids
 
     def _sync(self, req: Request, ctx: UserContext) -> Response:
-        """Merge an app's rows by UUID; conflicting rows are reported back for the merge view."""
+        """Manual sync: merge only the changed events sent by the app (or legacy full rows)."""
         data = self._json_body(req, limit=20 * 1024 * 1024)
         baseline = data.get("baseline")
         if baseline is None:
             baseline = {}
+        if not isinstance(baseline, dict):
+            raise ApiError(400, "invalid_sync", "baseline must be an object")
+        manual = "changed" in data
+        raw_changed = data.get("changed")
         rows = data.get("rows")
-        if not isinstance(baseline, dict) or not isinstance(rows, list):
+        if manual:
+            if not isinstance(raw_changed, list):
+                raise ApiError(400, "invalid_sync", "changed must be a list")
+        elif not isinstance(rows, list):
             raise ApiError(400, "invalid_sync", "baseline and rows are required")
-        try:
-            local_rows = [coerce_row(row) for row in rows]
-        except (TypeError, ValueError) as exc:
-            raise ApiError(400, "invalid_data", str(exc))
-        for row in local_rows:
-            if any(not _safe_name(name) or not image_kind(name) for name in row["images"]):
-                raise ApiError(400, "invalid_images", "invalid image name")
-        order = data.get("order")
-        baseline_order = None
-        if isinstance(order, list):
-            baseline_order = []
-            for value in order:
-                if isinstance(value, bool):
-                    continue
-                try:
-                    baseline_order.append(int(value))
-                except (TypeError, ValueError):
-                    continue
+
         server_rows = ctx.repo.export_rows()
+        server_order = [int(row["id"]) for row in sorted(
+            (row for row in server_rows if not row.get("deleted_at")),
+            key=lambda row: (int(row.get("sort_index") or 0), int(row["id"])))]
 
         # A conflict resolved in the app's merge view is pushed as the final version.
         raw_resolved = data.get("resolved") or []
@@ -575,12 +540,76 @@ class WebApp:
             server_rows = [item for item in server_rows if item["uuid"] != uuid_value]
             resolved_uuids.add(uuid_value)
 
+        baseline_order = None
+        client_order = None
+        if manual:
+            # Start from the server state for events the app did not change, then overlay only
+            # the locally changed events (and local deletions). The app sends the event hash so
+            # the server can tell whether the other side (e.g. the browser) changed it too.
+            local_map = {int(row["id"]): dict(row) for row in server_rows}
+            temp_id = max([ctx.repo.next_id_hint()] + [row_id + 1 for row_id in local_map])
+            server_by_uuid = {row["uuid"]: row for row in server_rows}
+            for item in raw_changed:
+                if not isinstance(item, dict):
+                    raise ApiError(400, "invalid_data", "changed entries must be objects")
+                if bool(item.get("deleted")):
+                    uuid_value = item.get("uuid")
+                    if isinstance(uuid_value, str) and uuid_value:
+                        local_map = {key: value for key, value in local_map.items()
+                                     if value["uuid"] != uuid_value}
+                    else:
+                        try:
+                            local_map.pop(int(item.get("id")), None)
+                        except (TypeError, ValueError):
+                            pass
+                    continue
+                raw_row = item.get("row")
+                if not isinstance(raw_row, dict):
+                    raise ApiError(400, "invalid_data", "changed event row is required")
+                try:
+                    row = coerce_row(raw_row)
+                except (TypeError, ValueError) as exc:
+                    raise ApiError(400, "invalid_data", str(exc))
+                if any(not _safe_name(name) or not image_kind(name) for name in row["images"]):
+                    raise ApiError(400, "invalid_images", "invalid image name")
+                uuid_value = row["uuid"]
+                if uuid_value in resolved_uuids:
+                    continue
+                local_map = {key: value for key, value in local_map.items()
+                             if value["uuid"] != uuid_value}
+                existing = server_by_uuid.get(uuid_value)
+                if existing is not None:
+                    row = dict(row, id=int(existing["id"]))
+                elif int(row["id"]) in local_map:
+                    row = dict(row, id=temp_id)
+                    temp_id += 1
+                local_map[int(row["id"])] = row
+            local_rows = list(local_map.values())
+            client_order = self._parse_id_list(data.get("order"))
+            baseline_order = self._parse_id_list(data.get("baselineOrder"))
+        else:
+            try:
+                local_rows = [coerce_row(row) for row in rows]
+            except (TypeError, ValueError) as exc:
+                raise ApiError(400, "invalid_data", str(exc))
+            for row in local_rows:
+                if any(not _safe_name(name) or not image_kind(name) for name in row["images"]):
+                    raise ApiError(400, "invalid_images", "invalid image name")
+            baseline_order = self._parse_id_list(data.get("order"))
+
         local_for_merge = [row for row in local_rows if row["uuid"] not in resolved_uuids]
         server_for_merge = [row for row in server_rows if row["uuid"] not in resolved_uuids]
-        merged, conflicts = merge_rows_report(
-            local_for_merge, server_for_merge, baseline, ctx.repo.next_id_hint(),
-            baseline_order=baseline_order)
-        merged.extend(resolved_rows)
+        if manual:
+            merged, conflicts = merge_rows_report(
+                local_for_merge, server_for_merge, baseline, ctx.repo.next_id_hint())
+            merged.extend(resolved_rows)
+            if client_order is not None:
+                apply_manual_order(merged, client_order, baseline_order, server_order)
+        else:
+            merged, conflicts = merge_rows_report(
+                local_for_merge, server_for_merge, baseline, ctx.repo.next_id_hint(),
+                baseline_order=baseline_order)
+            merged.extend(resolved_rows)
         merged.sort(key=lambda row: int(row["id"]))
         ctx.repo.replace_sync_rows(merged)
         ctx.reload()

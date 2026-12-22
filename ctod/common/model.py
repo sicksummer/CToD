@@ -203,6 +203,8 @@ class TodoListModel(QAbstractListModel):
     DelayTimesRole = Qt.UserRole + 31
     # Whether modified_at was actually recorded (it is empty until the todo changes).
     HasModifiedRole = Qt.UserRole + 32
+    # Whether this event has an unresolved manual-sync conflict (shows the red ! icon).
+    ConflictRole = Qt.UserRole + 33
 
     dueDaysChanged = Signal()
     trashChanged = Signal()
@@ -219,6 +221,7 @@ class TodoListModel(QAbstractListModel):
         self._revision = 0
         self._drag_active = False
         self._drag_changed = False
+        self._conflict_uuids = set()
         # Test mode (About -> tap the version 5 times): todos on earlier days can be added and
         # completed ones there changed or reopened. Not saved: every start is in normal mode.
         self._test_mode = False
@@ -364,7 +367,21 @@ class TodoListModel(QAbstractListModel):
             return delayed_days(item, self._today)
         if role == self.HasModifiedRole:
             return bool(item.modified_at)
+        if role == self.ConflictRole:
+            return item.uuid in self._conflict_uuids
         return None
+
+    def set_conflict_uuids(self, uuids) -> None:
+        """Marks/unmarks events with an unresolved sync conflict (ConflictRole)."""
+        new = {str(value) for value in (uuids or []) if value}
+        if new == self._conflict_uuids:
+            return
+        old = self._conflict_uuids
+        self._conflict_uuids = new
+        for row, item in enumerate(self._items):
+            if item.uuid in old or item.uuid in new:
+                index = self.index(row)
+                self.dataChanged.emit(index, index, [self.ConflictRole])
 
     def roleNames(self):
         return {
@@ -394,6 +411,7 @@ class TodoListModel(QAbstractListModel):
             self.ExpandedRole: QByteArray(b"expanded"),
             self.DelayTimesRole: QByteArray(b"delayTimes"),
             self.HasModifiedRole: QByteArray(b"hasModified"),
+            self.ConflictRole: QByteArray(b"conflict"),
         }
 
     def _image_urls(self, todo: Todo) -> List[str]:
