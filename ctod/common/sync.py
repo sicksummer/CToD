@@ -72,6 +72,7 @@ class SyncService(QObject):
     syncFinished = Signal(bool)
     conflictsChanged = Signal()
     conflictsDetected = Signal(int)
+    localChangesChanged = Signal()
     # Counts of the events moved by a successful manual sync:
     # new from server, new to server, updated from server, updated to server,
     # deleted locally and synced to server, deleted on server and synced to local, conflicts.
@@ -107,14 +108,22 @@ class SyncService(QObject):
         self._last_error = ""
         self._last_sync = ""
         self._last_changed: List[dict] = []
+        self._has_local_changes = False
         self._pending_result: Optional[Tuple[int, ...]] = None
         self._conflicts: List[dict] = []
         self._forced_rows: List[dict] = []
         self._forced_deleted: List[str] = []
         self._reply: Optional[QNetworkReply] = None
         self._handler = None
+        self._model.dataChanged.connect(self._update_local_changes)
+        self._model.rowsInserted.connect(self._update_local_changes)
+        self._model.rowsRemoved.connect(self._update_local_changes)
+        self._model.rowsMoved.connect(self._update_local_changes)
+        self._model.modelReset.connect(self._update_local_changes)
+        self._model.layoutChanged.connect(self._update_local_changes)
         if self._logged_in:
             self._load_saved_state()
+        self._update_local_changes()
 
     # --- properties for QML ---
 
@@ -145,6 +154,37 @@ class SyncService(QObject):
     def _get_conflicts(self) -> List[dict]:
         return self._conflicts
 
+    def _get_has_local_changes(self) -> bool:
+        return self._has_local_changes
+
+    def _compute_local_changes(self) -> bool:
+        """Whether local events or their manual order differ from the last synced baseline."""
+        if not self._logged_in:
+            return False
+        try:
+            rows = self._repo.export_rows()
+            baseline = self._load_baseline()
+        except Exception:
+            log.exception("sync: cannot check local changes")
+            return False
+        if self._changed_events(rows, baseline):
+            return True
+        baseline_order = self._load_order_baseline()
+        if baseline_order is not None:
+            active = sorted((row for row in rows if not row.get("deleted_at")),
+                            key=lambda row: (int(row.get("sort_index") or 0),
+                                             int(row["id"])))
+            if [int(row["id"]) for row in active] != baseline_order:
+                return True
+        return False
+
+    def _update_local_changes(self, *args) -> None:
+        value = self._compute_local_changes()
+        if value == self._has_local_changes:
+            return
+        self._has_local_changes = value
+        self.localChangesChanged.emit()
+
     host = Property(str, _get_host, notify=stateChanged)
     port = Property(str, _get_port, notify=stateChanged)
     username = Property(str, _get_username, notify=stateChanged)
@@ -154,6 +194,7 @@ class SyncService(QObject):
     lastError = Property(str, _get_last_error, notify=stateChanged)
     lastSync = Property(str, _get_last_sync, notify=stateChanged)
     conflicts = Property("QVariantList", _get_conflicts, notify=conflictsChanged)
+    hasLocalChanges = Property(bool, _get_has_local_changes, notify=localChangesChanged)
 
     # --- login / logout ---
 
@@ -206,6 +247,7 @@ class SyncService(QObject):
         self._logged_in = True
         self._last_error = ""
         self._load_saved_state()
+        self._update_local_changes()
         self.stateChanged.emit()
         self.loginSucceeded.emit()
 
@@ -239,6 +281,7 @@ class SyncService(QObject):
         self._forced_deleted = []
         self._update_model_conflicts()
         self.conflictsChanged.emit()
+        self._update_local_changes()
         self.stateChanged.emit()
         if token and self._base_url:
             # Tell the server the session is gone; the local logout does not wait for it.
@@ -983,6 +1026,7 @@ class SyncService(QObject):
         self._sent_rows = None
         self._pending_result = None
         self._last_error = code
+        self._update_local_changes()
         self.stateChanged.emit()
         self.syncFinished.emit(ok)
         if self._sync_pending and not self._model.drag_active():
@@ -1001,6 +1045,7 @@ class SyncService(QObject):
         self._update_model_conflicts()
         self.conflictsChanged.emit()
         self._last_error = code
+        self._update_local_changes()
         self.stateChanged.emit()
 
     # --- baseline ---
@@ -1108,6 +1153,7 @@ class SyncService(QObject):
             temp.replace(self._baseline_path)
         except OSError:
             log.exception("sync: cannot write the baseline")
+        self._update_local_changes()
 
     # --- HTTP ---
 

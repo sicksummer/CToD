@@ -886,9 +886,11 @@ export class MainView {
     const ready = connection === "connected";
     const syncing = connection === "syncing";
     const disconnected = connection === "disconnected";
+    const dirty = store.hasLocalChanges === true;
     const statusText = syncing ? t("Syncing…") : t("Sync");
-    this.topbarStatus.classList.toggle("connected", ready);
+    this.topbarStatus.classList.toggle("connected", ready && !dirty);
     this.topbarStatus.classList.toggle("disconnected", disconnected);
+    this.topbarStatus.classList.toggle("dirty", dirty && !syncing);
     this.topbarStatus.classList.toggle("syncing", syncing);
     this.topbarStatus.querySelector(".day-status-text").textContent = statusText;
     this.topbarStatus.setAttribute("aria-label", statusText);

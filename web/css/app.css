@@ -525,7 +525,8 @@ input, textarea {
   color: #007AFF;
 }
 
-.day-status.disconnected {
+.day-status.disconnected,
+.day-status.dirty {
   color: #FF3B30;
 }
 

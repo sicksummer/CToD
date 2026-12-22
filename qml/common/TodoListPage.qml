@@ -117,6 +117,7 @@ Page {
             return qsTr("Syncing…")
         return qsTr("Sync")
     }
+    // Blue normally; red when local events/order have unsynced changes or the last sync failed.
     readonly property color serverStatusColor: {
         const s = page.syncService
         if (!s)
@@ -127,7 +128,7 @@ Page {
             return "#007AFF"
         if (s.lastError !== "")
             return "#FF3B30"
-        return "#007AFF"
+        return s.hasLocalChanges === true ? "#FF3B30" : "#007AFF"
     }
     // Clicking the sync button performs a manual sync (or opens the login dialog).
     function refreshFromServer() {

@@ -480,8 +480,8 @@ class TodoListModel(QAbstractListModel):
         self._items.insert(to_row, item)
         for index, todo in enumerate(self._items):
             todo.sort_index = index + 1
-        self.endMoveRows()
         self._repo.set_positions([(todo.id, todo.sort_index) for todo in self._items])
+        self.endMoveRows()
         return True
 
     def add(self, title, notes="", **fields) -> Optional[Todo]:

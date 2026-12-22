@@ -27,6 +27,7 @@ export class Store {
     this._refreshingNow = null;
     this._manualSyncing = false;
     this.lastSyncResult = null;
+    this.hasLocalChanges = false;
     // Whether each row shows its notes is kept in this browser only (see setExpanded); it is not
     // saved on the server and not synced between devices.
     this._expanded = {};
@@ -104,6 +105,7 @@ export class Store {
       showCompleted: settings.showCompleted !== false,
     };
     this._applyExpanded();
+    this.hasLocalChanges = false;
     this.clockBase = null;
     this.syncClock(data.serverNow, data.today);
   }
@@ -176,6 +178,7 @@ export class Store {
       if (todosData.today) this.state.today = todosData.today;
       this.syncClock(todosData.serverNow, todosData.today);
       this.lastSyncResult = this._syncSummary(oldTodos, this.state.todos);
+      this.hasLocalChanges = false;
       this.emit({ kind: "refresh" });
     })().finally(() => { this.refreshing = null; });
     return this.refreshing;
@@ -240,6 +243,7 @@ export class Store {
 
   _commitTodos(data) {
     if (data && typeof data.revision === "number") this.state.revision = data.revision;
+    this.hasLocalChanges = true;
     this.emit({ kind: "todos" });
   }
 
