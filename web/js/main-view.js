@@ -378,7 +378,8 @@ export class MainView {
       disabled: !enabled,
     });
     if (todo.carried) {
-      button.appendChild(iconEl("delete", 22, "#8E8E93"));
+      // A carried-over record shows a gray loop icon (it is not in the trash).
+      button.appendChild(iconEl("repeat", 22, "#8E8E93"));
     } else if (todo.plain) {
       // A todo that cannot be completed (a record) gets a notebook instead of the circle.
       button.appendChild(iconEl("book", 22, "#8E8E93"));

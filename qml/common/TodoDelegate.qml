@@ -386,12 +386,13 @@ SwipeDelegate {
             onClicked: delegate.toggleDone()
 
             background: Item {
-                // A carried-over day shows a (gray) trash can: it stays as a record only (it is not
-                // in the trash).
+                // A carried-over day shows a (gray) loop icon: it was carried over (it stays as a
+                // record only, it is not in the trash).
                 Icon {
+                    objectName: "carriedIcon"
                     anchors.centerIn: parent
                     visible: delegate.carried
-                    name: "delete"
+                    name: "repeat"
                     size: 22
                     color: "#8E8E93"
                 }
