@@ -33,9 +33,6 @@ SwipeDelegate {
     // "YYYY-MM-DD HH:MM" an uncompleted todo was reopened after being completed, else "".
     required property string reopenedAt
     required property string createdAt  // "YYYY-MM-DD HH:MM"
-    // "HH:MM" it starts / ends on its day (its creation time when none was chosen).
-    required property string startTime
-    required property string endTime
     // "YYYY-MM-DD HH:MM" it was last changed (its creation time if never; see hasModified).
     required property string modifiedAt
     required property bool hasModified  // whether it was changed after it was created

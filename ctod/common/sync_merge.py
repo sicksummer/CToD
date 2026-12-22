@@ -19,7 +19,7 @@ SYNC_FIELDS = (
     "title", "notes", "created_at", "done", "due_date", "due_time", "urgent", "location",
     "images", "repeat", "done_date", "deleted_at", "carried",
     "last_alarm", "done_at", "reopened_at", "repeat_unit", "repeat_every", "repeat_from",
-    "repeat_at", "diary", "address", "sort_index", "start_time", "end_time", "modified_at",
+    "repeat_at", "diary", "address", "sort_index", "modified_at",
     "notes_format", "copied_from", "delay_times", "uuid", "achievable",
 )
 # Not synced: Todo.expanded (whether a row shows its notes) is kept on each device only, so sync
@@ -27,7 +27,7 @@ SYNC_FIELDS = (
 _BOOL_FIELDS = ("done", "urgent", "repeat", "carried", "diary", "address")
 _OPTIONAL_STR_FIELDS = (
     "due_date", "due_time", "done_date", "deleted_at", "last_alarm", "done_at", "reopened_at",
-    "repeat_from", "repeat_at", "start_time", "end_time", "modified_at",
+    "repeat_from", "repeat_at", "modified_at",
 )
 _IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp")
 _UUID_NAMESPACE = uuid_module.UUID("6f1d6d52-6c1a-4bfb-9a9e-2f4c2f0b7a11")

@@ -31,7 +31,7 @@ from .storage import REPEAT_LIMITS, Todo, TodoRepository
 
 # Keys used by QML for a todo's editable fields (see get()/save()).
 _FIELDS = ("title", "notes", "notesFormat", "dueDate", "dueTime", "urgent", "repeat", "repeatUnit",
-           "repeatEvery", "location", "images", "achievable", "startTime", "endTime")
+           "repeatEvery", "location", "images", "achievable")
 # Repeat units that run on a fixed schedule within the day (see TodoListModel.roll_repeats).
 SHORT_UNITS = ("minute", "hour")
 _STAMP = "%Y-%m-%d %H:%M"
@@ -100,20 +100,6 @@ def notes_rich_text(text: str, images: Sequence[InlineImage] = (), fmt: str = ""
                     out.append(tag(image, *images[image]))
                 image += 1
     return f'<div style="white-space:pre-wrap;">{"".join(out)}</div>'
-
-
-def start_time(todo: Todo) -> str:
-    """"HH:MM" the todo starts on its day: the chosen time, or else when it was created if that was
-    on its day (or it has none), or else 09:00 (e.g. created for a later day)."""
-    if todo.start_time:
-        return todo.start_time
-    if not todo.due_date or todo.due_date == todo.created_at[:10]:
-        return todo.created_at[11:16]
-    return DAY_START
-
-
-# Where a todo without a chosen time starts on a day other than the one it was created on.
-DAY_START = "09:00"
 
 
 def repeat_step(unit: str, every: int) -> timedelta:
@@ -207,9 +193,6 @@ class TodoListModel(QAbstractListModel):
     # "YYYY-MM-DD" of the last day the todo shows on (see shown_until).
     LastDayRole = Qt.UserRole + 25
     SortIndexRole = Qt.UserRole + 26
-    # "HH:MM" the todo starts / ends on its day; without a chosen time, its creation time.
-    StartTimeRole = Qt.UserRole + 27
-    EndTimeRole = Qt.UserRole + 28
     # "YYYY-MM-DD HH:MM" the todo was last changed on the details page (its creation time if never).
     ModifiedAtRole = Qt.UserRole + 29
     # Whether the row shows its notes (remembered per todo; without a choice: when it has notes).
@@ -369,10 +352,6 @@ class TodoListModel(QAbstractListModel):
             return shown_until(item, self._today)
         if role == self.SortIndexRole:
             return item.sort_index
-        if role == self.StartTimeRole:
-            return start_time(item)
-        if role == self.EndTimeRole:
-            return item.end_time or start_time(item)
         if role == self.ModifiedAtRole:
             return item.modified_at or item.created_at[:16].replace("T", " ")
         if role == self.ExpandedRole:
@@ -407,8 +386,6 @@ class TodoListModel(QAbstractListModel):
             self.AchievableRole: QByteArray(b"achievable"),
             self.LastDayRole: QByteArray(b"lastDay"),
             self.SortIndexRole: QByteArray(b"sortIndex"),
-            self.StartTimeRole: QByteArray(b"startTime"),
-            self.EndTimeRole: QByteArray(b"endTime"),
             self.ModifiedAtRole: QByteArray(b"modifiedAt"),
             self.ExpandedRole: QByteArray(b"expanded"),
             self.DelayTimesRole: QByteArray(b"delayTimes"),
@@ -515,9 +492,6 @@ class TodoListModel(QAbstractListModel):
             "achievable": t.achievable,
             "uuid": t.uuid,
             "createdAt": t.created_at[:16].replace("T", " "),
-            # The chosen times ("HH:MM"), or "" when none was chosen.
-            "startTime": t.start_time or "",
-            "endTime": t.end_time or "",
         }
 
     def _store_images(self, urls, keep_names=()) -> Tuple[List[str], List[str], List[int]]:
@@ -576,9 +550,6 @@ class TodoListModel(QAbstractListModel):
             # Unchanged when the caller does not say (new todos can be completed).
             "achievable": (bool(values["achievable"]) if values["achievable"] is not None
                            else old.achievable if old else True),
-            # The details page only offers today or later and times ahead (any in test mode).
-            "start_time": values["startTime"] or None,
-            "end_time": values["endTime"] or None,
         }
         if fields["repeat_unit"] == "year":
             fields["repeat_every"] = 1
@@ -680,7 +651,7 @@ class TodoListModel(QAbstractListModel):
         fields = dict(due_date=t.due_date, due_time=t.due_time, urgent=t.urgent, location=t.location,
                       images=t.images, repeat=t.repeat, repeat_unit=t.repeat_unit,
                       repeat_every=t.repeat_every, repeat_from=t.repeat_from, repeat_at=t.repeat_at,
-                      achievable=t.achievable, start_time=t.start_time, end_time=t.end_time)
+                      achievable=t.achievable)
         fields.update(changes)
         if schedule:
             fields = self._with_schedule(t, fields, start)
@@ -760,7 +731,7 @@ class TodoListModel(QAbstractListModel):
         fields = self._with_schedule(None, dict(
             due_date=day, due_time=due_time, urgent=t.urgent, location=t.location, images=names,
             repeat=t.repeat, repeat_unit=t.repeat_unit, repeat_every=t.repeat_every,
-            achievable=t.achievable, start_time=t.start_time, end_time=t.end_time))
+            achievable=t.achievable))
         copy = self.add(t.title, notes, notes_format=notes_format, **fields)
         if copy is None:
             self._delete_images(names)
@@ -920,9 +891,7 @@ class TodoListModel(QAbstractListModel):
                         achievable=item.achievable,
                         notes_format=drop_format_markers(align_notes(item.notes, len(item.images)),
                                                          item.notes_format, failed),
-                        copied_from=item.copied_from if item.copied_from is not None else item.id,
-                        # The day keeps its time slot (also without a chosen time).
-                        start_time=start_time(item), end_time=item.end_time or start_time(item))
+                        copied_from=item.copied_from if item.copied_from is not None else item.id)
         if copy is None:
             self._delete_images(names)
         elif done:

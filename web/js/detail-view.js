@@ -120,8 +120,6 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
     hasDate: true,
     selectedDate: store.state.today,
     dateExpanded: false,
-    hasSpan: false,
-    startHour: 9, startMinute: 0, endHour: 10, endMinute: 0, spanEditing: "",
     hasTime: false, hour: 9, minute: 0, lastAlarm: "", timeExpanded: false,
     repeat: false, repeatUnit: "day", repeatEvery: 1,
     repeatStartDate: store.state.today, repeatStartHour: 9, repeatStartMinute: 0,
@@ -161,15 +159,6 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
     state.locationText = todo.location || "";
     state.hasLocation = todo.location !== "";
     state.achievable = todo.achievable !== false;
-    state.hasSpan = todo.startTime !== "" && state.achievable;
-    if (state.hasSpan) {
-      const start = parseClock(todo.startTime);
-      const end = parseClock(todo.endTime || todo.startTime);
-      state.startHour = start.hour;
-      state.startMinute = start.minute;
-      state.endHour = end.hour;
-      state.endMinute = end.minute;
-    }
   } else {
     state.hasDate = true;
     state.selectedDate = defaultDate || store.state.today;
@@ -222,10 +211,6 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
       location: locationShown() ? state.locationText.trim() : "",
       images: state.notes.images.slice(),
       achievable: state.achievable,
-      startTime: state.hasDate && state.hasSpan && !isPlain
-        ? formatClock(state.startHour, state.startMinute) : "",
-      endTime: state.hasDate && state.hasSpan && !isPlain
-        ? formatClock(state.endHour, state.endMinute) : "",
     };
   }
 
@@ -244,25 +229,12 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
     return clock <= now.clock;
   }
 
-  function isDateTimeBefore(dateIso, clock) {
-    const now = store.serverNowParts();
-    if (dateIso < now.date) return true;
-    if (dateIso > now.date) return false;
-    return clock < now.clock;
-  }
-
   function validation() {
     const data = currentData();
     const now = store.serverNowParts();
     const initial = state.initialData || data;
     const dateInvalid = state.achievable && state.hasDate
       && data.dueDate !== initial.dueDate && data.dueDate < now.date;
-    const endBeforeStart = state.hasSpan
-      && state.endHour * 60 + state.endMinute < state.startHour * 60 + state.startMinute;
-    const spanChanged = key => data[key] !== initial[key] || data.dueDate !== initial.dueDate;
-    const spanInvalid = state.hasSpan
-      && ((spanChanged("startTime") && isDateTimeBefore(state.selectedDate, formatClock(state.startHour, state.startMinute)))
-        || (spanChanged("endTime") && isDateTimeBefore(state.selectedDate, formatClock(state.endHour, state.endMinute))));
     const alarmPassed = state.hasTime
       && isDateTimePassed(state.selectedDate, formatClock(state.hour, state.minute));
     const alarmInvalid = alarmPassed
@@ -271,9 +243,9 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
       && isDateTimePassed(state.repeatStartDate, formatClock(state.repeatStartHour, state.repeatStartMinute));
     const repeatInvalid = state.repeat && shortUnit() && repeatStartPassed;
     const canSave = state.titleText.trim().length > 0 && !alarmInvalid && !dateInvalid
-      && !spanInvalid && !endBeforeStart && !repeatInvalid && !state.readOnly;
+      && !repeatInvalid && !state.readOnly;
     return {
-      data, dateInvalid, endBeforeStart, spanInvalid, alarmPassed, alarmInvalid,
+      data, dateInvalid, alarmPassed, alarmInvalid,
       repeatStartPassed, repeatInvalid, canSave,
     };
   }
@@ -350,35 +322,16 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
   notesCard.appendChild(addImageButton);
   notesCard.appendChild(fileInput);
 
-  // Date & time section
+  // Date section
   const dateSectionHeader = h("div", { class: "section-header" });
   const dateRow = makeValueRow("Date", () => {
     if (state.readOnly) return;
     state.dateExpanded = !state.dateExpanded;
-    state.spanEditing = "";
     syncAll();
   });
   const dateCalendarHost = h("div", { class: "inline-calendar-host" });
-  const dateSeparator = h("div", { class: "separator" });
-  const timeRow = makeToggleRow("Time", on => setSpanEnabled(on));
-  const startRow = makeValueRow("Starts", () => {
-    if (state.readOnly) return;
-    state.spanEditing = state.spanEditing === "start" ? "" : "start";
-    state.dateExpanded = false;
-    syncAll();
-  });
-  const startInput = h("input", { type: "time", class: "time-input" });
-  const endRow = makeValueRow("Ends", () => {
-    if (state.readOnly) return;
-    state.spanEditing = state.spanEditing === "end" ? "" : "end";
-    state.dateExpanded = false;
-    syncAll();
-  });
-  const endInput = h("input", { type: "time", class: "time-input" });
   const dateTimeHint = h("div", { class: "field-hint" });
-  const dateCard = h("div", { class: "card date-card" },
-    dateRow.el, dateCalendarHost, dateSeparator, timeRow.el,
-    startRow.el, startInput, endRow.el, endInput);
+  const dateCard = h("div", { class: "card date-card" }, dateRow.el, dateCalendarHost);
   const dateSection = h("div", { class: "section date-section" },
     dateSectionHeader, dateCard, dateTimeHint);
 
@@ -461,40 +414,8 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
     }
     state.hasTime = false;
     state.timeExpanded = false;
-    state.spanEditing = "";
-    state.hasSpan = false;
     state.repeat = false;
     syncAll();
-  }
-
-  function setSpanEnabled(on) {
-    if (state.readOnly) return;
-    state.hasSpan = Boolean(on);
-    state.spanEditing = on ? "start" : "";
-    if (on) {
-      const now = store.serverNowParts();
-      const next = now.hour + 1;
-      if (next <= 23) {
-        state.startHour = next;
-        state.startMinute = 0;
-      } else {
-        state.startHour = 23;
-        state.startMinute = Math.min(59, now.minute + 1);
-      }
-      state.endHour = Math.min(23, state.startHour + 1);
-      state.endMinute = state.startHour + 1 > 23 ? 59 : state.startMinute;
-    }
-    syncAll();
-  }
-
-  function setStart(hour, minute) {
-    const duration = Math.max(0, state.endHour * 60 + state.endMinute
-      - (state.startHour * 60 + state.startMinute));
-    state.startHour = hour;
-    state.startMinute = minute;
-    const end = Math.min(23 * 60 + 59, hour * 60 + minute + duration);
-    state.endHour = Math.floor(end / 60);
-    state.endMinute = end % 60;
   }
 
   function setAlarmEnabled(on) {
@@ -568,11 +489,6 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
       let hint = "";
       let error = false;
       if (v.dateInvalid) { hint = t("Choose today or a later day"); error = true; }
-      else if (v.endBeforeStart) { hint = t("The end cannot be before the start"); error = true; }
-      else if (v.spanInvalid) { hint = t("This time has already passed"); error = true; }
-      else if (!state.hasSpan) {
-        hint = t("Without a time, it starts and ends when it is created (at 09:00 on another day)");
-      }
       dateTimeHint.textContent = hint;
       dateTimeHint.style.display = hint ? "" : "none";
       dateTimeHint.classList.toggle("error", error);
@@ -627,39 +543,14 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
     addImageButton.style.display = editor ? "" : "none";
     if (editor) updateToolbarState();
 
-    // Date & time
-    dateSectionHeader.textContent = isPlain ? t("Date") : t("Date & Time");
+    // Date
+    dateSectionHeader.textContent = t("Date");
     dateRow.set({
       value: state.hasDate ? formatLongDate(state.selectedDate) : t("No date"),
       active: state.dateExpanded,
       disabled: state.readOnly,
     });
     syncDateCalendar();
-    dateSeparator.style.display = isPlain ? "none" : "";
-    timeRow.el.style.display = isPlain ? "none" : "";
-    timeRow.set({
-      on: state.hasSpan,
-      subtitle: `${formatClock(state.startHour, state.startMinute)} – ${formatClock(state.endHour, state.endMinute)}`,
-      disabled: state.readOnly,
-    });
-    startRow.el.style.display = state.hasSpan ? "" : "none";
-    startRow.set({
-      value: formatClock(state.startHour, state.startMinute),
-      active: state.spanEditing === "start",
-      disabled: state.readOnly,
-    });
-    startInput.style.display = state.hasSpan && state.spanEditing === "start" ? "" : "none";
-    startInput.disabled = state.readOnly;
-    setInputValue(startInput, formatClock(state.startHour, state.startMinute));
-    endRow.el.style.display = state.hasSpan ? "" : "none";
-    endRow.set({
-      value: formatClock(state.endHour, state.endMinute),
-      active: state.spanEditing === "end",
-      disabled: state.readOnly,
-    });
-    endInput.style.display = state.hasSpan && state.spanEditing === "end" ? "" : "none";
-    endInput.disabled = state.readOnly;
-    setInputValue(endInput, formatClock(state.endHour, state.endMinute));
 
     // Alarm
     const alarmVisible = !isPlain;
@@ -735,19 +626,6 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
     updateSaveButton();
   });
 
-  startInput.addEventListener("change", () => {
-    if (!startInput.value) return;
-    const clock = parseClock(startInput.value);
-    setStart(clock.hour, clock.minute);
-    syncAll();
-  });
-  endInput.addEventListener("change", () => {
-    if (!endInput.value) return;
-    const clock = parseClock(endInput.value);
-    state.endHour = clock.hour;
-    state.endMinute = clock.minute;
-    syncAll();
-  });
   alarmInput.addEventListener("change", () => {
     if (!alarmInput.value) return;
     const clock = parseClock(alarmInput.value);

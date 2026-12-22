@@ -2,7 +2,7 @@
 
 from typing import Dict, List
 
-from ctod.common.model import delayed_days, shown_until, start_time
+from ctod.common.model import delayed_days, shown_until
 from ctod.common.notes import align_notes
 from ctod.common.storage import Todo
 
@@ -19,7 +19,6 @@ def _stamp(todo: Todo) -> str:
 
 def todo_dto(ctx: UserContext, todo: Todo) -> Dict:
     notes = align_notes(todo.notes, len(todo.images))
-    start = start_time(todo)
     images: List[str] = [image_url(name) for name in todo.images]
     return {
         "id": todo.id,
@@ -41,10 +40,6 @@ def todo_dto(ctx: UserContext, todo: Todo) -> Dict:
         "plain": bool(todo.plain),
         # The last day the todo shows on (from dueDate; see model.shown_until).
         "lastDay": shown_until(todo, ctx.model.today()),
-        "startTime": start,
-        "endTime": todo.end_time or start,
-        "chosenStartTime": todo.start_time or "",
-        "chosenEndTime": todo.end_time or "",
         "lastAlarm": todo.last_alarm or "",
         "createdAt": _stamp(todo),
         "modifiedAt": (todo.modified_at or _stamp(todo)),
@@ -81,8 +76,6 @@ def detail_dto(ctx: UserContext, todo: Todo) -> Dict:
         "images": [image_url(name) for name in todo.images],
         "uuid": todo.uuid,
         "achievable": bool(todo.achievable),
-        "startTime": todo.start_time or "",
-        "endTime": todo.end_time or "",
         "carried": bool(todo.carried),
         "createdAt": _stamp(todo),
     }

@@ -55,29 +55,15 @@ Page {
     // Where "+" inserts images: the notes cursor if the notes have focus, else the end.
     property int imageInsertPosition: -1
     // The todo's day: today for new todos (or the day picked in the date view); changed in the
-    // "Date & Time" card, to today or later (any day in test mode). Older todos may have none.
+    // "Date" card, to today or later (any day in test mode). Older todos may have none.
     property bool hasDate: false
     property date selectedDate: new Date()
     property bool dateExpanded: false
-    // When it takes place that day ("Time" on): start and end. Off, it starts and ends when it is
-    // created. Like the day, a time chosen here must be ahead (any in test mode).
-    property bool hasSpan: false
-    property int startHour: 9
-    property int startMinute: 0
-    property int endHour: 10
-    property int endMinute: 0
-    // The time picker shown: "start", "end" or "".
-    property string spanEditing: ""
     readonly property bool testMode: todoModel.testMode
     // Today or later for a task (any day in test mode); a todo that cannot be completed (a record)
     // may be on any day.
     readonly property bool dateInvalid: !testMode && achievable && hasDate && currentData().dueDate !== initialData.dueDate
                                         && currentData().dueDate < isoDate(now)
-    readonly property bool endBeforeStart: hasSpan && endHour * 60 + endMinute < startHour * 60 + startMinute
-    // A start or end chosen (or moved to another day) here before the current minute.
-    readonly property bool spanInvalid: !testMode && hasSpan
-                                        && ((spanChanged("startTime") && clockPassed(startHour, startMinute))
-                                            || (spanChanged("endTime") && clockPassed(endHour, endMinute)))
     // Alarm: on when the todo has a time (on its day).
     property bool hasTime: false
     property int hour: 9
@@ -120,7 +106,6 @@ Page {
     }
 
     readonly property bool canSave: titleText.trim().length > 0 && !alarmInvalid && !dateInvalid
-                                    && !spanInvalid && !endBeforeStart
                                     && !(repeat && !repeatEditor.valid) && !readOnly
     readonly property bool dirty: JSON.stringify(currentData()) !== JSON.stringify(initialData)
     // A todo completed on an earlier day can only be viewed (see TodoListModel._locked).
@@ -138,46 +123,6 @@ Page {
         return pad(h) + ":" + pad(m)
     }
 
-    // Before the current minute on the todo's day.
-    function clockPassed(h, m) {
-        return isoDate(selectedDate) + " " + clock(h, m) < isoDate(now) + " " + clock(now.getHours(), now.getMinutes())
-    }
-
-    // The start or end ("startTime" / "endTime") differs from the saved one, or the day does.
-    function spanChanged(key) {
-        const data = currentData()
-        return data[key] !== initialData[key] || data.dueDate !== initialData.dueDate
-    }
-
-    // Turning the time on starts at the next full hour, for an hour (within the day).
-    function setSpanEnabled(on) {
-        hasSpan = on
-        spanEditing = on ? "start" : ""
-        if (!on)
-            return
-        now = new Date()
-        const next = now.getHours() + 1
-        if (next <= 23) {
-            startHour = next
-            startMinute = 0
-        } else {
-            startHour = 23
-            startMinute = Math.min(59, now.getMinutes() + 1)
-        }
-        endHour = Math.min(23, startHour + 1)
-        endMinute = startHour + 1 > 23 ? 59 : startMinute
-    }
-
-    // A new start keeps the duration (the end stays within the day).
-    function setStart(h, m) {
-        const duration = Math.max(0, endHour * 60 + endMinute - (startHour * 60 + startMinute))
-        startHour = h
-        startMinute = m
-        const end = Math.min(23 * 60 + 59, h * 60 + m + duration)
-        endHour = Math.floor(end / 60)
-        endMinute = end % 60
-    }
-
     function currentData() {
         return {
             title: titleText.trim(),
@@ -192,9 +137,7 @@ Page {
             repeatStart: repeat && !plain ? repeatEditor.start : "",
             location: locationShown ? locationText.trim() : "",
             images: images.slice(),
-            achievable: achievable,
-            startTime: hasDate && hasSpan && !plain ? clock(startHour, startMinute) : "",
-            endTime: hasDate && hasSpan && !plain ? clock(endHour, endMinute) : ""
+            achievable: achievable
         }
     }
 
@@ -444,13 +387,6 @@ Page {
             locationText = t.location
             hasLocation = t.location !== ""
             achievable = t.achievable
-            hasSpan = t.startTime !== "" && t.achievable
-            if (hasSpan) {
-                startHour = parseInt(t.startTime.substring(0, 2), 10)
-                startMinute = parseInt(t.startTime.substring(3, 5), 10)
-                endHour = parseInt(t.endTime.substring(0, 2), 10)
-                endMinute = parseInt(t.endTime.substring(3, 5), 10)
-            }
         } else {
             hasDate = true
             selectedDate = defaultDate !== "" ? new Date(defaultDate + "T00:00:00") : new Date()
@@ -566,8 +502,6 @@ Page {
             return
         hasTime = false
         timeExpanded = false
-        spanEditing = ""
-        hasSpan = false
         repeat = false
     }
 
@@ -581,7 +515,7 @@ Page {
     Timer {
         interval: 1000
         repeat: true
-        running: page.hasTime || page.hasSpan || page.dateExpanded
+        running: page.hasTime || page.dateExpanded
         onTriggered: page.now = new Date()
     }
 
@@ -1350,10 +1284,9 @@ Page {
                     }
                 }
 
-                // The day and, optionally, the start and end time. A todo that cannot be completed
-                // has only its day (any day, earlier ones too).
+                // The day (a todo that cannot be completed may be on any day, earlier ones too).
                 SectionHeader {
-                    text: page.plain ? qsTr("Date") : qsTr("Date & Time")
+                    text: qsTr("Date")
                 }
                 Card {
                     objectName: "dateTimeCard"
@@ -1365,10 +1298,7 @@ Page {
                         value: page.hasDate ? page.selectedDate.toLocaleDateString(Qt.locale(Qt.uiLanguage), Locale.LongFormat)
                                             : qsTr("No date")
                         active: page.dateExpanded
-                        onClicked: {
-                            page.dateExpanded = !page.dateExpanded
-                            page.spanEditing = ""
-                        }
+                        onClicked: page.dateExpanded = !page.dateExpanded
                     }
                     Loader {
                         Layout.fillWidth: true
@@ -1385,75 +1315,12 @@ Page {
                             }
                         }
                     }
-                    Separator {
-                        visible: !page.plain
-                    }
-                    ToggleRow {
-                        objectName: "timeRow"
-                        visible: !page.plain
-                        text: qsTr("Time")
-                        on: page.hasSpan
-                        subtitle: page.clock(page.startHour, page.startMinute) + " – " + page.clock(page.endHour, page.endMinute)
-                        onSwitched: function(on) { page.setSpanEnabled(on) }
-                        onClicked: page.setSpanEnabled(!page.hasSpan)
-                    }
-                    ValueRow {
-                        objectName: "startRow"
-                        visible: page.hasSpan
-                        text: qsTr("Starts")
-                        value: page.clock(page.startHour, page.startMinute)
-                        active: page.spanEditing === "start"
-                        onClicked: {
-                            page.spanEditing = page.spanEditing === "start" ? "" : "start"
-                            page.dateExpanded = false
-                        }
-                    }
-                    Loader {
-                        Layout.fillWidth: true
-                        active: page.hasSpan && page.spanEditing === "start"
-                        visible: active
-                        sourceComponent: TimePicker {
-                            objectName: "startPicker"
-                            hour: page.startHour
-                            minute: page.startMinute
-                            onEdited: function(hour, minute) { page.setStart(hour, minute) }
-                        }
-                    }
-                    ValueRow {
-                        objectName: "endRow"
-                        visible: page.hasSpan
-                        text: qsTr("Ends")
-                        value: page.clock(page.endHour, page.endMinute)
-                        active: page.spanEditing === "end"
-                        onClicked: {
-                            page.spanEditing = page.spanEditing === "end" ? "" : "end"
-                            page.dateExpanded = false
-                        }
-                    }
-                    Loader {
-                        Layout.fillWidth: true
-                        active: page.hasSpan && page.spanEditing === "end"
-                        visible: active
-                        sourceComponent: TimePicker {
-                            objectName: "endPicker"
-                            hour: page.endHour
-                            minute: page.endMinute
-                            onEdited: function(hour, minute) {
-                                page.endHour = hour
-                                page.endMinute = minute
-                            }
-                        }
-                    }
                 }
                 Label {
                     objectName: "dateTimeHint"
                     visible: !page.plain && text !== ""
-                    text: page.dateInvalid ? qsTr("Choose today or a later day")
-                        : page.endBeforeStart ? qsTr("The end cannot be before the start")
-                        : page.spanInvalid ? qsTr("This time has already passed")
-                        : !page.hasSpan ? qsTr("Without a time, it starts and ends when it is created (at 09:00 on another day)")
-                        : ""
-                    color: page.dateInvalid || page.endBeforeStart || page.spanInvalid ? "#FF3B30" : "#8E8E93"
+                    text: page.dateInvalid ? qsTr("Choose today or a later day") : ""
+                    color: page.dateInvalid ? "#FF3B30" : "#8E8E93"
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true
