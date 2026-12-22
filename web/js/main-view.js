@@ -1,14 +1,13 @@
 import { store } from "./store.js";
 import { t } from "./i18n.js";
 import {
-  h, clear, iconEl, formatYMD,
+  h, clear, iconEl,
   addDaysIso, parseIsoDate, copyRich, firstDayOfWeek,
 } from "./util.js";
 import { Calendar } from "./calendar.js";
 import { renderNotes, plainText, notesToHtml, runsToJs, parseFormat } from "./notes.js";
 import { showImageViewer } from "./image-viewer.js";
 import { openDialog, confirmDialog, openPopover, showToast, openNoteLink } from "./dialog.js";
-import { openAmapUrl } from "./maplink.js";
 import { openSearchView } from "./search-view.js";
 import { historyLabel } from "./history.js";
 
@@ -52,7 +51,7 @@ export class MainView {
     this.root.classList.add("main-view");
     this._build();
     this._onResize = () => {
-      if (this.calendar && store.state && store.state.calendarShown && store.state.subList === "") {
+      if (this.calendar && store.state && store.state.calendarShown) {
         this.calendar.setHeightBudget(Math.round(this.root.clientHeight * 0.55));
       }
     };
@@ -93,18 +92,7 @@ export class MainView {
     this.dateView = h("div", { class: "date-view" },
       this.calendarHost, this.calSeparator, this.dayHeader, this.progressBox, this.dayListWrap);
 
-    this.addressList = h("div", { class: "list address-list" });
-    this.addressEmpty = h("div", { class: "empty-label", text: t("No addresses") });
-    this.addressView = h("div", { class: "sublist-view address-view" },
-      h("div", { class: "list-wrap" }, this.addressList, this.addressEmpty));
-
-    this.diaryList = h("div", { class: "list diary-list" });
-    this.diaryEmpty = h("div", { class: "empty-label", text: t("No diary entries") });
-    this.diaryView = h("div", { class: "sublist-view diary-view" },
-      h("div", { class: "list-wrap" }, this.diaryList, this.diaryEmpty));
-
-    this.content = h("div", { class: "main-content" },
-      this.dateView, this.addressView, this.diaryView);
+    this.content = h("div", { class: "main-content" }, this.dateView);
 
     this.fab = h("button", { type: "button", class: "fab", text: "+", "aria-label": "Add" });
     this.fab.addEventListener("click", () => this._addFromCurrentView());
@@ -146,36 +134,26 @@ export class MainView {
   _addFromCurrentView() {
     const state = store.state;
     if (!state) return;
-    if (state.subList === "address") {
-      this.callbacks.onOpenDetail(-1, { defaultDate: "", defaultAddress: true, defaultDiary: false });
-    } else if (state.subList === "diary") {
-      this.callbacks.onOpenDetail(-1, { defaultDate: "", defaultAddress: false, defaultDiary: true });
-    } else {
-      this.callbacks.onOpenDetail(-1, { defaultDate: state.selectedDate, defaultAddress: false, defaultDiary: false });
-    }
+    this.callbacks.onOpenDetail(-1, { defaultDate: state.selectedDate });
   }
 
   _handleDayHold(date) {
     store.state.selectedDate = date;
     store.emit({ kind: "date" });
     if (date >= store.state.today) {
-      this.callbacks.onOpenDetail(-1, { defaultDate: date, defaultAddress: false, defaultDiary: false });
+      this.callbacks.onOpenDetail(-1, { defaultDate: date });
     }
   }
 
+  // The main page has no sub-views to go back from (the back gesture leaves it to the browser).
   goBack() {
-    if (!store.state || store.state.subList === "") return false;
-    store.state.subList = "";
-    store.emit({ kind: "sublist" });
-    return true;
+    return false;
   }
 
   openMainMenu() {
     openPopover(this.moreButton, {
       align: "right",
       items: [
-        { text: t("Address list"), onClick: () => { store.state.subList = "address"; store.emit({ kind: "sublist" }); } },
-        { text: t("Diary list"), onClick: () => { store.state.subList = "diary"; store.emit({ kind: "sublist" }); } },
         { text: t("Trash"), onClick: () => this.callbacks.onOpenTrash() },
         { text: t("AMap key…"), onClick: () => this.openAmapDialog() },
         { text: t("Search…"), onClick: () => openSearchView({
@@ -402,10 +380,9 @@ export class MainView {
     });
     if (todo.carried) {
       button.appendChild(iconEl("delete", 22, "#8E8E93"));
-    } else if (todo.diary) {
+    } else if (todo.plain) {
+      // A todo that cannot be completed (a record) gets a notebook instead of the circle.
       button.appendChild(iconEl("book", 22, "#8E8E93"));
-    } else if (todo.address) {
-      button.appendChild(iconEl("place", 22, "#8E8E93"));
     } else {
       const circle = h("span", { class: "done-circle" });
       if (todo.done) circle.classList.add("done");
@@ -422,10 +399,8 @@ export class MainView {
 
   _buildRow(todo, viewKind, list) {
     const locked = store.locked(todo);
-    const showDay = viewKind === "diary";
-    const reorderable = viewKind !== "diary";
-    const navigable = viewKind === "address";
-    const hideWhenDone = viewKind === "day" && !store.state.showCompleted;
+    const reorderable = true;
+    const hideWhenDone = !store.state.showCompleted;
 
     const rowWrap = h("div", {
       class: "row-wrap" + (todo.expanded ? "" : " collapsed"),
@@ -433,14 +408,6 @@ export class MainView {
     });
 
     const children = [];
-    if (showDay) {
-      const timeCol = h("div", { class: "row-time-col diary-col" });
-      timeCol.appendChild(h("div", {
-        class: "time-main" + (todo.done || todo.carried ? " muted" : ""),
-        text: formatYMD(todo.dueDate || todo.createdAt),
-      }));
-      children.push(timeCol);
-    }
     children.push(this._buildDoneButton(todo, locked, hideWhenDone));
 
     const main = h("div", { class: "row-main" });
@@ -454,17 +421,6 @@ export class MainView {
     }
     if (!todo.expanded && todo.hasNotes) {
       titleLine.appendChild(h("span", { class: "notes-indicator" }, iconEl("notes", 18, "#8E8E93")));
-    }
-    if (navigable && todo.location) {
-      const nav = h("button", {
-        type: "button", class: "navigate-button", title: todo.location,
-        "aria-label": t("Navigate"),
-      }, iconEl("navigation", 20, "#007AFF"));
-      nav.addEventListener("click", event => {
-        event.stopPropagation();
-        openAmapUrl("navigate", todo.location);
-      });
-      titleLine.appendChild(nav);
     }
     let suppressTitleClick = 0;
     titleLine.addEventListener("click", event => {
@@ -518,7 +474,7 @@ export class MainView {
     if (todo.expanded) {
       const details = h("div", { class: "row-details" });
       const hasAlarm = todo.dueDate !== "" && todo.dueTime !== "";
-      const showLocationIcon = todo.location !== "" && !navigable;
+      const showLocationIcon = todo.location !== "";
       const showStatusIcons = showLocationIcon || (!todo.plain && (todo.repeat || hasAlarm));
       if (showStatusIcons) {
         const icons = h("div", { class: "status-icons" });
@@ -765,12 +721,7 @@ export class MainView {
 
   renderDateView() {
     const state = store.state;
-    const isDate = state.subList === "";
-    this.dateView.style.display = isDate ? "" : "none";
-    this.addressView.style.display = state.subList === "address" ? "" : "none";
-    this.diaryView.style.display = state.subList === "diary" ? "" : "none";
-
-    if (isDate) {
+    {
       this.calendarHost.style.display = state.calendarShown ? "" : "none";
       this.calSeparator.style.display = state.calendarShown ? "" : "none";
       if (state.calendarShown) {
@@ -789,15 +740,9 @@ export class MainView {
       this._renderDayHeader();
       this._renderProgress();
       this._renderList(this.dayList, this.dayEmpty, store.dayTodos().map(todo => this._buildRow(todo, "day", this.dayList)));
-    } else if (state.subList === "address") {
-      this._renderList(this.addressList, this.addressEmpty,
-        store.addressTodos().map(todo => this._buildRow(todo, "address", this.addressList)));
-    } else if (state.subList === "diary") {
-      this._renderList(this.diaryList, this.diaryEmpty,
-        store.diaryTodos().map(todo => this._buildRow(todo, "diary", this.diaryList)));
     }
-    const showFab = state.subList !== ""
-      || state.selectedDate >= state.today;
+    // No new tasks on a past day.
+    const showFab = state.selectedDate >= state.today;
     this.fab.style.display = showFab ? "" : "none";
   }
 
@@ -885,12 +830,8 @@ export class MainView {
     if (!store.state) return;
     if (this._drag) return;
     const state = store.state;
-    const sub = state.subList;
-    this.backButton.style.display = sub ? "" : "none";
-    this.topbarTitle.style.display = sub ? "" : "none";
-    this.topbarTitle.textContent = sub === "diary" ? t("Diary list") : t("Address list");
-    this.moreButton.style.display = sub ? "none" : "";
-    this.topbarStatus.style.display = sub ? "none" : "";
+    this.backButton.style.display = "none";
+    this.topbarTitle.style.display = "none";
     const connection = state.connection;
     const connected = connection === "connected";
     const syncing = connection === "syncing";
@@ -902,8 +843,6 @@ export class MainView {
     this.topbarStatus.setAttribute("aria-label", statusText);
     this.topbarStatus.setAttribute("aria-busy", syncing ? "true" : "false");
     this.dayEmpty.textContent = t("No tasks");
-    this.addressEmpty.textContent = t("No addresses");
-    this.diaryEmpty.textContent = t("No diary entries");
     this._closeSwipe();
     this.renderDateView();
   }

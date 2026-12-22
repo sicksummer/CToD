@@ -566,8 +566,9 @@ class WebApp:
                 "repeatEvery": repeat_every,
                 "location": str(data.get("location") or ""),
                 "images": image_paths,
-                "diary": bool(data.get("diary")),
-                "address": bool(data.get("address")),
+                # Missing: unchanged (a new todo can be completed).
+                "achievable": (None if data.get("achievable") is None
+                               else bool(data.get("achievable"))),
                 "startTime": (str(data["startTime"]) if data.get("startTime") else None),
                 "endTime": (str(data["endTime"]) if data.get("endTime") else None),
                 "repeatStart": (str(data["repeatStart"]) if data.get("repeatStart") else None),

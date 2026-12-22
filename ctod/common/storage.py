@@ -6,7 +6,7 @@ from datetime import date, datetime
 from typing import List, Optional, Sequence, Tuple
 
 from .note_links import migrate_links
-from .sync_merge import SYNC_FIELDS, coerce_row
+from .sync_merge import SYNC_FIELDS, coerce_row, legacy_uuid, new_uuid
 
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
@@ -26,8 +26,8 @@ class Todo:
     repeat: bool = False  # daily
     done_date: Optional[str] = None  # "YYYY-MM-DD" the todo was completed
     deleted_at: Optional[str] = None  # set while the todo is in the trash
-    # An uncompleted day that moved on: a repeating todo's past day, or an earlier todo that was
-    # carried over to a later day (see TodoListModel.carry_over); kept as a record only.
+    # A day an older version carried over to a later day (it copied uncompleted todos; carried
+    # over todos now stay the same todo, see model.shown_until); kept as a record only.
     carried: bool = False
     last_alarm: Optional[str] = None  # "HH:MM" of the latest alarm, kept when the alarm is turned off
     done_at: Optional[str] = None  # "YYYY-MM-DD HH:MM" the todo was completed (set automatically)
@@ -39,8 +39,8 @@ class Todo:
     # repeat_from is the day their period counts from ("YYYY-MM-DD 00:00"), no repeat_at.
     repeat_from: Optional[str] = None
     repeat_at: Optional[str] = None
-    diary: bool = False  # a diary entry: like a todo, but it cannot be completed
-    address: bool = False  # an address entry: a place, also never completed
+    diary: bool = False  # former diary flag: always False (see achievable)
+    address: bool = False  # former address flag: always False (see achievable)
     sort_index: int = 0  # position in the manually ordered list (drag and drop)
     # When the todo takes place on its day ("HH:MM", start <= end); None: not chosen, it then
     # counts from its creation time (see TodoListModel's StartTimeRole).
@@ -55,24 +55,32 @@ class Todo:
     # Links on parts of the notes: JSON runs over the notes text (see notes.parse_format); "" for
     # plain notes.
     notes_format: str = ""
-    # Root id of the original todo a day rollover generated this row from (see
-    # TodoListModel.carry_over and the repeating-todo day copies); None for todos created by the
-    # user. Kept along a multi-day carry chain so sync can pair the copies the app and the server
-    # both made for the same day.
+    # Root id of the original todo a repeating todo's completed occurrence was copied from (see
+    # TodoListModel.roll_repeats; older versions also copied carried-over todos); None for todos
+    # created by the user. Lets sync pair the copies the app and the server both made.
     copied_from: Optional[int] = None
-    # How many times an uncompleted todo was carried over to a later day; reset to 0 when done.
+    # How many times an uncompleted todo was carried over to a later day by older versions (which
+    # copied it); reset to 0 when done. Days carried over since then are counted from the todo's
+    # span instead (see model.delayed_days).
     delay_times: int = 0
+    # Unique id given when the todo is created (a uuid4 string); todos from before it existed get
+    # a stable one derived from their id and creation time (see legacy_uuid).
+    uuid: str = ""
+    # Whether the todo can be completed. One that cannot (a record, such as a former diary or
+    # address entry) has no alarm or repeat rule and is never carried over to later days.
+    achievable: bool = True
+    # Former diary / address flags: always False now (see the migration in TodoRepository).
     @property
     def plain(self) -> bool:
-        """A diary or address entry: a record rather than a task, so it has no alarm or repeat
-        rule and cannot be completed."""
-        return self.diary or self.address
+        """A todo that cannot be completed: a record rather than a task, so it has no alarm or
+        repeat rule and is not carried over."""
+        return not self.achievable
 
 
 _COLUMNS = ("id, title, notes, created_at, done, due_date, due_time, urgent, location, images, repeat,"
             " done_date, deleted_at, carried, last_alarm, done_at, reopened_at,"
             " repeat_unit, repeat_every, repeat_from, repeat_at, diary, address, sort_index, start_time,"
-            " end_time, modified_at, expanded, notes_format, copied_from, delay_times")
+            " end_time, modified_at, expanded, notes_format, copied_from, delay_times, uuid, achievable")
 
 # Columns added after the first release, with their definitions for ALTER TABLE.
 _ADDED_COLUMNS = {
@@ -103,6 +111,8 @@ _ADDED_COLUMNS = {
     "notes_format": "TEXT NOT NULL DEFAULT ''",
     "copied_from": "INTEGER",
     "delay_times": "INTEGER NOT NULL DEFAULT 0",
+    "uuid": "TEXT",
+    "achievable": "INTEGER NOT NULL DEFAULT 1",
 }
 
 # Largest "every" of each repeat unit.
@@ -128,17 +138,30 @@ class TodoRepository:
                 self._conn.execute(f"ALTER TABLE todos ADD COLUMN {name} {definition}")
                 if name == "last_alarm":
                     self._conn.execute("UPDATE todos SET last_alarm = due_time")
-        # A diary or address entry has no alarm or repeat rule (and cannot be completed).
-        self._conn.execute(
-            "UPDATE todos SET due_time = NULL, urgent = 0, repeat = 0, repeat_unit = 'day',"
-            " repeat_every = 1, repeat_from = NULL, repeat_at = NULL, last_alarm = NULL,"
-            " done = 0, done_date = NULL, done_at = NULL"
-            " WHERE diary = 1 OR address = 1")
+        self._migrate_event_types()
         # Todos created before the manual order existed keep the order they were created in.
         self._conn.execute("UPDATE todos SET sort_index = id WHERE sort_index = 0")
         # Links on selected text (older data) become their text plus a link icon.
         self._migrate_note_links()
         self._conn.commit()
+
+    def _migrate_event_types(self) -> None:
+        """Diary and address entries become ordinary todos that cannot be completed (no alarm or
+        repeat rule); one without a date gets its creation day, since every todo now shows on its
+        day. Todos without a uuid get their stable legacy one (the same on every device)."""
+        self._conn.execute(
+            "UPDATE todos SET achievable = 0, diary = 0, address = 0, due_time = NULL, urgent = 0,"
+            " repeat = 0, repeat_unit = 'day', repeat_every = 1, repeat_from = NULL,"
+            " repeat_at = NULL, last_alarm = NULL, done = 0, done_date = NULL, done_at = NULL"
+            " WHERE diary = 1 OR address = 1")
+        self._conn.execute(
+            "UPDATE todos SET due_date = substr(created_at, 1, 10) WHERE due_date IS NULL")
+        rows = self._conn.execute(
+            "SELECT id, created_at FROM todos WHERE uuid IS NULL OR uuid = ''").fetchall()
+        if rows:
+            self._conn.executemany(
+                "UPDATE todos SET uuid = ? WHERE id = ?",
+                [(legacy_uuid(row["id"], row["created_at"]), row["id"]) for row in rows])
 
     def _migrate_note_links(self) -> None:
         """Convert old text links in stored notes into link icons after the text (see
@@ -209,7 +232,7 @@ class TodoRepository:
     def _clean_plain(plain: bool, due_time: Optional[str], urgent: bool, repeat: bool,
                      repeat_unit: str, repeat_every: int, repeat_from: Optional[str],
                      repeat_at: Optional[str]):
-        """A diary or address entry has no alarm (time) or repeat rule."""
+        """A todo that cannot be completed has no alarm (time) or repeat rule."""
         if not plain:
             return due_time, urgent, repeat, repeat_unit, repeat_every, repeat_from, repeat_at
         return None, False, False, "day", 1, None, None
@@ -248,6 +271,8 @@ class TodoRepository:
             notes_format=row["notes_format"] or "",
             copied_from=row["copied_from"],
             delay_times=row["delay_times"] or 0,
+            uuid=row["uuid"] or legacy_uuid(row["id"], row["created_at"]),
+            achievable=bool(row["achievable"]),
         )
 
     def list(self) -> List[Todo]:
@@ -265,7 +290,7 @@ class TodoRepository:
             data = {name: row[name] for name in SYNC_FIELDS if name != "images"}
             data["id"] = row["id"]
             data["images"] = json.loads(row["images"] or "[]")
-            for name in ("done", "urgent", "repeat", "carried", "diary", "address"):
+            for name in ("done", "urgent", "repeat", "carried", "diary", "address", "achievable"):
                 data[name] = bool(row[name])
             data["expanded"] = None if row["expanded"] is None else bool(row["expanded"])
             out.append(coerce_row(data))
@@ -296,7 +321,7 @@ class TodoRepository:
                     value = row[name]
                     if name == "images":
                         value = json.dumps(value)
-                    elif name in ("done", "urgent", "repeat", "carried", "diary", "address"):
+                    elif name in ("done", "urgent", "repeat", "carried", "diary", "address", "achievable"):
                         value = 1 if value else 0
                     elif name == "expanded":
                         value = None if value is None else 1 if value else 0
@@ -339,14 +364,18 @@ class TodoRepository:
         notes_format: str = "",
         copied_from: Optional[int] = None,
         delay_times: int = 0,
+        achievable: bool = True,
+        uuid: Optional[str] = None,
     ) -> Todo:
+        """diary / address (older callers) mean achievable=False. uuid defaults to a new one."""
+        achievable = bool(achievable) and not diary and not address
         title = self._clean_title(title)
         due_date, due_time = self._clean_due(due_date, due_time)
         start_time, end_time = self._clean_span(start_time, end_time)
         repeat_unit, repeat_every, repeat_from, repeat_at = self._clean_repeat(
             repeat_unit, repeat_every, repeat_from, repeat_at)
         due_time, urgent, repeat, repeat_unit, repeat_every, repeat_from, repeat_at = (
-            self._clean_plain(diary or address, due_time, urgent, repeat, repeat_unit, repeat_every,
+            self._clean_plain(not achievable, due_time, urgent, repeat, repeat_unit, repeat_every,
                               repeat_from, repeat_at))
         created_at = datetime.now().isoformat(timespec="seconds")
         # A new todo goes to the end of the manual order.
@@ -357,14 +386,14 @@ class TodoRepository:
             "INSERT INTO todos (title, notes, created_at, due_date, due_time, urgent, location,"
             " images, repeat, carried, last_alarm, repeat_unit, repeat_every,"
             " repeat_from, repeat_at, diary, address, sort_index, start_time, end_time, notes_format,"
-            " copied_from, delay_times)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " copied_from, delay_times, uuid, achievable)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?)",
             (title, notes, created_at, due_date, due_time, 1 if urgent else 0,
              location or "", json.dumps(list(images)), 1 if repeat else 0,
              1 if carried else 0, due_time,
-             repeat_unit, repeat_every, repeat_from, repeat_at, 1 if diary else 0, 1 if address else 0,
+             repeat_unit, repeat_every, repeat_from, repeat_at,
              sort_index, start_time, end_time, notes_format or "", copied_from,
-             max(0, int(delay_times or 0))),
+             max(0, int(delay_times or 0)), uuid or new_uuid(), 1 if achievable else 0),
         )
         self._conn.commit()
         return self.get(cur.lastrowid)
@@ -395,34 +424,38 @@ class TodoRepository:
         start_time: Optional[str] = None,
         end_time: Optional[str] = None,
         notes_format: Optional[str] = None,
+        achievable: Optional[bool] = None,
     ) -> bool:
-        """notes_format None keeps the stored one (e.g. a change that does not touch the notes)."""
+        """notes_format None keeps the stored one (e.g. a change that does not touch the notes);
+        achievable None keeps the stored one, and diary / address (older callers) mean False."""
         title = self._clean_title(title)
-        # An address entry keeps its type: it cannot be turned back into a task (see Todo.address).
-        row = self._conn.execute("SELECT address FROM todos WHERE id = ?", (todo_id,)).fetchone()
-        address = address or bool(row is not None and row["address"])
+        row = self._conn.execute("SELECT achievable FROM todos WHERE id = ?", (todo_id,)).fetchone()
+        if achievable is None:
+            achievable = bool(row["achievable"]) if row is not None else True
+        achievable = bool(achievable) and not diary and not address
         due_date, due_time = self._clean_due(due_date, due_time)
         start_time, end_time = self._clean_span(start_time, end_time)
         repeat_unit, repeat_every, repeat_from, repeat_at = self._clean_repeat(
             repeat_unit, repeat_every, repeat_from, repeat_at)
         due_time, urgent, repeat, repeat_unit, repeat_every, repeat_from, repeat_at = (
-            self._clean_plain(diary or address, due_time, urgent, repeat, repeat_unit, repeat_every,
+            self._clean_plain(not achievable, due_time, urgent, repeat, repeat_unit, repeat_every,
                               repeat_from, repeat_at))
         if notes_format is not None:
             notes, notes_format = migrate_links(notes or "", notes_format or "")
         cur = self._conn.execute(
             "UPDATE todos SET title = ?, notes = ?, due_date = ?, due_time = ?, urgent = ?,"
             " location = ?, images = ?, repeat = ?, last_alarm = COALESCE(?, last_alarm),"
-            " repeat_unit = ?, repeat_every = ?, repeat_from = ?, repeat_at = ?, diary = ?, address = ?,"
+            " repeat_unit = ?, repeat_every = ?, repeat_from = ?, repeat_at = ?, diary = 0,"
+            " address = 0, achievable = ?,"
             " start_time = ?, end_time = ?, notes_format = COALESCE(?, notes_format)"
             " WHERE id = ?",
             (title, notes or "", due_date, due_time, 1 if urgent else 0, location or "",
              json.dumps(list(images)), 1 if repeat else 0, due_time,
-             repeat_unit, repeat_every, repeat_from, repeat_at, 1 if diary else 0, 1 if address else 0,
+             repeat_unit, repeat_every, repeat_from, repeat_at, 1 if achievable else 0,
              start_time, end_time, notes_format, todo_id),
         )
-        if diary or address:
-            # A diary or address entry cannot be completed and keeps no alarm.
+        if not achievable:
+            # A todo that cannot be completed is not done and keeps no alarm.
             self._conn.execute(
                 "UPDATE todos SET done = 0, done_date = NULL, done_at = NULL, last_alarm = NULL"
                 " WHERE id = ?", (todo_id,))
@@ -439,10 +472,10 @@ class TodoRepository:
         """
         now = datetime.now().strftime("%Y-%m-%d %H:%M")
         if done:
-            row = self._conn.execute("SELECT diary, address FROM todos WHERE id = ?",
+            row = self._conn.execute("SELECT achievable FROM todos WHERE id = ?",
                                      (todo_id,)).fetchone()
-            if row is not None and (row["diary"] or row["address"]):
-                return False  # a diary or address entry cannot be completed
+            if row is not None and not row["achievable"]:
+                return False  # a todo that cannot be completed
             cur = self._conn.execute(
                 "UPDATE todos SET done = 1, done_date = ?, done_at = ?, delay_times = 0 WHERE id = ?",
                 ((today or date.today()).isoformat(), done_at or now, todo_id),

@@ -94,7 +94,6 @@ export class Store {
       serverNow: data.serverNow,
       amapEnabled: Boolean(data.amapEnabled),
       selectedDate: data.today,
-      subList: "",
       calendarShown: settings.calendarShown !== false,
       showCompleted: settings.showCompleted !== false,
     };
@@ -340,14 +339,38 @@ export class Store {
   locked(todo) {
     if (!todo) return false;
     if (todo.carried) return true;
-    return Boolean(todo.done && todo.dueDate && todo.dueDate < this.state.today);
+    const doneDay = todo.doneDate || todo.dueDate;
+    return Boolean(todo.done && doneDay && doneDay < this.state.today);
+  }
+
+  // The last day a todo shows on (see model.shown_until): a todo that can be completed stays the
+  // same todo and also shows on every later day until it is completed (until today while it is
+  // not); records, minute / hour repeats, days carried over by older versions and future todos
+  // show on their date only.
+  lastDay(todo) {
+    if (!todo.dueDate) return "";
+    const shortRepeat = todo.repeat && (todo.repeatUnit === "minute" || todo.repeatUnit === "hour");
+    if (todo.achievable === false || todo.carried || shortRepeat) return todo.dueDate;
+    const end = todo.done ? (todo.doneDate || todo.dueDate) : this.state.today;
+    return end > todo.dueDate ? end : todo.dueDate;
+  }
+
+  showsOn(todo, dateIso) {
+    return Boolean(todo.dueDate) && todo.dueDate <= dateIso && dateIso <= this.lastDay(todo);
   }
 
   dueDays() {
     const days = {};
     for (const todo of this.state.todos) {
-      if (!todo.dueDate || todo.plain) continue;
-      days[todo.dueDate] = (todo.dueDate in days ? days[todo.dueDate] : true) && todo.done;
+      if (!todo.dueDate || todo.achievable === false) continue;
+      const last = this.lastDay(todo);
+      const day = new Date(todo.dueDate + "T00:00:00");
+      for (let key = todo.dueDate; key <= last;) {
+        days[key] = (key in days ? days[key] : true) && todo.done;
+        day.setDate(day.getDate() + 1);
+        key = day.getFullYear() + "-" + String(day.getMonth() + 1).padStart(2, "0") + "-"
+          + String(day.getDate()).padStart(2, "0");
+      }
     }
     return days;
   }
@@ -356,7 +379,7 @@ export class Store {
     let total = 0;
     let done = 0;
     for (const todo of this.state.todos) {
-      if (todo.dueDate === dateIso && !todo.plain) {
+      if (todo.achievable !== false && this.showsOn(todo, dateIso)) {
         total += 1;
         if (todo.done) done += 1;
       }
@@ -367,32 +390,7 @@ export class Store {
   dayTodos() {
     const date = this.state.selectedDate;
     return this.state.todos.filter(todo =>
-      todo.dueDate === date && !todo.address && !todo.diary
-      && (this.state.showCompleted || !todo.done));
-  }
-
-  addressTodos() {
-    return this.state.todos.filter(todo => todo.address);
-  }
-
-  diaryTodos() {
-    const num = (stamp, digits) => Number(
-      String(stamp || "").replace(/\D/g, "").padEnd(digits, "0").slice(0, digits) || 0);
-    const key = todo => {
-      const created = todo.createdAt || "";
-      const day = todo.dueDate || created.slice(0, 10);
-      const shown = created.slice(0, 10) === day ? created.slice(11, 16) : "00:00";
-      return [num(day, 8), num(shown, 4), num(created, 12), todo.id];
-    };
-    return this.state.todos.filter(todo => todo.diary)
-      .map(todo => ({ todo, key: key(todo) }))
-      .sort((a, b) => {
-        for (let i = 0; i < 4; i++) {
-          if (a.key[i] !== b.key[i]) return b.key[i] - a.key[i];
-        }
-        return 0;
-      })
-      .map(item => item.todo);
+      this.showsOn(todo, date) && (this.state.showCompleted || !todo.done));
   }
 }
 

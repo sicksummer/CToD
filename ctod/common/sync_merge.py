@@ -10,6 +10,7 @@ without a baseline) keep the server row at that id and create a new event for th
 
 import hashlib
 import json
+import uuid as uuid_module
 from datetime import datetime
 from typing import Dict, Iterable, List, Optional, Sequence, Set
 
@@ -19,7 +20,7 @@ SYNC_FIELDS = (
     "images", "repeat", "done_date", "deleted_at", "carried",
     "last_alarm", "done_at", "reopened_at", "repeat_unit", "repeat_every", "repeat_from",
     "repeat_at", "diary", "address", "sort_index", "start_time", "end_time", "modified_at",
-    "expanded", "notes_format", "copied_from", "delay_times",
+    "expanded", "notes_format", "copied_from", "delay_times", "uuid", "achievable",
 )
 _BOOL_FIELDS = ("done", "urgent", "repeat", "carried", "diary", "address")
 _OPTIONAL_STR_FIELDS = (
@@ -27,6 +28,18 @@ _OPTIONAL_STR_FIELDS = (
     "repeat_from", "repeat_at", "start_time", "end_time", "modified_at",
 )
 _IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp")
+_UUID_NAMESPACE = uuid_module.UUID("6f1d6d52-6c1a-4bfb-9a9e-2f4c2f0b7a11")
+
+
+def new_uuid() -> str:
+    """A new todo's unique id."""
+    return str(uuid_module.uuid4())
+
+
+def legacy_uuid(row_id, created_at) -> str:
+    """The uuid of a todo created before todos had one: derived from its id and creation time, so
+    the app and the server give the same todo the same uuid."""
+    return str(uuid_module.uuid5(_UUID_NAMESPACE, f"ctod:{int(row_id)}:{created_at or ''}"))
 
 
 def coerce_row(raw) -> Dict:
@@ -74,6 +87,15 @@ def coerce_row(raw) -> Dict:
     for name in _OPTIONAL_STR_FIELDS:
         value = raw.get(name)
         row[name] = None if value is None or value == "" else str(value)
+    row["uuid"] = str(raw.get("uuid") or legacy_uuid(row_id, row["created_at"]))
+    row["achievable"] = raw.get("achievable") is None or bool(raw.get("achievable"))
+    if row["diary"] or row["address"]:
+        # A diary or address entry (from an older version) is a todo that cannot be completed.
+        row.update(diary=False, address=False, achievable=False, due_time=None, urgent=False,
+                   repeat=False, repeat_unit="day", repeat_every=1, repeat_from=None,
+                   repeat_at=None, last_alarm=None, done=False, done_date=None, done_at=None)
+    if row["due_date"] is None:
+        row["due_date"] = row["created_at"][:10]
     return row
 
 
@@ -81,10 +103,14 @@ def row_hash(row: Dict) -> str:
     """Stable hash of a row's synced content (the id is the baseline key, not part of it)."""
     normalized = coerce_row(row)
     # copied_from is left out while it is unset, so baselines saved before it existed stay valid.
-    # delay_times is left out while it is 0 for the same reason (rows from older versions).
+    # delay_times is left out while it is 0, the uuid while it is the legacy one and achievable
+    # while it is True, for the same reason (rows from older versions).
     payload = {name: normalized[name] for name in SYNC_FIELDS
                if not (name == "copied_from" and normalized[name] is None)
-               and not (name == "delay_times" and normalized[name] == 0)}
+               and not (name == "delay_times" and normalized[name] == 0)
+               and not (name == "uuid"
+                        and normalized[name] == legacy_uuid(normalized["id"], normalized["created_at"]))
+               and not (name == "achievable" and normalized[name])}
     data = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
@@ -193,7 +219,7 @@ def _collapse_generated_copies(local: Dict[int, Dict], server: Dict[int, Dict],
         if not _same_source(local_row, server_row, local, server, base):
             continue
         chosen = _pick_copy(local_row, server_row, local, server)
-        canonical = coerce_row({**chosen, "id": server_row["id"]})
+        canonical = coerce_row({**chosen, "id": server_row["id"], "uuid": server_row["uuid"]})
         server_id = canonical["id"]
         for row in server_rows:
             if row["id"] != server_id:
@@ -261,6 +287,7 @@ def merge_rows(local_rows: Sequence[Dict], server_rows: Sequence[Dict],
     for row in conflicts:
         copy = dict(row)
         copy["id"] = next_id
+        copy["uuid"] = new_uuid()  # a separate event now
         next_id += 1
         result.append(copy)
     result.sort(key=lambda row: row["id"])

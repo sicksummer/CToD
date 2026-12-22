@@ -102,8 +102,7 @@ function makeValueRow(labelSource, onClick) {
   return row;
 }
 
-export async function openDetailView({ todoId = -1, defaultDate = "", defaultAddress = false,
-  defaultDiary = false } = {}) {
+export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
   let todo = null;
   if (todoId >= 0) {
     try {
@@ -127,7 +126,9 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     repeat: false, repeatUnit: "day", repeatEvery: 1,
     repeatStartDate: store.state.today, repeatStartHour: 9, repeatStartMinute: 0,
     hasLocation: false, locationText: "",
-    diary: false, address: false,
+    // Whether the todo can be completed (on for new todos); one that cannot is a record: no alarm
+    // or repeat, any day, not carried over.
+    achievable: true,
     initialData: null,
   };
   let closed = false;
@@ -159,9 +160,8 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     state.lastAlarm = todo.lastAlarm || "";
     state.locationText = todo.location || "";
     state.hasLocation = todo.location !== "";
-    state.diary = Boolean(todo.diary);
-    state.address = Boolean(todo.address);
-    state.hasSpan = todo.startTime !== "" && !todo.diary && !todo.address;
+    state.achievable = todo.achievable !== false;
+    state.hasSpan = todo.startTime !== "" && state.achievable;
     if (state.hasSpan) {
       const start = parseClock(todo.startTime);
       const end = parseClock(todo.endTime || todo.startTime);
@@ -174,13 +174,11 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     state.hasDate = true;
     state.selectedDate = defaultDate || store.state.today;
     setRepeatStart("", state.selectedDate);
-    state.address = Boolean(defaultAddress);
-    state.diary = Boolean(defaultDiary) && !state.address;
-    state.hasLocation = Boolean(defaultAddress);
+    state.achievable = true;
   }
 
-  const plain = () => state.diary || state.address;
-  const locationShown = () => state.address || state.hasLocation;
+  const plain = () => !state.achievable;
+  const locationShown = () => state.hasLocation;
   const shortUnit = () => state.repeatUnit === "minute" || state.repeatUnit === "hour";
 
   function setRepeatStart(stamp, day) {
@@ -223,8 +221,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
       repeatStart: state.repeat && !isPlain ? repeatStartString() : "",
       location: locationShown() ? state.locationText.trim() : "",
       images: state.notes.images.slice(),
-      diary: state.diary,
-      address: state.address,
+      achievable: state.achievable,
       startTime: state.hasDate && state.hasSpan && !isPlain
         ? formatClock(state.startHour, state.startMinute) : "",
       endTime: state.hasDate && state.hasSpan && !isPlain
@@ -258,7 +255,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     const data = currentData();
     const now = store.serverNowParts();
     const initial = state.initialData || data;
-    const dateInvalid = !state.diary && state.hasDate
+    const dateInvalid = state.achievable && state.hasDate
       && data.dueDate !== initial.dueDate && data.dueDate < now.date;
     const endBeforeStart = state.hasSpan
       && state.endHour * 60 + state.endMinute < state.startHour * 60 + state.startMinute;
@@ -309,10 +306,8 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
   const titleSeparator = h("div", { class: "separator title-separator" });
   const titleCard = h("div", { class: "card title-card" }, titleInput, titleSeparator, titleToolbar);
 
-  const typeDiaryRow = makeToggleRow("Diary Event Type", on => setPlain(on, "diary"));
-  const typeAddressRow = makeToggleRow("Address Event Type", on => setPlain(on, "address"));
-  const typeCard = h("div", { class: "card type-card" },
-    typeDiaryRow.el, h("div", { class: "separator" }), typeAddressRow.el);
+  const achievableRow = makeToggleRow("Achievable", on => setAchievable(on));
+  const typeCard = h("div", { class: "card type-card" }, achievableRow.el);
 
   const lockedHint = h("div", {
     class: "locked-hint",
@@ -456,14 +451,14 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
 
   // --- state helpers ---
 
-  function setPlain(on, kind) {
+  // A todo that cannot be completed drops what such a record cannot have (alarm, time, repeat).
+  function setAchievable(on) {
     if (state.readOnly) return;
-    const asDiary = kind === "diary" && on;
-    const asAddress = kind === "address" && on;
-    state.diary = asDiary;
-    state.address = asAddress;
-    if (asAddress) state.hasLocation = true;
-    if (!asDiary && !asAddress) return;
+    state.achievable = Boolean(on);
+    if (state.achievable) {
+      syncAll();
+      return;
+    }
     state.hasTime = false;
     state.timeExpanded = false;
     state.spanEditing = "";
@@ -544,7 +539,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     }
     dateCalendarHost.style.display = "";
     const today = store.serverNowParts().date;
-    const minimumDay = state.diary ? "" : today;
+    const minimumDay = plain() ? "" : today;
     if (!dateCalendar) {
       dateCalendar = new Calendar(dateCalendarHost, {
         selectedDate: state.selectedDate,
@@ -569,7 +564,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     const v = validation();
     saveButton.style.display = state.readOnly ? "none" : "";
     saveButton.disabled = !v.canSave || saving;
-    if (!state.plain) {
+    if (!plain()) {
       let hint = "";
       let error = false;
       if (v.dateInvalid) { hint = t("Choose today or a later day"); error = true; }
@@ -616,17 +611,11 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     titleSeparator.style.display = state.readOnly ? "none" : "";
     lockedHint.style.display = state.readOnly ? "" : "none";
 
-    // Type card
+    // Achievable switch
     const isPlain = plain();
-    typeCard.style.display = isPlain ? "none" : "";
-    typeDiaryRow.set({
-      on: state.diary,
-      subtitle: t("A diary entry cannot be completed and has no alarm or repeat"),
-      disabled: state.readOnly,
-    });
-    typeAddressRow.set({
-      on: state.address,
-      subtitle: t("An address entry cannot be completed and has no alarm or repeat"),
+    achievableRow.set({
+      on: state.achievable,
+      subtitle: t("Can be completed; until then it also shows on every later day"),
       disabled: state.readOnly,
     });
 
@@ -639,17 +628,15 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
     if (editor) updateToolbarState();
 
     // Date & time
-    dateSectionHeader.textContent = state.diary ? t("Date") : t("Date & Time");
-    dateSectionHeader.style.display = state.address ? "none" : "";
-    dateSection.style.display = state.address ? "none" : "";
+    dateSectionHeader.textContent = isPlain ? t("Date") : t("Date & Time");
     dateRow.set({
       value: state.hasDate ? formatLongDate(state.selectedDate) : t("No date"),
       active: state.dateExpanded,
       disabled: state.readOnly,
     });
     syncDateCalendar();
-    dateSeparator.style.display = state.diary ? "none" : "";
-    timeRow.el.style.display = state.diary ? "none" : "";
+    dateSeparator.style.display = isPlain ? "none" : "";
+    timeRow.el.style.display = isPlain ? "none" : "";
     timeRow.set({
       on: state.hasSpan,
       subtitle: `${formatClock(state.startHour, state.startMinute)} – ${formatClock(state.endHour, state.endMinute)}`,
@@ -719,7 +706,6 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
       && validation().repeatStartPassed ? "" : "none";
 
     // Location
-    locationRow.el.style.display = state.address ? "none" : "";
     locationRow.set({ on: state.hasLocation, subtitle: "", disabled: state.readOnly });
     locationFieldRow.style.display = locationShown() ? "" : "none";
     locationInput.disabled = state.readOnly;
@@ -1106,6 +1092,5 @@ export async function openDetailView({ todoId = -1, defaultDate = "", defaultAdd
   document.body.appendChild(overlay);
   syncAll();
   if (!state.readOnly && !todo) setTimeout(() => titleInput.focus(), 0);
-  if (state.address && state.locationText === "") setTimeout(() => locationInput.focus(), 0);
   return { close };
 }

@@ -70,8 +70,11 @@ class UserContext:
     def tick(self) -> int:
         changed = 0
         try:
+            day = self.model.today()
             changed = self.model.roll_repeats()
-            changed += self.model.carry_over()
+            # A new day: uncompleted todos now also show on it (see model.shown_until).
+            if self.model.today() != day:
+                changed += 1
         except Exception:
             log.exception("tick failed for user %s", self.user_id)
         if changed:

@@ -25,9 +25,6 @@ Page {
     property int todoId: -1
     // Due date ("YYYY-MM-DD") of a new todo, e.g. the day selected in the date view.
     property string defaultDate: ""
-    // New todos added from the address list are address entries, from the diary list diary entries.
-    property bool defaultAddress: false
-    property bool defaultDiary: false
 
     signal closeRequested()
     signal imageRequested(string url)
@@ -72,8 +69,9 @@ Page {
     // The time picker shown: "start", "end" or "".
     property string spanEditing: ""
     readonly property bool testMode: todoModel.testMode
-    // Today or later for a task (any day in test mode); a diary entry may be on any day.
-    readonly property bool dateInvalid: !testMode && !diary && hasDate && currentData().dueDate !== initialData.dueDate
+    // Today or later for a task (any day in test mode); a todo that cannot be completed (a record)
+    // may be on any day.
+    readonly property bool dateInvalid: !testMode && achievable && hasDate && currentData().dueDate !== initialData.dueDate
                                         && currentData().dueDate < isoDate(now)
     readonly property bool endBeforeStart: hasSpan && endHour * 60 + endMinute < startHour * 60 + startMinute
     // A start or end chosen (or moved to another day) here before the current minute.
@@ -100,15 +98,12 @@ Page {
     property int repeatEvery: 1
     property bool hasLocation: false
     property string locationText: ""
-    // The location field is always there for an address entry (it stands for a place, so it always
-    // has one and shows no switch), otherwise only when the Location switch is on.
-    readonly property bool locationShown: address || hasLocation
-    // A diary entry: like a todo, but it cannot be completed.
-    property bool diary: false
-    // An address entry: a place; like a diary it cannot be completed.
-    property bool address: false
-    // A diary or address entry: a record rather than a task, so it has no alarm or repeat rule.
-    readonly property bool plain: diary || address
+    // The location field shows while the Location switch is on.
+    readonly property bool locationShown: hasLocation
+    // Whether the todo can be completed (on for new todos). One that cannot is a record rather
+    // than a task: it has no alarm or repeat rule, may be on any day and is not carried over.
+    property bool achievable: true
+    readonly property bool plain: !achievable
 
     property bool timeExpanded: false
     property var initialData: ({})
@@ -197,8 +192,7 @@ Page {
             repeatStart: repeat && !plain ? repeatEditor.start : "",
             location: locationShown ? locationText.trim() : "",
             images: images.slice(),
-            diary: diary,
-            address: address,
+            achievable: achievable,
             startTime: hasDate && hasSpan && !plain ? clock(startHour, startMinute) : "",
             endTime: hasDate && hasSpan && !plain ? clock(endHour, endMinute) : ""
         }
@@ -449,9 +443,8 @@ Page {
             lastAlarm = t.lastAlarm
             locationText = t.location
             hasLocation = t.location !== ""
-            diary = t.diary
-            address = t.address
-            hasSpan = t.startTime !== "" && !t.diary && !t.address
+            achievable = t.achievable
+            hasSpan = t.startTime !== "" && t.achievable
             if (hasSpan) {
                 startHour = parseInt(t.startTime.substring(0, 2), 10)
                 startMinute = parseInt(t.startTime.substring(3, 5), 10)
@@ -462,10 +455,7 @@ Page {
             hasDate = true
             selectedDate = defaultDate !== "" ? new Date(defaultDate + "T00:00:00") : new Date()
             repeatEditor.setStart("", isoDate(selectedDate))
-            address = defaultAddress
-            diary = defaultDiary && !defaultAddress
-            // A new address entry asks for its place: the location field starts open.
-            hasLocation = defaultAddress
+            achievable = true
         }
         notesLoaded = true
         syncNotes()
@@ -568,16 +558,11 @@ Page {
         onTriggered: page.scrollToFocus()
     }
 
-    // Diary and address entries drop what such a record cannot have; the rows for these are hidden
-    // while it is on. An address entry stands for a place, so it opens the location field.
-    function setPlain(on, kind) {
-        const asDiary = kind === "diary" && on
-        const asAddress = kind === "address" && on
-        diary = asDiary
-        address = asAddress
-        if (asAddress)
-            hasLocation = true
-        if (!asDiary && !asAddress)
+    // A todo that cannot be completed drops what such a record cannot have; the rows for these are
+    // hidden while the switch is off.
+    function setAchievable(on) {
+        achievable = on
+        if (on)
             return
         hasTime = false
         timeExpanded = false
@@ -1101,30 +1086,15 @@ Page {
                 Card {
                     objectName: "typeRowCard"
                     enabled: !page.readOnly
-                    // Diary and address entries keep their type, so they show no switch at all (a
-                    // new one from the diary or address list already has its type, and opening a
-                    // switch on a normal task hides them right away).
-                    visible: !page.plain
                     Layout.topMargin: 18
 
                     ToggleRow {
-                        objectName: "diaryRow"
-                        text: qsTr("Diary Event Type")
-                        subtitle: qsTr("A diary entry cannot be completed and has no alarm or repeat")
-                        on: page.diary
-                        onSwitched: function(on) { page.setPlain(on, "diary") }
-                        onClicked: page.setPlain(!page.diary, "diary")
-                    }
-
-                    Separator {}
-
-                    ToggleRow {
-                        objectName: "addressRow"
-                        text: qsTr("Address Event Type")
-                        subtitle: qsTr("An address entry cannot be completed and has no alarm or repeat")
-                        on: page.address
-                        onSwitched: function(on) { page.setPlain(on, "address") }
-                        onClicked: page.setPlain(!page.address, "address")
+                        objectName: "achievableRow"
+                        text: qsTr("Achievable")
+                        subtitle: qsTr("Can be completed; until then it also shows on every later day")
+                        on: page.achievable
+                        onSwitched: function(on) { page.setAchievable(on) }
+                        onClicked: page.setAchievable(!page.achievable)
                     }
                 }
 
@@ -1380,16 +1350,14 @@ Page {
                     }
                 }
 
-                // The day and, optionally, the start and end time. A diary entry has only its day
-                // (any day, earlier ones too); an address entry is a place, so it has neither.
+                // The day and, optionally, the start and end time. A todo that cannot be completed
+                // has only its day (any day, earlier ones too).
                 SectionHeader {
-                    text: page.diary ? qsTr("Date") : qsTr("Date & Time")
-                    visible: !page.address
+                    text: page.plain ? qsTr("Date") : qsTr("Date & Time")
                 }
                 Card {
                     objectName: "dateTimeCard"
                     enabled: !page.readOnly
-                    visible: !page.address
 
                     ValueRow {
                         objectName: "dateRow"
@@ -1409,8 +1377,8 @@ Page {
                         sourceComponent: CalendarPicker {
                             objectName: "dateCalendar"
                             selectedDate: page.selectedDate
-                            // Today or later; test mode and diary entries allow earlier days.
-                            minimumDay: page.testMode || page.diary ? "" : page.isoDate(page.now)
+                            // Today or later; test mode and records allow earlier days.
+                            minimumDay: page.testMode || page.plain ? "" : page.isoDate(page.now)
                             onPicked: function(date) {
                                 page.selectedDate = date
                                 page.hasDate = true
@@ -1418,11 +1386,11 @@ Page {
                         }
                     }
                     Separator {
-                        visible: !page.diary
+                        visible: !page.plain
                     }
                     ToggleRow {
                         objectName: "timeRow"
-                        visible: !page.diary
+                        visible: !page.plain
                         text: qsTr("Time")
                         on: page.hasSpan
                         subtitle: page.clock(page.startHour, page.startMinute) + " – " + page.clock(page.endHour, page.endMinute)
@@ -1493,7 +1461,7 @@ Page {
                     Layout.rightMargin: 16
                 }
 
-                // A diary or address entry has no alarm or repeat rule.
+                // A todo that cannot be completed has no alarm or repeat rule.
                 SectionHeader {
                     text: qsTr("Alarm")
                     visible: !page.plain
@@ -1570,11 +1538,8 @@ Page {
                     enabled: !page.readOnly
                     Layout.topMargin: 18
 
-                    // An address entry always has a place, so it shows no Location switch: the field
-                    // is always there instead.
                     ToggleRow {
                         objectName: "locationRow"
-                        visible: !page.address
                         text: qsTr("Location")
                         on: page.hasLocation
                         onSwitched: function(on) { page.hasLocation = on }

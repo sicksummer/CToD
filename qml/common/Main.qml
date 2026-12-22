@@ -11,10 +11,6 @@ ApplicationWindow {
 
     required property var todoModel
     required property var dayFilter
-    // The address list's todos (address entries only).
-    required property var addressFilter
-    // The diary list's todos (diary entries only).
-    required property var diaryFilter
     // What the date view shows (calendar, completed todos), remembered between runs (ViewState).
     property var viewState: null
     required property var languageManager
@@ -46,11 +42,9 @@ ApplicationWindow {
 
     Material.accent: "#007AFF"
 
-    // defaultDate ("YYYY-MM-DD" or "") is the due date of a new todo; kind "address" / "diary": a
-    // new address or diary entry (added from the address or diary list).
-    function openDetail(todoId, defaultDate, kind) {
-        stack.push(detailComponent, { todoId: todoId, defaultDate: defaultDate || "",
-                                      defaultAddress: kind === "address", defaultDiary: kind === "diary" })
+    // defaultDate ("YYYY-MM-DD" or "") is the due date of a new todo.
+    function openDetail(todoId, defaultDate) {
+        stack.push(detailComponent, { todoId: todoId, defaultDate: defaultDate || "" })
     }
 
     function showFromTray() {
@@ -74,11 +68,9 @@ ApplicationWindow {
             detail.cancel()
         else if (stack.depth > 1)
             stack.pop()
-        else
-            listPage.goBack()
     }
 
-    // view "" (the date view), "address", "diary" or "trash" (the keyboard shortcuts below).
+    // view "" (the date view) or "trash" (the keyboard shortcuts below).
     function showView(view) {
         if (view === "trash") {
             if (stack.depth === 1)
@@ -87,7 +79,6 @@ ApplicationWindow {
         }
         if (stack.depth > 1)
             stack.pop()
-        listPage.subList = view
     }
 
     function quitApp() {
@@ -169,37 +160,23 @@ ApplicationWindow {
 
     Shortcut {
         sequences: ["Esc", StandardKey.Back]
-        enabled: imageViewer.opened || stack.depth > 1 || listPage.subList !== ""
+        enabled: imageViewer.opened || stack.depth > 1
         onActivated: root.goBack()
     }
 
-    // Ctrl+M / Ctrl+A / Ctrl+D / Ctrl+T show the date view, the address list, the diary list or
-    // the trash. Off while a todo is open (its text fields keep Ctrl+A, and its edits are not left
-    // behind).
+    // Ctrl+M / Ctrl+T show the date view or the trash. Off while a todo is open (its edits are not
+    // left behind).
     readonly property bool viewShortcutsEnabled: (stack.currentItem as TodoDetailPage) === null
     // Ctrl+Q / Ctrl+W toggle the date view's calendar and completed todos (only on the date view).
     readonly property bool dateViewShortcutsEnabled: root.viewShortcutsEnabled && stack.depth === 1
-                                                      && listPage.subList === ""
     Shortcut {
         objectName: "mainViewShortcut"
         sequence: "Ctrl+M"
         enabled: root.viewShortcutsEnabled
         onActivated: root.showView("")
     }
-    Shortcut {
-        objectName: "addressListShortcut"
-        sequence: "Ctrl+A"
-        enabled: root.viewShortcutsEnabled
-        onActivated: root.showView("address")
-    }
-    Shortcut {
-        objectName: "diaryListShortcut"
-        sequence: "Ctrl+D"
-        enabled: root.viewShortcutsEnabled
-        onActivated: root.showView("diary")
-    }
-    // Windows: Ctrl+E edits the todo under the mouse (its title or notes), in the date view and the
-    // address and diary lists (not over the trash).
+    // Windows: Ctrl+E edits the todo under the mouse (its title or notes) in the date view (not
+    // over the trash).
     Shortcut {
         objectName: "editShortcut"
         sequence: "Ctrl+E"
@@ -245,8 +222,6 @@ ApplicationWindow {
             id: listPage
             todoModel: root.todoModel
             dayFilter: root.dayFilter
-            addressFilter: root.addressFilter
-            diaryFilter: root.diaryFilter
             viewState: root.viewState
             languageManager: root.languageManager
             amapService: root.amapService
@@ -255,7 +230,7 @@ ApplicationWindow {
             notesEditor: root.notesEditor
             appInfo: root.appInfo
             onOpenRequested: function(todoId) { root.openDetail(todoId) }
-            onNewRequested: function(date, kind) { root.openDetail(-1, date, kind) }
+            onNewRequested: function(date) { root.openDetail(-1, date) }
             onImageRequested: function(url) { imageViewer.show(url) }
             onTrashRequested: stack.push(trashComponent)
         }

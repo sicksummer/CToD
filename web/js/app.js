@@ -130,8 +130,6 @@ async function enterApp() {
       openDetailView({
         todoId,
         defaultDate: options.defaultDate || "",
-        defaultAddress: Boolean(options.defaultAddress),
-        defaultDiary: Boolean(options.defaultDiary),
       });
     },
     onOpenTrash: () => {

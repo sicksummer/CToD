@@ -31,7 +31,7 @@ from .storage import REPEAT_LIMITS, Todo, TodoRepository
 
 # Keys used by QML for a todo's editable fields (see get()/save()).
 _FIELDS = ("title", "notes", "notesFormat", "dueDate", "dueTime", "urgent", "repeat", "repeatUnit",
-           "repeatEvery", "location", "images", "diary", "address", "startTime", "endTime")
+           "repeatEvery", "location", "images", "achievable", "startTime", "endTime")
 # Repeat units that run on a fixed schedule within the day (see TodoListModel.roll_repeats).
 SHORT_UNITS = ("minute", "hour")
 _STAMP = "%Y-%m-%d %H:%M"
@@ -112,8 +112,7 @@ def start_time(todo: Todo) -> str:
     return DAY_START
 
 
-# Where a todo without a chosen time starts on a day other than the one it was created on, and
-# when a todo carried over to today counts as created.
+# Where a todo without a chosen time starts on a day other than the one it was created on.
 DAY_START = "09:00"
 
 
@@ -147,6 +146,34 @@ def period_anchor(todo: Todo) -> str:
     return todo.repeat_from[:10] if todo.repeat_from else todo.due_date
 
 
+def shown_until(todo: Todo, today: date) -> str:
+    """"YYYY-MM-DD" of the last day the todo shows on; it shows on every day from its own date to
+    this one. A todo that can be completed is carried over: it stays the same todo and shows from
+    its date until the day it was completed, or until today while it is not (so an earlier day
+    still shows it). Todos that cannot be completed, minute / hour repeats (which keep to their
+    schedule), records carried over by older versions and future todos show on their date only."""
+    if not todo.due_date:
+        return ""
+    if (not todo.achievable or todo.carried
+            or (todo.repeat and todo.repeat_unit in SHORT_UNITS)):
+        return todo.due_date
+    end = (todo.done_date or todo.due_date) if todo.done else today.isoformat()
+    return max(end, todo.due_date)
+
+
+def shows_on(todo: Todo, day: str, today: date) -> bool:
+    """Whether the todo shows on day "YYYY-MM-DD" (see shown_until)."""
+    return bool(todo.due_date) and todo.due_date <= day <= shown_until(todo, today)
+
+
+def delayed_days(todo: Todo, today: date) -> int:
+    """How many days the todo was carried over: the days it shows on after its own date (see
+    shown_until), plus the times an older version copied it to a later day (Todo.delay_times)."""
+    last = shown_until(todo, today)
+    days = (date.fromisoformat(last) - date.fromisoformat(todo.due_date)).days if last else 0
+    return int(todo.delay_times or 0) + max(0, days)
+
+
 def _stamp(moment: datetime) -> str:
     return moment.strftime(_STAMP)
 
@@ -175,8 +202,10 @@ class TodoListModel(QAbstractListModel):
     RepeatUnitRole = Qt.UserRole + 21
     RepeatEveryRole = Qt.UserRole + 22
     RepeatAtRole = Qt.UserRole + 23
-    DiaryRole = Qt.UserRole + 24
-    AddressRole = Qt.UserRole + 25
+    # Whether the todo can be completed (see Todo.achievable).
+    AchievableRole = Qt.UserRole + 24
+    # "YYYY-MM-DD" of the last day the todo shows on (see shown_until).
+    LastDayRole = Qt.UserRole + 25
     SortIndexRole = Qt.UserRole + 26
     # "HH:MM" the todo starts / ends on its day; without a chosen time, its creation time.
     StartTimeRole = Qt.UserRole + 27
@@ -185,7 +214,7 @@ class TodoListModel(QAbstractListModel):
     ModifiedAtRole = Qt.UserRole + 29
     # Whether the row shows its notes (remembered per todo; without a choice: when it has notes).
     ExpandedRole = Qt.UserRole + 30
-    # How many times an uncompleted todo was carried over to a later day (reset when done).
+    # How many days the todo was carried over (see delayed_days).
     DelayTimesRole = Qt.UserRole + 31
     # Whether modified_at was actually recorded (it is empty until the todo changes).
     HasModifiedRole = Qt.UserRole + 32
@@ -240,11 +269,11 @@ class TodoListModel(QAbstractListModel):
 
     @Slot(str, result="QVariantMap")
     def dayCounts(self, day):
-        """Tasks on `day` ("YYYY-MM-DD"): how many there are ("total") and how many are done
-        ("done"). Diary and address entries are not tasks."""
+        """Tasks shown on `day` ("YYYY-MM-DD", see shown_until): how many there are ("total") and
+        how many are done ("done"). Todos that cannot be completed are not tasks."""
         total = done = 0
         for item in self._items:
-            if item.due_date == day and not item.plain:
+            if item.achievable and shows_on(item, day, self._today):
                 total += 1
                 done += 1 if item.done else 0
         return {"total": total, "done": done}
@@ -267,17 +296,23 @@ class TodoListModel(QAbstractListModel):
                 "createdAt": item.created_at[:16].replace("T", " "),
                 "modifiedAt": item.modified_at or "",
                 "doneAt": (item.done_at or item.done_date or "") if item.done else "",
-                "delayTimes": int(item.delay_times or 0),
+                "delayTimes": delayed_days(item, self._today),
             })
         return results
 
     def _get_due_days(self) -> Dict[str, bool]:
-        """"YYYY-MM-DD" of every day with todos -> whether all of that day's todos are done.
-        Diary and address entries are not tasks, so they do not count."""
+        """"YYYY-MM-DD" of every day with todos (each day a todo shows on, see shown_until) ->
+        whether all of that day's todos are done. Todos that cannot be completed do not count."""
         days: Dict[str, bool] = {}
         for item in self._items:
-            if item.due_date and not item.plain:
-                days[item.due_date] = days.get(item.due_date, True) and item.done
+            if not item.due_date or not item.achievable:
+                continue
+            day = date.fromisoformat(item.due_date)
+            last = date.fromisoformat(shown_until(item, self._today))
+            while day <= last:
+                key = day.isoformat()
+                days[key] = days.get(key, True) and item.done
+                day += timedelta(days=1)
         return days
 
     dueDays = Property("QVariantMap", _get_due_days, notify=dueDaysChanged)
@@ -328,10 +363,10 @@ class TodoListModel(QAbstractListModel):
             return item.repeat_every
         if role == self.RepeatAtRole:
             return item.repeat_at or ""
-        if role == self.DiaryRole:
-            return item.diary
-        if role == self.AddressRole:
-            return item.address
+        if role == self.AchievableRole:
+            return item.achievable
+        if role == self.LastDayRole:
+            return shown_until(item, self._today)
         if role == self.SortIndexRole:
             return item.sort_index
         if role == self.StartTimeRole:
@@ -343,7 +378,7 @@ class TodoListModel(QAbstractListModel):
         if role == self.ExpandedRole:
             return item.expanded if item.expanded is not None else bool(item.notes)
         if role == self.DelayTimesRole:
-            return int(item.delay_times or 0)
+            return delayed_days(item, self._today)
         if role == self.HasModifiedRole:
             return bool(item.modified_at)
         return None
@@ -369,8 +404,8 @@ class TodoListModel(QAbstractListModel):
             self.RepeatUnitRole: QByteArray(b"repeatUnit"),
             self.RepeatEveryRole: QByteArray(b"repeatEvery"),
             self.RepeatAtRole: QByteArray(b"repeatAt"),
-            self.DiaryRole: QByteArray(b"diary"),
-            self.AddressRole: QByteArray(b"address"),
+            self.AchievableRole: QByteArray(b"achievable"),
+            self.LastDayRole: QByteArray(b"lastDay"),
             self.SortIndexRole: QByteArray(b"sortIndex"),
             self.StartTimeRole: QByteArray(b"startTime"),
             self.EndTimeRole: QByteArray(b"endTime"),
@@ -477,8 +512,9 @@ class TodoListModel(QAbstractListModel):
             "lastAlarm": t.last_alarm or "",
             "location": t.location,
             "images": self._image_urls(t),
-            "diary": t.diary,
-            "address": t.address,
+            "achievable": t.achievable,
+            "uuid": t.uuid,
+            "createdAt": t.created_at[:16].replace("T", " "),
             # The chosen times ("HH:MM"), or "" when none was chosen.
             "startTime": t.start_time or "",
             "endTime": t.end_time or "",
@@ -537,8 +573,9 @@ class TodoListModel(QAbstractListModel):
             "repeat_every": int(values["repeatEvery"] or (old.repeat_every if old else 1)),
             "location": (values["location"] or "").strip(),
             "images": names,
-            "diary": bool(values["diary"]),
-            "address": bool(values["address"]),
+            # Unchanged when the caller does not say (new todos can be completed).
+            "achievable": (bool(values["achievable"]) if values["achievable"] is not None
+                           else old.achievable if old else True),
             # The details page only offers today or later and times ahead (any in test mode).
             "start_time": values["startTime"] or None,
             "end_time": values["endTime"] or None,
@@ -611,12 +648,14 @@ class TodoListModel(QAbstractListModel):
         return True
 
     def _locked(self, todo: Todo) -> bool:
-        """Completed on an earlier day (never in test mode), or a carried-over day: kept as a record,
-        so it can no longer be changed, completed or reopened (only viewed, copied or deleted)."""
+        """Completed on an earlier day (never in test mode), or a day carried over by an older
+        version: kept as a record, so it can no longer be changed, completed or reopened (only
+        viewed, copied or deleted)."""
         if todo.carried:
             return True
-        return (not self._test_mode and todo.done and bool(todo.due_date)
-                and todo.due_date < self._today.isoformat())
+        done_day = todo.done_date or todo.due_date
+        return (not self._test_mode and todo.done and bool(done_day)
+                and done_day < self._today.isoformat())
 
     def _user_change(self, todo_id: int, start: Optional[str] = None, **changes) -> bool:
         """A change made by the user: not for locked todos; may (re)start a minute / hour repeat's
@@ -639,7 +678,7 @@ class TodoListModel(QAbstractListModel):
         fields = dict(due_date=t.due_date, due_time=t.due_time, urgent=t.urgent, location=t.location,
                       images=t.images, repeat=t.repeat, repeat_unit=t.repeat_unit,
                       repeat_every=t.repeat_every, repeat_from=t.repeat_from, repeat_at=t.repeat_at,
-                      diary=t.diary, address=t.address, start_time=t.start_time, end_time=t.end_time)
+                      achievable=t.achievable, start_time=t.start_time, end_time=t.end_time)
         fields.update(changes)
         if schedule:
             fields = self._with_schedule(t, fields, start)
@@ -719,7 +758,7 @@ class TodoListModel(QAbstractListModel):
         fields = self._with_schedule(None, dict(
             due_date=day, due_time=due_time, urgent=t.urgent, location=t.location, images=names,
             repeat=t.repeat, repeat_unit=t.repeat_unit, repeat_every=t.repeat_every,
-            diary=t.diary, address=t.address, start_time=t.start_time, end_time=t.end_time))
+            achievable=t.achievable, start_time=t.start_time, end_time=t.end_time))
         copy = self.add(t.title, notes, notes_format=notes_format, **fields)
         if copy is None:
             self._delete_images(names)
@@ -742,7 +781,7 @@ class TodoListModel(QAbstractListModel):
         if row < 0:
             return False
         if self._items[row].plain and done:
-            return False  # a diary or address entry cannot be completed
+            return False  # a todo that cannot be completed
         if self._items[row].done == bool(done):
             return True  # nothing to change; keeps the completion / reopening time
         if self._locked(self._items[row]):
@@ -777,13 +816,13 @@ class TodoListModel(QAbstractListModel):
         changed.
 
         Every N days / every year:
-        - Completed, with a date before today: moved to its next occurrence on or after today
-          (counted from its period's day, see period_anchor, so days it was carried over do not
-          shift the period), uncompleted, keeping its settings (alarm time, ...). Its old day keeps
-          a completed, non-repeating copy (with copies of its images).
-        - Not completed, with a date before today: left to carry_over, which copies it (rule
-          included) to the next day, day after day; when that day is one of its period's, the
-          copy is that day's occurrence.
+        - Completed, on a day before today (and not before its own date): moved to its next
+          occurrence after the day it was completed (counted from its period's day, see
+          period_anchor, so the days it was carried over do not shift the period), uncompleted,
+          keeping its settings (alarm time, ...). The completed occurrence stays as a completed,
+          non-repeating copy (with copies of its images) from its date to the day it was completed.
+        - Not completed: stays the same todo, shown day after day until it is completed (see
+          shown_until); on its period's days it is that day's occurrence.
         - Without a date: uncompleted again once its period has passed since it was completed,
           leaving a completed copy on that day.
         Every N minutes / hours: at each point of its schedule (see _with_schedule) uncompleted
@@ -799,14 +838,17 @@ class TodoListModel(QAbstractListModel):
             if item.repeat_unit in SHORT_UNITS:
                 changed += self._roll_short(item, now or datetime.now())
             elif item.due_date:
-                # An uncompleted one is carried over to the next day instead (see carry_over).
-                if item.due_date >= today_text or not item.done:
+                if not item.done:
+                    continue
+                last = max(item.done_date or item.due_date, item.due_date)
+                if last >= today_text:
                     continue
                 self._add_day_copy(item, item.due_date, done=True)
                 anchor = period_anchor(item)
+                after = date.fromisoformat(last) + timedelta(days=1)
                 next_day = date.fromisoformat(anchor)
-                if next_day < today_date:
-                    next_day, _ = next_occurrence(next_day, item.repeat_unit, item.repeat_every, today_date)
+                if next_day < after:
+                    next_day, _ = next_occurrence(next_day, item.repeat_unit, item.repeat_every, after)
                 if self._change(item.id, due_date=next_day.isoformat(), repeat_from=f"{anchor} 00:00"):
                     self._set_done(item.id, False)
                     changed += 1
@@ -846,61 +888,16 @@ class TodoListModel(QAbstractListModel):
         return 1
 
     def _set_today(self, today: date) -> None:
-        """Remember the current day (used for locked records and date views)."""
+        """Remember the current day (used for locked records and date views). A new day changes
+        where uncompleted todos show (see shown_until) and their delays, so every row is updated."""
         if today != self._today:
             self._today = today
+            if self._items:
+                self.dataChanged.emit(self.index(0), self.index(len(self._items) - 1),
+                                      [self.LastDayRole, self.DelayTimesRole])
 
     def today(self) -> date:
         return self._today
-
-    def carry_over(self, today: Optional[date] = None) -> int:
-        """Copy uncompleted todos of an earlier day to today. Run at startup and every minute.
-        Returns the number of todos carried over.
-
-        The copy keeps everything (notes with copies of the images, alarm time, location, repeat
-        rule, ...) except its times: it counts as created today at DAY_START, modified now and
-        delayed one more time, and starts then (no chosen start / end). The earlier day keeps the
-        todo as a carried-over, non-repeating record: it can no longer be completed or changed,
-        only copied or deleted.
-        A repeating todo (every N days / every year) is carried over the same way, day after day:
-        the latest copy, with whatever was changed on it, carries the rule (and the period's day,
-        see period_anchor) on, so on its period's days it is that day's occurrence. Minute / hour
-        repeats keep to their schedule (see roll_repeats); diary and address entries cannot be
-        completed.
-        """
-        today_text = (today or date.today()).isoformat()
-        carried = 0
-        for item in list(self._items):
-            if (item.done or item.carried or item.plain or not item.due_date
-                    or item.due_date >= today_text
-                    or (item.repeat and item.repeat_unit in SHORT_UNITS)):
-                continue
-            names, failed = self._copy_images(item)
-            notes = drop_markers(align_notes(item.notes, len(item.images)), failed)
-            notes_format = drop_format_markers(align_notes(item.notes, len(item.images)),
-                                               item.notes_format, failed)
-            repeat = {}
-            if item.repeat:
-                repeat = dict(repeat=True, repeat_unit=item.repeat_unit, repeat_every=item.repeat_every,
-                              repeat_from=f"{period_anchor(item)} 00:00")
-            root = item.copied_from if item.copied_from is not None else item.id
-            copy = self.add(item.title, notes, due_date=today_text, due_time=item.due_time,
-                            urgent=item.urgent, location=item.location, images=names,
-                            notes_format=notes_format, copied_from=root,
-                            delay_times=(item.delay_times or 0) + 1, **repeat)
-            if copy is None:
-                self._delete_images(names)
-                continue
-            changed = self._repo.set_created(copy.id, f"{today_text}T{DAY_START}:00")
-            # Delaying counts as a change; never stamp it before the copy's 09:00 creation time.
-            modified_at = max(datetime.now().strftime(_STAMP), f"{today_text} {DAY_START}")
-            changed = self._repo.set_modified(copy.id, modified_at) or changed
-            self._refresh(copy.id, changed)
-            if item.repeat:
-                self._change(item.id, repeat=False, repeat_from=None, repeat_at=None)
-            self._refresh(item.id, self._repo.set_carried(item.id, True))
-            carried += 1
-        return carried
 
     def _refresh(self, todo_id: int, changed: bool = True) -> None:
         """Reload a todo the repository changed, and tell the views."""
@@ -911,13 +908,14 @@ class TodoListModel(QAbstractListModel):
             self.dataChanged.emit(idx, idx)
 
     def _add_day_copy(self, item: Todo, day: str, done: bool) -> None:
-        """Copy of a repeating todo left on a day: completed, or carried over (not completed)."""
+        """Completed, non-repeating copy of a repeating todo's occurrence: from its date `day` to
+        the day it was completed (the repeating todo then moves on, see roll_repeats)."""
         names, failed = self._copy_images(item)
         notes = drop_markers(align_notes(item.notes, len(item.images)), failed)
         copy = self.add(item.title, notes, due_date=day,
                         due_time=item.due_time if day == item.due_date else None,
                         urgent=item.urgent, location=item.location, images=names, carried=not done,
-                        diary=item.diary, address=item.address,
+                        achievable=item.achievable,
                         notes_format=drop_format_markers(align_notes(item.notes, len(item.images)),
                                                          item.notes_format, failed),
                         copied_from=item.copied_from if item.copied_from is not None else item.id,
@@ -926,7 +924,8 @@ class TodoListModel(QAbstractListModel):
         if copy is None:
             self._delete_images(names)
         elif done:
-            self._set_done(copy.id, True, date.fromisoformat(day), item.done_at)
+            done_day = max(item.done_date or day, day)
+            self._set_done(copy.id, True, date.fromisoformat(done_day), item.done_at)
             stamp = item.modified_at or item.done_at or item.done_date
             if stamp:
                 self._refresh(copy.id, self._repo.set_modified(copy.id, stamp))
@@ -946,7 +945,7 @@ class TodoListModel(QAbstractListModel):
     @Slot(int, bool, result=bool)
     def restore(self, todo_id, to_today):
         """Take a todo out of the trash: on its own date, as it was, or moved to today, where it
-        counts as created now (and is no longer a carried-over day)."""
+        counts as created now (and is no longer a day carried over by an older version)."""
         due_date = date.today().isoformat() if to_today else None
         if not self._repo.restore(todo_id, due_date):
             return False
@@ -1035,16 +1034,10 @@ class TrashModel(QAbstractListModel):
 
 
 class TodoFilterModel(QAbstractProxyModel):
-    """Todos of one day (date "YYYY-MM-DD"), or all todos for "" (without carried-over days);
-    completed ones only with showCompleted. The order is the manual one (drag and drop, see
-    TodoListModel.move_row).
-
-    addressView: the address list (••• -> More), which lists every address entry whatever its day
-    (and nothing else); everywhere else address entries stay hidden, since they are not tasks.
-
-    diaryView: the diary list (••• -> More), likewise every diary entry whatever its day (and
-    nothing else), newest day first (then by the time the list shows, then newest created).
-    hideDiary: no diary entries (the date view, since they have the diary list).
+    """Todos shown on one day (date "YYYY-MM-DD"; a todo shows on every day from its date until
+    it is completed, see shown_until), or all todos for "" (without days carried over by older
+    versions); completed ones only with showCompleted. The order is the manual one (drag and
+    drop, see TodoListModel.move_row).
 
     A flat filter instead of a QSortFilterProxyModel: that one passes a moved row on as a layout
     change, which makes QML views recreate every row (and drop the row being dragged); here a
@@ -1052,18 +1045,12 @@ class TodoFilterModel(QAbstractProxyModel):
 
     showCompletedChanged = Signal()
     dateChanged = Signal()
-    addressViewChanged = Signal()
-    diaryViewChanged = Signal()
-    hideDiaryChanged = Signal()
 
     def __init__(self, source: TodoListModel, parent=None):
         super().__init__(parent)
         self._show_completed = False
         self._date = ""
-        self._address_view = False
-        self._diary_view = False
-        self._hide_diary = False
-        self._rows: List[int] = []  # the source rows shown, in _key order
+        self._rows: List[int] = []  # the source rows shown, in the manual order
         self.setSourceModel(source)
         self._rows = self._accepted_rows()
         source.rowsInserted.connect(self._source_rows_inserted)
@@ -1107,45 +1094,19 @@ class TodoFilterModel(QAbstractProxyModel):
         row = self._proxy_row(source_index.row())
         return self.createIndex(row, 0) if row >= 0 else QModelIndex()
 
-    # --- keeping the rows in step with the source ---
-    # The rows are kept in the manual order, or in the diary list newest day first (latest shown
-    # time, then newest created among entries of a day).
-
-    def _sorted(self) -> bool:
-        return self._diary_view
-
-    def _key(self, source_row: int) -> Tuple:
-        source = self.sourceModel()
-        index = source.index(source_row, 0)
-        def number(stamp: str, digits: int) -> int:
-            return int("".join(ch for ch in stamp if ch.isdigit()).ljust(digits, "0")[:digits])
-
-        created = source.data(index, TodoListModel.CreatedAtRole)
-        day = source.data(index, TodoListModel.DueDateRole) or created[:10]
-        # The time the diary list shows: when it was written if that was on its day, else 00:00.
-        shown = created[11:16] if created[:10] == day else "00:00"
-        return (-number(day, 8), -number(shown, 4), -number(created, 12),
-                -source.data(index, TodoListModel.IdRole))
+    # --- keeping the rows in step with the source (in the manual order) ---
 
     def _position(self, rows: List[int], source_row: int) -> int:
-        """Where source_row goes among rows (in _key order)."""
-        if not self._sorted():
-            return bisect.bisect_left(rows, source_row)
-        return bisect.bisect_left([self._key(row) for row in rows], self._key(source_row))
+        """Where source_row goes among rows."""
+        return bisect.bisect_left(rows, source_row)
 
     def _proxy_row(self, source_row: int) -> int:
-        if self._sorted():
-            try:
-                return self._rows.index(source_row)
-            except ValueError:
-                return -1
         row = bisect.bisect_left(self._rows, source_row)
         return row if row < len(self._rows) and self._rows[row] == source_row else -1
 
     def _accepted_rows(self) -> List[int]:
-        rows = [row for row in range(self.sourceModel().rowCount())
+        return [row for row in range(self.sourceModel().rowCount())
                 if self.filterAcceptsRow(row, QModelIndex())]
-        return sorted(rows, key=self._key) if self._sorted() else rows
 
     def _insert(self, source_row: int) -> None:
         row = self._position(self._rows, source_row)
@@ -1188,16 +1149,6 @@ class TodoFilterModel(QAbstractProxyModel):
             return row
 
         block = [row for row, source_row in enumerate(self._rows) if start <= source_row <= end]
-        if self._sorted():
-            # Only the order among equal keys can change: rare enough to show all rows anew.
-            remapped = [moved(row) for row in self._rows]
-            if remapped == sorted(remapped, key=self._key):
-                self._rows = remapped
-            else:
-                self.beginResetModel()
-                self._rows = sorted(remapped, key=self._key)
-                self.endResetModel()
-            return
         new_rows = sorted(moved(row) for row in self._rows)
         if block:
             # The moved rows are next to each other here too; the others keep their order, so the
@@ -1221,23 +1172,8 @@ class TodoFilterModel(QAbstractProxyModel):
             elif row < 0 and accepted:
                 self._insert(source_row)
             elif row >= 0:
-                if self._sorted():
-                    row = self._reposition(row)
                 index = self.index(row, 0)
                 self.dataChanged.emit(index, index, list(roles or []))
-
-    def _reposition(self, row: int) -> int:
-        """Moves a diary row whose day or creation time changed to its new place; returns where
-        it is now."""
-        source_row = self._rows[row]
-        rest = self._rows[:row] + self._rows[row + 1:]
-        new_row = self._position(rest, source_row)
-        if new_row != row:
-            self.beginMoveRows(QModelIndex(), row, row, QModelIndex(),
-                               new_row if new_row < row else new_row + 1)
-            self._rows = rest[:new_row] + [source_row] + rest[new_row:]
-            self.endMoveRows()
-        return new_row
 
     def _source_reset(self, *args) -> None:
         self.beginResetModel()
@@ -1280,46 +1216,6 @@ class TodoFilterModel(QAbstractProxyModel):
 
     date = Property(str, _get_date, _set_date, notify=dateChanged)
 
-    def _get_address_view(self) -> bool:
-        return self._address_view
-
-    def _set_address_view(self, value: bool) -> None:
-        value = bool(value)
-        if value == self._address_view:
-            return
-        self._refilter(lambda: setattr(self, "_address_view", value))
-        self.addressViewChanged.emit()
-
-    addressView = Property(bool, _get_address_view, _set_address_view, notify=addressViewChanged)
-
-    def _get_diary_view(self) -> bool:
-        return self._diary_view
-
-    def _set_diary_view(self, value: bool) -> None:
-        value = bool(value)
-        if value == self._diary_view:
-            return
-        # The order changes too (newest first), so the rows are shown anew.
-        self.beginResetModel()
-        self._diary_view = value
-        self._rows = self._accepted_rows()
-        self.endResetModel()
-        self.diaryViewChanged.emit()
-
-    diaryView = Property(bool, _get_diary_view, _set_diary_view, notify=diaryViewChanged)
-
-    def _get_hide_diary(self) -> bool:
-        return self._hide_diary
-
-    def _set_hide_diary(self, value: bool) -> None:
-        value = bool(value)
-        if value == self._hide_diary:
-            return
-        self._refilter(lambda: setattr(self, "_hide_diary", value))
-        self.hideDiaryChanged.emit()
-
-    hideDiary = Property(bool, _get_hide_diary, _set_hide_diary, notify=hideDiaryChanged)
-
     @Slot(int, int, result=bool)
     def moveRow(self, from_row, to_row):
         """Move a row of this view to another position (drag and drop); the order is saved."""
@@ -1345,27 +1241,11 @@ class TodoFilterModel(QAbstractProxyModel):
     def filterAcceptsRow(self, source_row, source_parent):
         source = self.sourceModel()
         index = source.index(source_row, 0, source_parent)
-        diary = source.data(index, TodoListModel.DiaryRole)
-        if self._address_view:
-            # The address list shows every address entry, whatever its day (the filter menu does
-            # not apply there).
-            return bool(source.data(index, TodoListModel.AddressRole))
-        if source.data(index, TodoListModel.AddressRole):
-            return False  # address entries have a list of their own
-        if self._diary_view:
-            # Likewise the diary list: every diary entry, whatever its day.
-            return bool(diary)
-        if diary and self._hide_diary:
-            return False
         if self._date:
-            if source.data(index, TodoListModel.DueDateRole) != self._date:
+            # Every day of the todo's span: its date, and the days it was carried over to.
+            due = source.data(index, TodoListModel.DueDateRole)
+            if not due or not due <= self._date <= source.data(index, TodoListModel.LastDayRole):
                 return False
         elif source.data(index, TodoListModel.CarriedRole):
             return False
-        elif diary:
-            # Without a day, only today's diary entries show: a diary never completes, so older
-            # ones would pile up there forever.
-            due = source.data(index, TodoListModel.DueDateRole)
-            if due not in ("", source.today().isoformat()):
-                return False
         return self._show_completed or not source.data(index, TodoListModel.DoneRole)

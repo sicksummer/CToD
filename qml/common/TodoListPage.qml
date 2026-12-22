@@ -6,18 +6,13 @@ import QtQuick.Layouts
 
 // Main page: the date view, a calendar (dots mark days with todos: green when all are done, red
 // otherwise) and the selected day's todos in the manual order, completed ones included unless hidden
-// (the button next to the day's title). ••• -> More -> Address list / Diary list shows the address
-// entries (places) or the diary entries instead, which the date view does not show; ✕ (or Back)
-// returns to the date view.
+// (the button next to the day's title). A todo not completed yet shows on every day from its date
+// to today (it is carried over, see model.shown_until).
 Page {
     id: page
 
     required property var todoModel
     required property var dayFilter
-    // The address entries, for the address list.
-    required property var addressFilter
-    // The diary entries, for the diary list.
-    required property var diaryFilter
     // What the date view shows (the calendar and the day's completed todos), remembered between
     // runs (ViewState, QSettings); null when there is none, then the calendar is shown.
     property var viewState: null
@@ -78,17 +73,12 @@ Page {
     }
     // Chinese lunar dates in the date view (LunarCalendar); optional.
     property var lunarCalendar: null
-    // "address" / "diary": the address or diary list is shown instead of the date view.
-    property string subList: ""
-    readonly property bool addressListShown: subList === "address"
-    readonly property bool diaryListShown: subList === "diary"
     // {version, author} for the About dialog.
     property var appInfo: ({})
 
     signal openRequested(int todoId)
-    // date: the due date for the new todo ("YYYY-MM-DD", or "" for none); kind "address" / "diary":
-    // a new address or diary entry (added from the address or diary list), "" a task
-    signal newRequested(string date, string kind)
+    // date: the due date for the new todo ("YYYY-MM-DD", or "" for none)
+    signal newRequested(string date)
     signal imageRequested(string url)
     signal trashRequested()
 
@@ -142,20 +132,6 @@ Page {
         return true
     }
 
-    // Back from the address list to the date view; false when already there.
-    function goBack() {
-        if (subList === "")
-            return false
-        subList = ""
-        return true
-    }
-
-    // The address list's navigation button: directions to the place on the AMap web page.
-    function navigate(place) {
-        if (place !== "" && amapService)
-            amapService.navigate(place)
-    }
-
     // The calendar and the day's completed todos: remembered for the next start (viewState).
     function toggleCalendar() {
         if (viewState)
@@ -190,7 +166,7 @@ Page {
         AbstractButton {
             id: serverStatusButton
             objectName: "serverStatus"
-            visible: page.serverStatusText !== "" && page.subList === ""
+            visible: page.serverStatusText !== ""
             anchors.left: parent.left
             anchors.leftMargin: 12
             anchors.verticalCenter: parent.verticalCenter
@@ -241,7 +217,7 @@ Page {
         // Shown while test mode is on (About -> tap the version 5 times; off after a restart).
         Label {
             objectName: "testModeTag"
-            visible: page.todoModel.testMode && page.subList === ""
+            visible: page.todoModel.testMode
             anchors.left: serverStatusButton.visible ? serverStatusButton.right : parent.left
             anchors.leftMargin: serverStatusButton.visible ? 8 : 16
             anchors.verticalCenter: parent.verticalCenter
@@ -259,34 +235,9 @@ Page {
             }
         }
 
-        // The address / diary list's title bar: ✕ (top right, on a round background) back to the
-        // date view.
-        RoundButton {
-            objectName: "addressListCloseButton"
-            visible: page.subList !== ""
-            anchors.right: parent.right
-            anchors.rightMargin: 12
-            anchors.verticalCenter: parent.verticalCenter
-            width: 40
-            height: 40
-            text: "✕"
-            font.pixelSize: 16
-            Material.background: "white"
-            onClicked: page.goBack()
-        }
-        Label {
-            objectName: "addressListTitle"
-            visible: page.subList !== ""
-            anchors.centerIn: parent
-            text: page.diaryListShown ? qsTr("Diary list") : qsTr("Address list")
-            font.pixelSize: 17
-            font.bold: true
-        }
-
         RoundButton {
             id: moreButton
             objectName: "moreButton"
-            visible: page.subList === ""
             anchors.right: parent.right
             anchors.rightMargin: 12
             anchors.verticalCenter: parent.verticalCenter
@@ -304,16 +255,6 @@ Page {
                 // Forget the item picked last time, so it is not highlighted again.
                 onAboutToShow: currentIndex = -1
 
-                MenuItem {
-                    objectName: "addressListItem"
-                    text: qsTr("Address list")
-                    onTriggered: page.subList = "address"
-                }
-                MenuItem {
-                    objectName: "diaryListItem"
-                    text: qsTr("Diary list")
-                    onTriggered: page.subList = "diary"
-                }
                 MenuItem {
                     objectName: "trashItem"
                     text: qsTr("Trash")
@@ -390,16 +331,10 @@ Page {
             width: ListView.view.width
             now: page.now
             testMode: page.todoModel.testMode
-            // The date view and the address list may be reordered by long press and drag (see the
-            // delegate); the diary list keeps its order (newest first). Only the diary list shows
-            // the entry's day in a column on the left.
-            reorderable: ListView.view !== diaryList
-            showDay: ListView.view === diaryList
+            // Long press and drag reorders the day's todos (see the delegate).
+            reorderable: true
             // Hiding completed todos drops a todo once it is completed.
-            hideWhenDone: ListView.view === dayList && !page.showCompleted
-            // The address list: the row's navigation button opens the address in the map app (or the
-            // AMap web page in a browser).
-            navigable: ListView.view === addressList
+            hideWhenDone: !page.showCompleted
             todoModel: page.todoModel
             notesEditor: page.notesEditor
             onEditRequested: page.openRequested(row.todoId)
@@ -412,7 +347,6 @@ Page {
             onImageRequested: function(url) { page.imageRequested(url) }
             onDoneToggled: function(done) { page.todoModel.setDone(row.todoId, done) }
             onExpandToggled: function(expanded) { page.todoModel.setExpanded(row.todoId, expanded) }
-            onNavigateRequested: page.navigate(row.location)
             onDeleteRequested: deleteDialog.ask(row)
             onCopyRequested: copyDialog.openFor(row)
             onLinkCopyRequested: function(content) { linkCopyDialog.openWith(content) }
@@ -474,7 +408,6 @@ Page {
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        visible: page.subList === ""
         spacing: 0
 
         CalendarPicker {
@@ -493,7 +426,7 @@ Page {
             onHeld: function(date) {
                 selectedDate = date
                 if (page.isoDate(date) >= page.isoDate(new Date()) || page.todoModel.testMode)
-                    page.newRequested(page.isoDate(date), "")
+                    page.newRequested(page.isoDate(date))
             }
         }
 
@@ -645,56 +578,6 @@ Page {
                 text: qsTr("No tasks")
                 opacity: 0.5
             }
-        }
-    }
-    // Address entries, whatever their day (they are not tasks, so the date view does not show them).
-    // Long press, then drag a row up or down to reorder (the model saves the new order).
-    ListView {
-        id: addressList
-        objectName: "addressList"
-        property int draggingId: -1
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 8
-        visible: page.addressListShown
-        clip: true
-        model: page.addressFilter
-        delegate: rowDelegate
-        move: Transition { NumberAnimation { properties: "x,y"; duration: 150; easing.type: Easing.OutCubic } }
-        displaced: Transition { NumberAnimation { properties: "x,y"; duration: 150; easing.type: Easing.OutCubic } }
-
-        Label {
-            anchors.centerIn: parent
-            visible: addressList.count === 0
-            text: qsTr("No addresses")
-            opacity: 0.5
-        }
-    }
-    // Diary entries, whatever their day (the date view does not show them); each row shows its day
-    // in the column on the left. Long press, then drag a row up or down to reorder.
-    ListView {
-        id: diaryList
-        objectName: "diaryList"
-        property int draggingId: -1
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 8
-        visible: page.diaryListShown
-        clip: true
-        model: page.diaryFilter
-        delegate: rowDelegate
-        move: Transition { NumberAnimation { properties: "x,y"; duration: 150; easing.type: Easing.OutCubic } }
-        displaced: Transition { NumberAnimation { properties: "x,y"; duration: 150; easing.type: Easing.OutCubic } }
-
-        Label {
-            anchors.centerIn: parent
-            visible: diaryList.count === 0
-            text: qsTr("No diary entries")
-            opacity: 0.5
         }
     }
 
@@ -1044,10 +927,8 @@ Page {
 
     RoundButton {
         objectName: "addButton"
-        // No new tasks on a past day in the date view; the address / diary list adds address / diary
-        // entries (dated today).
-        visible: page.subList !== ""
-                 || page.isoDate(dayCalendar.selectedDate) >= page.isoDate(page.now)
+        // No new tasks on a past day (any day in test mode).
+        visible: page.isoDate(dayCalendar.selectedDate) >= page.isoDate(page.now)
                  || page.todoModel.testMode
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -1057,8 +938,7 @@ Page {
         text: "+"
         font.pixelSize: 30
         highlighted: true
-        onClicked: page.newRequested(page.subList !== "" ? "" : page.isoDate(dayCalendar.selectedDate),
-                                     page.subList)
+        onClicked: page.newRequested(page.isoDate(dayCalendar.selectedDate))
     }
     // AMap "Web服务" key (and the digital signature secret, if enabled for the key).
     Dialog {

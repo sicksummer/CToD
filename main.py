@@ -100,14 +100,6 @@ def main() -> int:
     day_filter.showCompleted = view_state.showCompleted
     view_state.showCompletedChanged.connect(
         lambda: setattr(day_filter, "showCompleted", view_state.showCompleted))
-    # Diary entries are in the diary list instead.
-    day_filter.hideDiary = True
-    # Address list (•••): the address entries, which the date view does not show.
-    address_filter = TodoFilterModel(model)
-    address_filter.addressView = True
-    # Diary list (•••): every diary entry, whatever its day.
-    diary_filter = TodoFilterModel(model)
-    diary_filter.diaryView = True
     trash = TrashModel(model, repo)
 
     languages = LanguageManager(QSettings())
@@ -124,12 +116,11 @@ def main() -> int:
     image_paster = ImagePaster(paste_dir)
     notes_editor = NotesEditor()
     pattern_store = PatternStore(QSettings())
-    # Daily repeating todos move to the new day shortly after 00:00 (checked every minute, so
-    # also after the PC wakes up) and at startup; uncompleted todos of earlier days are then
-    # carried over to today.
+    # Repeating todos move on shortly after 00:00 (checked every minute, so also after the PC
+    # wakes up) and at startup; the new day also shows the todos not completed yet (they stay
+    # the same todos, see model.shown_until).
     def new_day():
         model.roll_repeats()
-        model.carry_over()
 
     new_day()
     repeat_timer = QTimer()
@@ -151,8 +142,7 @@ def main() -> int:
     # Windows: the window opens with the size it had when the app was last quit.
     window_size = saved_size(QSettings()) if sys.platform == "win32" else {}
     engine.setInitialProperties(
-        {"todoModel": model, "dayFilter": day_filter,
-         "addressFilter": address_filter, "diaryFilter": diary_filter, "trashModel": trash,
+        {"todoModel": model, "dayFilter": day_filter, "trashModel": trash,
          "viewState": view_state,
          "languageManager": languages,
          "locationService": location, "imagePaster": image_paster, "notesEditor": notes_editor,

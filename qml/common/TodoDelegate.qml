@@ -20,14 +20,11 @@ SwipeDelegate {
     required property int repeatEvery
     // Next point of a minute / hour repeat ("YYYY-MM-DD HH:MM"), or "".
     required property string repeatAt
-    required property bool carried      // a repeating todo's uncompleted day that moved on
-    // A diary entry: like a todo, but it cannot be completed.
-    required property bool diary
-    // An address entry: a place; like a diary it cannot be completed.
-    required property bool address
-    // A diary or address entry: a record rather than a task, so it has no completion circle,
-    // alarm or repeat rule.
-    readonly property bool plain: diary || address
+    required property bool carried      // a day an older version carried over (kept as a record)
+    // Whether the todo can be completed; one that cannot is a record rather than a task, so it has
+    // no completion circle, alarm or repeat rule.
+    required property bool achievable
+    readonly property bool plain: !achievable
     required property string location
     required property string notesRich  // notes as RichText, whitespace kept as typed
     required property var images        // image file URLs
@@ -42,14 +39,9 @@ SwipeDelegate {
     // "YYYY-MM-DD HH:MM" it was last changed (its creation time if never; see hasModified).
     required property string modifiedAt
     required property bool hasModified  // whether it was changed after it was created
-    // How many times an uncompleted todo was carried over to a later day; reset when done.
+    // How many days the todo was carried over (see model.delayed_days).
     required property int delayTimes
     required property int index          // row in the view
-    // The diary list shows the entry's day in a column on the left; the date view has no column.
-    property bool showDay: false
-    // The address list: the row gets a navigation button at the right of its title, which opens
-    // directions to the address's location on the AMap web page.
-    property bool navigable: false
     // The todo model and the notes clipboard (see copyNotes); given by the list page.
     property var todoModel: null
     property var notesEditor: null
@@ -71,11 +63,12 @@ SwipeDelegate {
 
     // The alarm is on when the todo has a time; only then the row shows the (blue) alarm icon.
     readonly property bool hasAlarm: dueDate !== "" && dueTime !== ""
-    // Completed on an earlier day (except in test mode, see TodoListModel.testMode), or a
-    // carried-over day: can no longer be completed, reopened or changed, only copied or deleted
-    // (a completed one also viewed).
+    // Completed on an earlier day (except in test mode, see TodoListModel.testMode), or a day an
+    // older version carried over: can no longer be completed, reopened or changed, only copied or
+    // deleted (a completed one also viewed).
     property bool testMode: false
-    readonly property bool locked: carried || (done && dueDate !== "" && dueDate < Qt.formatDate(now, "yyyy-MM-dd")
+    readonly property string doneDay: doneAt !== "" ? doneAt.substring(0, 10) : dueDate
+    readonly property bool locked: carried || (done && doneDay !== "" && doneDay < Qt.formatDate(now, "yyyy-MM-dd")
                                                && !testMode)
 
     function repeatText() {
@@ -128,23 +121,12 @@ SwipeDelegate {
         return parts.join("\n")
     }
 
-    // "yyyy/M/d" of the diary entry's day (its creation day if it has none), for the diary list.
-    function dayLabel() {
-        const stamp = dueDate !== "" ? dueDate : createdAt
-        if (stamp === "")
-            return ""
-        const day = new Date(stamp.substring(0, 10) + "T00:00:00")
-        return day.toLocaleDateString(Qt.locale(Qt.uiLanguage), "yyyy/M/d")
-    }
-
     signal editRequested()
     // Copy a locked todo to today or a later day.
     signal copyRequested()
     signal doneToggled(bool done)
     // Show or hide the row's notes; the list page remembers the choice.
     signal expandToggled(bool expanded)
-    // Directions to the row's location (the address list's navigation button).
-    signal navigateRequested()
     signal deleteRequested()
     signal imageRequested(string url)
     // A non-network link (🔗) tapped in the notes: show its content with a copy button.
@@ -395,40 +377,14 @@ SwipeDelegate {
     contentItem: RowLayout {
         spacing: 12
 
-        // The diary list shows the diary entry's day, level with the title; the date view has no
-        // time column on the left.
-        Column {
-            objectName: "timeColumn"
-            visible: delegate.showDay
-            Layout.alignment: Qt.AlignTop
-            Layout.topMargin: 6
-            // Wide enough for any day, so the rows line up.
-            Layout.preferredWidth: dayMetrics.advanceWidth + 2
-
-            TextMetrics {
-                id: dayMetrics
-                font.pixelSize: 13
-                font.features: { "tnum": 1 }
-                text: "0000/00/00"
-            }
-
-            Label {
-                objectName: "startTimeLabel"
-                text: delegate.dayLabel()
-                font.pixelSize: 13
-                font.features: { "tnum": 1 }
-                color: delegate.shownDone || delegate.carried ? "#8E8E93" : Material.foreground
-            }
-        }
-
         AbstractButton {
             id: doneButton
             objectName: "doneButton"
             implicitWidth: 32
             implicitHeight: 32
             Layout.alignment: Qt.AlignTop
-            // A carried-over day can no longer be completed, nor a diary or address entry, nor a
-            // locked todo reopened.
+            // A carried-over day can no longer be completed, nor a todo that cannot be completed, nor
+            // a locked todo reopened.
             enabled: !delegate.carried && !delegate.locked && !delegate.plain
             onClicked: delegate.toggleDone()
 
@@ -442,19 +398,12 @@ SwipeDelegate {
                     size: 22
                     color: "#8E8E93"
                 }
-                // A diary gets a notebook and an address a map pin instead of the completion circle:
-                // neither can be completed.
+                // A todo that cannot be completed gets a notebook instead of the completion circle.
                 Icon {
+                    objectName: "recordIcon"
                     anchors.centerIn: parent
-                    visible: delegate.diary && !delegate.carried
+                    visible: delegate.plain && !delegate.carried
                     name: "book"
-                    size: 22
-                    color: "#8E8E93"
-                }
-                Icon {
-                    anchors.centerIn: parent
-                    visible: delegate.address && !delegate.diary && !delegate.carried
-                    name: "place"
                     size: 22
                     color: "#8E8E93"
                 }
@@ -591,33 +540,6 @@ SwipeDelegate {
                         color: "#8E8E93"
                         Layout.alignment: Qt.AlignVCenter
                     }
-                    // The address list: directions to the location (the AMap app on the phone, the
-                    // AMap web page in a browser on the desktop).
-                    AbstractButton {
-                        id: navigateButton
-                        objectName: "navigateButton"
-                        visible: delegate.navigable && delegate.location !== ""
-                        implicitWidth: 32
-                        implicitHeight: 32
-                        Layout.alignment: Qt.AlignVCenter
-                        onClicked: delegate.navigateRequested()
-
-                        QQC.ToolTip.visible: navigateButton.visible && navigateHover.hovered
-                        QQC.ToolTip.text: delegate.location
-                        QQC.ToolTip.delay: 300
-
-                        HoverHandler {
-                            id: navigateHover
-                        }
-                        background: Item {
-                            Icon {
-                                anchors.centerIn: parent
-                                name: "navigation"
-                                size: 20
-                                color: "#007AFF"
-                            }
-                        }
-                    }
                 }
 
                 // Read-only, but the text can be selected and copied (Ctrl+C; long press on touch
@@ -703,10 +625,9 @@ SwipeDelegate {
 
                     Row {
                         objectName: "statusIcons"
-                        // Only what is set: a location, a repeat rule, an alarm (a diary or address
-                        // entry has no repeat rule or alarm). The address list shows the location as
-                        // its navigation button instead (see navigable).
-                        visible: (delegate.location !== "" && !delegate.navigable)
+                        // Only what is set: a location, a repeat rule, an alarm (a todo that cannot be
+                        // completed has no repeat rule or alarm).
+                        visible: delegate.location !== ""
                                  || (!delegate.plain && (delegate.repeat || delegate.hasAlarm))
                         spacing: 2
                         Layout.alignment: Qt.AlignVCenter
