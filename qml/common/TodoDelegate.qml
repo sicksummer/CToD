@@ -129,8 +129,8 @@ SwipeDelegate {
     // A non-network link (🔗) tapped in the notes: show its content with a copy button.
     signal linkCopyRequested(string content)
 
-    // A status icon (location, repeat, alarm) of an expanded row; hovering shows what it
-    // means. Not a button: these are changed on the details page.
+    // A status icon (repeat in the title row; location and alarm at the bottom of an expanded
+    // row); hovering shows what it means. Not a button: these are changed on the details page.
     component StatusIcon: Item {
         id: statusIcon
         property string iconName
@@ -506,6 +506,16 @@ SwipeDelegate {
                         Layout.fillWidth: true
                     }
 
+                    // A repeating todo shows its loop icon on the right of the title, whether the
+                    // row is expanded or collapsed.
+                    StatusIcon {
+                        objectName: "repeatIcon"
+                        visible: !delegate.plain && delegate.repeat
+                        iconName: "repeat"
+                        iconColor: "#007AFF"
+                        toolTip: delegate.repeatText()
+                        Layout.alignment: Qt.AlignVCenter
+                    }
                     // Collapsed: the todo has notes (tap the row to show them).
                     Icon {
                         objectName: "notesIndicator"
@@ -588,7 +598,7 @@ SwipeDelegate {
                     textFormat: TextEdit.PlainText
                 }
 
-                // Expanded, at the bottom: the status icons (location, repeat, alarm; for information
+                // Expanded, at the bottom: the status icons (location and alarm; for information
                 // only, each shown only when set), then when the todo was created, completed (or
                 // reopened) and modified.
                 RowLayout {
@@ -600,10 +610,10 @@ SwipeDelegate {
 
                     Row {
                         objectName: "statusIcons"
-                        // Only what is set: a location, a repeat rule, an alarm (a todo that cannot be
-                        // completed has no repeat rule or alarm).
+                        // Only what is set: a location and an alarm (a todo that cannot be
+                        // completed has no alarm).
                         visible: delegate.location !== ""
-                                 || (!delegate.plain && (delegate.repeat || delegate.hasAlarm))
+                                 || (!delegate.plain && delegate.hasAlarm)
                         spacing: 2
                         Layout.alignment: Qt.AlignVCenter
 
@@ -613,13 +623,6 @@ SwipeDelegate {
                             iconName: "navigation"
                             iconColor: "#007AFF"
                             toolTip: delegate.location
-                        }
-                        StatusIcon {
-                            objectName: "repeatIcon"
-                            visible: !delegate.plain && delegate.repeat
-                            iconName: "repeat"
-                            iconColor: "#007AFF"
-                            toolTip: delegate.repeatText()
                         }
                         StatusIcon {
                             objectName: "alarmIcon"

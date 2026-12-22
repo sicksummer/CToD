@@ -728,6 +728,10 @@ input, textarea {
   align-items: center;
 }
 
+.repeat-indicator {
+  flex: 0 0 auto;
+}
+
 .navigate-button {
   width: 32px;
   height: 32px;

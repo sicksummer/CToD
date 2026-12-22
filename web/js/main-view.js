@@ -416,6 +416,11 @@ export class MainView {
       class: "row-title" + (todo.done || todo.carried ? " muted" : ""),
       text: todo.title,
     }));
+    if (!todo.plain && todo.repeat) {
+      titleLine.appendChild(h("span", {
+        class: "status-icon repeat-indicator", title: repeatText(todo),
+      }, iconEl("repeat", 18, "#007AFF")));
+    }
     if (!todo.expanded && todo.hasNotes) {
       titleLine.appendChild(h("span", { class: "notes-indicator" }, iconEl("notes", 18, "#8E8E93")));
     }
@@ -472,14 +477,11 @@ export class MainView {
       const details = h("div", { class: "row-details" });
       const hasAlarm = todo.dueDate !== "" && todo.dueTime !== "";
       const showLocationIcon = todo.location !== "";
-      const showStatusIcons = showLocationIcon || (!todo.plain && (todo.repeat || hasAlarm));
+      const showStatusIcons = showLocationIcon || (!todo.plain && hasAlarm);
       if (showStatusIcons) {
         const icons = h("div", { class: "status-icons" });
         if (showLocationIcon) {
           icons.appendChild(h("span", { class: "status-icon", title: todo.location }, iconEl("navigation", 18, "#007AFF")));
-        }
-        if (!todo.plain && todo.repeat) {
-          icons.appendChild(h("span", { class: "status-icon", title: repeatText(todo) }, iconEl("repeat", 18, "#007AFF")));
         }
         if (!todo.plain && hasAlarm) {
           icons.appendChild(h("span", { class: "status-icon", title: dueLabel(todo) }, iconEl("alarm", 18, "#007AFF")));
