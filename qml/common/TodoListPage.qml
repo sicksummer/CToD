@@ -162,6 +162,13 @@ Page {
             viewState.calendarShown = !viewState.calendarShown
     }
 
+    // Shows the todos of the day before (delta -1) or after (1) the picked one, or of today (0).
+    function showDay(delta) {
+        now = new Date()
+        const d = delta === 0 ? now : dayCalendar.selectedDate
+        dayCalendar.selectedDate = new Date(d.getFullYear(), d.getMonth(), d.getDate() + delta)
+    }
+
     function toggleCompleted() {
         if (viewState)
             viewState.showCompleted = !viewState.showCompleted
@@ -507,6 +514,45 @@ Page {
 
             Item {
                 Layout.fillWidth: true
+            }
+            // Which day's todos are shown: the day before, today, the day after (the calendar
+            // follows; also while it is hidden).
+            Repeater {
+                model: [
+                    { name: "previousDayButton", icon: "chevronLeft", delta: -1, tip: QT_TR_NOOP("Previous day") },
+                    { name: "todayDayButton", icon: "today", delta: 0, tip: QT_TR_NOOP("Today") },
+                    { name: "nextDayButton", icon: "chevronRight", delta: 1, tip: QT_TR_NOOP("Next day") }
+                ]
+
+                ToolButton {
+                    id: dayButton
+                    required property var modelData
+                    objectName: modelData.name
+                    implicitWidth: 36
+                    implicitHeight: 36
+                    padding: 0
+                    display: AbstractButton.IconOnly
+                    text: qsTr(modelData.tip)
+                    // Today: nothing to go back to while today is shown.
+                    enabled: modelData.delta !== 0
+                             || page.isoDate(dayCalendar.selectedDate) !== page.isoDate(page.now)
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 500
+                    ToolTip.text: text
+                    Layout.topMargin: -8
+                    Layout.bottomMargin: -8
+                    onClicked: page.showDay(modelData.delta)
+
+                    contentItem: Item {
+                        Icon {
+                            anchors.centerIn: parent
+                            name: dayButton.modelData.icon
+                            color: "#007AFF"
+                            opacity: dayButton.enabled ? 1 : 0.35
+                            size: dayButton.modelData.delta === 0 ? 20 : 24
+                        }
+                    }
+                }
             }
             // Hides the day's completed todos (and shows them again): white on blue while hidden.
             ToolButton {
