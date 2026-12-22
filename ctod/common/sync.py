@@ -88,6 +88,8 @@ class SyncService(QObject):
         self._syncing = False
         self._applying = False
         self._sync_pending = False
+        # The local rows sent with the sync request in flight (see _apply_sync).
+        self._sent_rows: Optional[List[dict]] = None
         self._last_error = ""
         self._last_sync = ""
         self._reply: Optional[QNetworkReply] = None
@@ -274,6 +276,7 @@ class SyncService(QObject):
             log.exception("sync: cannot read local rows")
             self._finish_sync(False, "local_error")
             return
+        self._sent_rows = rows
         self._request("POST", "/api/v1/sync",
                       body={"rows": rows, "baseline": self._load_baseline()},
                       handler=self._on_sync_reply)
@@ -355,21 +358,40 @@ class SyncService(QObject):
     def _apply_sync(self, rows: List[dict]) -> None:
         if not self._logged_in:
             return
-        try:
-            self._applying = True
-            self._repo.replace_sync_rows(rows)
-            self._model.reload()
-        except Exception:
-            log.exception("sync: cannot apply the server rows")
+        # Local changes made while the request was in flight (expanding / collapsing a row,
+        # completing a todo, ...) are not in the server's answer. Keep the local rows instead of
+        # replacing them with the older answer: the answer becomes the new baseline and the next
+        # sync, started right away, merges the local changes into it.
+        local_changes = self._local_rows_changed()
+        if not local_changes:
+            try:
+                self._applying = True
+                self._repo.replace_sync_rows(rows)
+                self._model.reload()
+            except Exception:
+                log.exception("sync: cannot apply the server rows")
+                self._applying = False
+                self._finish_sync(False, "local_error")
+                return
             self._applying = False
-            self._finish_sync(False, "local_error")
-            return
-        self._applying = False
         self._save_baseline(rows)
+        if local_changes:
+            self._sync_pending = True
         if self._patterns is not None:
             self._sync_patterns(rows)
         else:
             self._sync_settings(rows)
+
+    def _local_rows_changed(self) -> bool:
+        """Whether the local rows differ from the ones sent with the sync request in flight."""
+        sent = self._sent_rows
+        if sent is None:
+            return False
+        try:
+            return self._repo.export_rows() != sent
+        except Exception:
+            log.exception("sync: cannot read local rows")
+            return True
 
     def _finish_sync_ok(self) -> None:
         self._last_sync = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -554,6 +576,7 @@ class SyncService(QObject):
 
     def _finish_sync(self, ok: bool, code: str) -> None:
         self._syncing = False
+        self._sent_rows = None
         self._last_error = code
         self.stateChanged.emit()
         self.syncFinished.emit(ok)

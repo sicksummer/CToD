@@ -25,6 +25,8 @@ export class Store {
     this._pollingRevision = null;
     this._lastPollStarted = 0;
     this._manualSyncing = false;
+    // Expand / collapse choices the server data may not include yet (see setExpanded, refresh).
+    this._pendingExpand = new Map();
     this.listening = false;
     setConnectionHandler(connected => this._setConnection(connected ? "connected" : "disconnected"));
   }
@@ -80,6 +82,7 @@ export class Store {
   }
 
   applyBootstrap(data) {
+    this._pendingExpand.clear();
     const settings = data.settings || {};
     this.state = {
       user: data.user,
@@ -119,6 +122,7 @@ export class Store {
     this.stopPolling();
     this.state = null;
     this.clockBase = null;
+    this._pendingExpand.clear();
   }
 
   startPolling() {
@@ -176,8 +180,17 @@ export class Store {
         apiGet("/api/v1/patterns"),
       ]);
       if (!this.state) return;
+      const revision = Number(todosData.revision) || 0;
       this.state.todos = todosData.todos || [];
-      this.state.revision = todosData.revision;
+      if (revision > (this.state.revision || 0)) this.state.revision = revision;
+      // A refresh already on its way when the user expanded or collapsed a row carries the state
+      // from before that change: keep the user's choice until the data includes it.
+      for (const todo of this.state.todos) {
+        const pending = this._pendingExpand.get(todo.id);
+        if (!pending) continue;
+        if (revision >= pending.revision) this._pendingExpand.delete(todo.id);
+        else todo.expanded = pending.expanded;
+      }
       this.state.trash = trashData.trash || [];
       if (patternsData && Array.isArray(patternsData.patterns)) {
         this.state.patterns = patternsData.patterns;
@@ -237,13 +250,19 @@ export class Store {
 
   async setExpanded(todoId, expanded) {
     const todo = this.findTodo(todoId);
+    const pending = { expanded, revision: Infinity };
+    this._pendingExpand.set(todoId, pending);
     if (todo) {
       todo.expanded = expanded;
       this.emit({ kind: "expand", todoId });
     }
     try {
-      await apiPost(`/api/v1/todos/${todoId}/expanded`, { expanded });
+      const data = await apiPost(`/api/v1/todos/${todoId}/expanded`, { expanded });
+      if (this._pendingExpand.get(todoId) === pending) {
+        pending.revision = data && typeof data.revision === "number" ? data.revision : 0;
+      }
     } catch (err) {
+      if (this._pendingExpand.get(todoId) === pending) this._pendingExpand.delete(todoId);
       await this.refresh();
       throw err;
     }
