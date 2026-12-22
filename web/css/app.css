@@ -723,15 +723,6 @@ input, textarea {
   color: var(--gray);
 }
 
-.tag {
-  background: var(--line);
-  color: var(--gray);
-  border-radius: 4px;
-  padding: 2px 5px;
-  font-size: 11px;
-  white-space: nowrap;
-}
-
 .notes-indicator {
   display: flex;
   align-items: center;

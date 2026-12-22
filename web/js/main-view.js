@@ -416,9 +416,6 @@ export class MainView {
       class: "row-title" + (todo.done || todo.carried ? " muted" : ""),
       text: todo.title,
     }));
-    if (todo.carried) {
-      titleLine.appendChild(h("span", { class: "tag", text: t("Carried over") }));
-    }
     if (!todo.expanded && todo.hasNotes) {
       titleLine.appendChild(h("span", { class: "notes-indicator" }, iconEl("notes", 18, "#8E8E93")));
     }

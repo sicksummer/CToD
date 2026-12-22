@@ -73,6 +73,8 @@
 
 快速模式每次改动后在这里追加一条（功能、改动的文件、跳过了什么）；全流程模式补齐后删除对应条目（见第 1 节）。
 
+- 过去已经顺延的记录不再在标题右侧显示 “Carried over / 已顺延” 标签（`qml/common/TodoDelegate.qml` 移除 `carriedTag` 和 `Tag` 组件、`web/js/main-view.js` 不再追加 `.tag`、`web/css/app.css` 移除 `.tag`、`i18n/ctod_zh_CN.ts` / `.qm` / `ctod/common/translations_rc.py` 重新生成并移除 1 条旧文案、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了单元测试、`tests/ui/ui_full_test.py` 的检查项更新（`phase_carried_and_locked` 仍要求 `carriedTag` 可见，现在会失败，需要删除该检查；同一条里旧的垃圾箱图标检查也要改为 `carriedIcon` / `repeat`）、`tests/ui/web_full_test.py` 的对应检查项，以及全量 pytest / 全量 QML 检查（只验证了真实 QML 窗口和 Edge 无头浏览器里的已顺延记录标题行没有 “Carried over / 已顺延” 标签和 `.tag` 元素、灰色循环图标保留，`qmllint`、`test_i18n.py`、启动检查和树莓派部署）。
+
 - 已顺延记录行首图标由灰色垃圾箱改为灰色循环图标（`qml/common/TodoDelegate.qml` 的 `carriedIcon`、`web/js/main-view.js` 的 `_buildDoneButton`、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了单元测试、`tests/ui/ui_full_test.py` 的检查项更新（`phase_carried_and_locked` 仍按 `name == "delete"` 检查“carried row shows trash-can icon”，现在会失败，需要改为检查 `carriedIcon` / `repeat`）、`tests/ui/web_full_test.py` 的对应检查项，以及全量 pytest / 全量 QML 检查（只验证了真实 QML 窗口和 Edge 无头浏览器里的已顺延记录行首循环图标、`repeat` 路径、灰色、完成按钮禁用和普通顺延任务仍是完成圆点，`qmllint`、`test_i18n.py`、启动检查和树莓派部署）。
 
 - 新建事件时不再选择日期：选中的是今天或更早的日期时建在今天，选中的是将来的日期时到那天才显示，`Created` 仍是实际新建的时间；往日也可以点 “+” / 长按新建（`qml/common/TodoDetailPage.qml`、`qml/common/TodoListPage.qml`、`qml/common/Main.qml`、`web/js/detail-view.js`、`web/js/main-view.js`、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了单元测试（新建时 `defaultDate` 归一化、`created_at` 是实际时间、未来事件只在当天显示）、`tests/ui/ui_full_test.py` 和 `tests/ui/web_full_test.py` 的检查项（其中 `web_full_test.py` 的 `expanded` 等旧断言仍会失败，且新建页现在没有日期选择、往日也显示 “+”，旧检查需要改写），以及全量 pytest / 全量 QML 检查（只验证了真实 QML 窗口和 Edge 无头浏览器里的新建今天/过去/将来、往日 “+” 和长按新建、`Created` 实际时间、将来事件到那天才显示、新建页日期栏隐藏和编辑已有事件仍显示日期，`qmllint`、`test_i18n.py`、启动检查和树莓派部署）。

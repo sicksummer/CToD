@@ -129,21 +129,6 @@ SwipeDelegate {
     // A non-network link (🔗) tapped in the notes: show its content with a copy button.
     signal linkCopyRequested(string content)
 
-    component Tag: Rectangle {
-        property alias text: tagLabel.text
-        property alias textColor: tagLabel.color
-        radius: 4
-        implicitWidth: tagLabel.implicitWidth + 10
-        implicitHeight: tagLabel.implicitHeight + 4
-        Layout.alignment: Qt.AlignVCenter
-
-        Label {
-            id: tagLabel
-            anchors.centerIn: parent
-            font.pixelSize: 11
-        }
-    }
-
     // A status icon (location, repeat, alarm) of an expanded row; hovering shows what it
     // means. Not a button: these are changed on the details page.
     component StatusIcon: Item {
@@ -521,14 +506,6 @@ SwipeDelegate {
                         Layout.fillWidth: true
                     }
 
-                    // "Carried over" on a repeating todo's uncompleted past day.
-                    Tag {
-                        objectName: "carriedTag"
-                        visible: delegate.carried
-                        text: qsTr("Carried over")
-                        color: "#E5E5EA"
-                        textColor: "#8E8E93"
-                    }
                     // Collapsed: the todo has notes (tap the row to show them).
                     Icon {
                         objectName: "notesIndicator"
