@@ -747,6 +747,31 @@ input, textarea {
   justify-content: center;
 }
 
+.row-conflict {
+  width: 22px;
+  height: 32px;
+  flex: 0 0 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.conflict-badge {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #FF3B30;
+  color: #FFFFFF;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 20px;
+  text-align: center;
+}
+
 .done-circle {
   width: 22px;
   height: 22px;
@@ -1476,6 +1501,112 @@ input, textarea {
   color: var(--red);
   font-size: 12px;
   text-align: center;
+}
+
+.conflict-dialog {
+  width: min(620px, calc(100vw - 24px));
+}
+
+.conflict-intro {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--gray);
+}
+
+.conflict-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.conflict-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  background: #FAFAFA;
+}
+
+.conflict-card.local {
+  border-color: #FFD0CC;
+  background: #FFF7F6;
+}
+
+.conflict-card.server {
+  border-color: #CFE3FF;
+  background: #F6FAFF;
+}
+
+.conflict-card-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.conflict-deleted {
+  font-size: 13px;
+  color: var(--red);
+  font-weight: 600;
+}
+
+.conflict-field {
+  min-width: 0;
+}
+
+.conflict-field-label,
+.conflict-label {
+  font-size: 11px;
+  color: var(--gray);
+  margin-bottom: 2px;
+}
+
+.conflict-field-value {
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.conflict-merge {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.conflict-input,
+.conflict-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  background: #FFFFFF;
+}
+
+.conflict-textarea {
+  resize: vertical;
+  min-height: 84px;
+}
+
+.conflict-merge-row {
+  display: flex;
+  gap: 10px;
+}
+
+.conflict-merge-col {
+  flex: 1;
+  min-width: 0;
 }
 
 .copy-calendar {

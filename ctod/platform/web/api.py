@@ -23,6 +23,7 @@ from ctod.common.sync_merge import (
     image_kind,
     merge_rows_report,
     referenced_images,
+    row_hash,
 )
 
 from . import amap_client
@@ -314,7 +315,7 @@ class WebApp:
             if method == "PUT":
                 return self._save_todo(req, ctx, todo_id)
             if method == "DELETE":
-                return self._delete_todo(ctx, todo_id)
+                return self._delete_todo(req, ctx, todo_id)
             raise ApiError(405, "method_not_allowed")
         match = re.fullmatch(r"/api/v1/todos/(\d+)/(done|copy)", path)
         if match:
@@ -672,8 +673,32 @@ class WebApp:
                 pasted.append(path)
         return paths, pasted
 
+    @staticmethod
+    def _conflict_for(req: Request, ctx: UserContext, todo_id: int) -> Optional[Response]:
+        """Optimistic conflict check for an existing event when the client sends X-Base-Hash."""
+        base_hash = req.header("X-Base-Hash")
+        if not base_hash:
+            return None
+        row = next((item for item in ctx.repo.export_rows()
+                    if int(item["id"]) == int(todo_id)), None)
+        active = row is not None and not row.get("deleted_at")
+        current_hash = row_hash(row) if active else ""
+        if current_hash == base_hash:
+            return None
+        server = todo_dto(ctx, ctx.repo.get(todo_id)) if active else None
+        return json_response({
+            "error": "conflict",
+            "detail": "The event was changed on the server",
+            "server": server,
+            "serverHash": current_hash,
+        }, status=409)
+
     def _save_todo(self, req: Request, ctx: UserContext, todo_id: int) -> Response:
         data = self._json_body(req)
+        if todo_id >= 0:
+            conflict = self._conflict_for(req, ctx, todo_id)
+            if conflict is not None:
+                return conflict
         try:
             image_paths, pasted = self._resolve_images(ctx, data.get("images"))
             notes_format = data.get("notesFormat")
@@ -718,6 +743,9 @@ class WebApp:
 
     def _set_done(self, req: Request, ctx: UserContext, todo_id: int) -> Response:
         data = self._json_body(req)
+        conflict = self._conflict_for(req, ctx, todo_id)
+        if conflict is not None:
+            return conflict
         if not ctx.model.setDone(todo_id, bool(data.get("done"))):
             raise ApiError(400, "cannot_change", "the todo cannot be changed")
         ctx.touch()
@@ -757,7 +785,10 @@ class WebApp:
             payload["todo"] = todo_dto(ctx, copy_todo)
         return json_response(payload)
 
-    def _delete_todo(self, ctx: UserContext, todo_id: int) -> Response:
+    def _delete_todo(self, req: Request, ctx: UserContext, todo_id: int) -> Response:
+        conflict = self._conflict_for(req, ctx, todo_id)
+        if conflict is not None:
+            return conflict
         if not ctx.model.remove(todo_id):
             raise ApiError(404, "not_found")
         ctx.touch()

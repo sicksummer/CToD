@@ -413,6 +413,19 @@ export class MainView {
     });
 
     const children = [];
+    if (todo.conflict) {
+      const conflictButton = h("button", {
+        type: "button",
+        class: "row-conflict",
+        title: t("Resolve conflict"),
+        "aria-label": t("Resolve conflict"),
+      }, h("span", { class: "conflict-badge", text: "!" }));
+      conflictButton.addEventListener("click", event => {
+        event.stopPropagation();
+        if (this.callbacks.onOpenConflict) this.callbacks.onOpenConflict(todo.id);
+      });
+      children.push(conflictButton);
+    }
     children.push(this._buildDoneButton(todo, locked, hideWhenDone));
 
     const main = h("div", { class: "row-main" });

@@ -1,9 +1,10 @@
 export class ApiError extends Error {
-  constructor(status, code, detail) {
+  constructor(status, code, detail, data = null) {
     super(detail || code);
     this.status = status;
     this.code = code;
     this.detail = detail || code;
+    this.data = data;
   }
 }
 
@@ -62,13 +63,15 @@ async function request(method, path, { body, headers = {}, raw = null, auth = tr
     }
   }
   if (!response.ok) {
-    if (tracked && saveActivityHandler) saveActivityHandler("error");
+    if (tracked && saveActivityHandler) {
+      saveActivityHandler(data && data.error === "conflict" ? "conflict" : "error");
+    }
     if (response.status === 401 && auth && unauthorizedHandler) {
       unauthorizedHandler();
     }
     const code = data && data.error ? data.error : "http_" + response.status;
     const detail = data && data.detail ? data.detail : response.statusText;
-    throw new ApiError(response.status, code, detail);
+    throw new ApiError(response.status, code, detail, data);
   }
   if (tracked && saveActivityHandler) saveActivityHandler("success");
   return data;
@@ -78,20 +81,20 @@ export function apiGet(path) {
   return request("GET", path);
 }
 
-export function apiPost(path, body) {
-  return request("POST", path, { body });
+export function apiPost(path, body, headers = {}) {
+  return request("POST", path, { body, headers });
 }
 
-export function apiPut(path, body) {
-  return request("PUT", path, { body });
+export function apiPut(path, body, headers = {}) {
+  return request("PUT", path, { body, headers });
 }
 
-export function apiPatch(path, body) {
-  return request("PATCH", path, { body });
+export function apiPatch(path, body, headers = {}) {
+  return request("PATCH", path, { body, headers });
 }
 
-export function apiDelete(path) {
-  return request("DELETE", path);
+export function apiDelete(path, headers = {}) {
+  return request("DELETE", path, { headers });
 }
 
 export function uploadImage(blob, type) {

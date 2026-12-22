@@ -6,6 +6,7 @@ import { handleEsc, clearEscStack, showToast } from "./dialog.js";
 import { MainView } from "./main-view.js";
 import { openDetailView } from "./detail-view.js";
 import { openTrashView } from "./trash-view.js";
+import { openConflictView } from "./conflict-view.js";
 
 const appRoot = document.getElementById("app");
 
@@ -134,6 +135,9 @@ async function enterApp() {
     onOpenTrash: () => {
       if (!trashView()) activeTrash = openTrashView();
     },
+    onOpenConflict: todoId => {
+      if (store.findConflict(todoId)) openConflictView(todoId);
+    },
     onLogout: () => doLogout(),
   });
   mainView.render();
@@ -141,8 +145,14 @@ async function enterApp() {
     appStarted = true;
     store.subscribe(detail => {
       if (!mainView) return;
-      if (detail && detail.kind === "saveStatus") mainView.renderSaveStatus();
-      else mainView.render();
+      if (detail && detail.kind === "saveStatus") {
+        mainView.renderSaveStatus();
+      } else {
+        mainView.render();
+        if (detail && detail.kind === "conflict" && detail.autoOpen) {
+          openConflictView(detail.todoId);
+        }
+      }
     });
   }
 }

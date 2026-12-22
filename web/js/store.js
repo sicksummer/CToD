@@ -32,6 +32,8 @@ export class Store {
     this._pendingSaves = 0;
     this._saveStatusTimer = null;
     this._syncedOrder = null;
+    this.conflicts = [];
+    this._rowHashes = {};
     // Whether each row shows its notes is kept in this browser only (see setExpanded); it is not
     // saved on the server and not synced between devices.
     this._expanded = {};
@@ -93,11 +95,16 @@ export class Store {
   // tracked like the normal auto-saves so the status beside Sync reflects it while possible.
   saveTodoOnPageHide(todoId, payload) {
     const url = todoId >= 0 ? `/api/v1/todos/${todoId}` : "/api/v1/todos";
+    const existing = todoId >= 0 ? this.findTodo(todoId) : null;
     this._onSaveActivity("start");
     try {
       fetch(url, {
         method: todoId >= 0 ? "PUT" : "POST",
-        headers: { "Content-Type": "application/json", "X-Requested-With": "CToD" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "CToD",
+          ...this._baseHeaders(existing),
+        },
         body: JSON.stringify(payload),
         credentials: "same-origin",
         keepalive: true,
@@ -179,9 +186,21 @@ export class Store {
       calendarShown: settings.calendarShown !== false,
       showCompleted: settings.showCompleted !== false,
     };
+    this._rowHashes = {};
+    this._rememberHashes(data.todos || []);
+    this._rememberHashes(data.trash || []);
+    this.conflicts = this._loadStoredConflicts();
+    for (const conflict of this.conflicts) {
+      const server = (data.todos || []).find(todo =>
+        this._expandedKey(todo) === conflict.uuid) || null;
+      conflict.server = server;
+      conflict.serverHash = server && server.hash ? server.hash : "";
+    }
+    if (this.conflicts.length) this._persistConflicts();
+    this._applyConflictsToState();
     this._applyExpanded();
-    this.hasLocalChanges = false;
-    this._syncedOrder = (this.state.todos || []).map(todo => todo.id);
+    this.hasLocalChanges = this.conflicts.length > 0;
+    this._syncedOrder = (data.todos || []).map(todo => todo.id);
     this.clockBase = null;
     this.syncClock(data.serverNow, data.today);
   }
@@ -204,6 +223,8 @@ export class Store {
     this.state = null;
     this.clockBase = null;
     this._syncedOrder = null;
+    this.conflicts = [];
+    this._rowHashes = {};
     this._resetSaveStatus();
   }
 
@@ -264,8 +285,20 @@ export class Store {
         apiGet("/api/v1/patterns"),
       ]);
       if (!this.state) return;
-      this.state.todos = todosData.todos || [];
+      const fetchedTodos = todosData.todos || [];
+      this.state.todos = fetchedTodos;
       this.state.revision = todosData.revision;
+      this._rowHashes = {};
+      this._rememberHashes(fetchedTodos);
+      this._rememberHashes(trashData.trash || []);
+      for (const conflict of this.conflicts) {
+        const server = fetchedTodos.find(todo =>
+          this._expandedKey(todo) === conflict.uuid) || null;
+        conflict.server = server;
+        conflict.serverHash = server && server.hash ? server.hash : "";
+      }
+      if (this.conflicts.length) this._persistConflicts();
+      this._applyConflictsToState();
       this._applyExpanded();
       this.state.trash = trashData.trash || [];
       if (patternsData && Array.isArray(patternsData.patterns)) {
@@ -275,8 +308,8 @@ export class Store {
       if (todosData.today) this.state.today = todosData.today;
       this.syncClock(todosData.serverNow, todosData.today);
       this.lastSyncResult = this._syncSummary(oldTodos, this.state.todos, syncedOrder);
-      this._syncedOrder = this.state.todos.map(todo => todo.id);
-      this.hasLocalChanges = false;
+      this._syncedOrder = fetchedTodos.map(todo => todo.id);
+      this.hasLocalChanges = this.conflicts.length > 0;
       this.emit({ kind: "refresh" });
     })().finally(() => { this.refreshing = null; });
     return this.refreshing;
@@ -345,18 +378,319 @@ export class Store {
     this.emit({ kind: "todos" });
   }
 
+  _rememberHashes(todos) {
+    for (const todo of todos || []) {
+      if (todo && typeof todo.hash === "string" && todo.hash) {
+        this._rowHashes[this._expandedKey(todo)] = todo.hash;
+      }
+    }
+  }
+
+  _baseHeaders(todo) {
+    if (!todo) return {};
+    const hash = this._rowHashes[this._expandedKey(todo)];
+    return hash ? { "X-Base-Hash": hash } : {};
+  }
+
+  _conflictStorageKey() {
+    const user = this.state && this.state.user;
+    const name = user && typeof user === "object"
+      ? (user.username || user.id || "")
+      : (user || "");
+    return "ctod.conflicts." + String(name || "default");
+  }
+
+  _loadStoredConflicts() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(this._conflictStorageKey()) || "[]");
+      if (!Array.isArray(saved)) return [];
+      return saved
+        .filter(item => item && typeof item === "object" && item.uuid)
+        .map(item => ({
+          uuid: String(item.uuid),
+          id: Number(item.id) || -1,
+          action: item.action || "save",
+          local: item.local || null,
+          server: item.server || null,
+          serverHash: String(item.serverHash || ""),
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  _persistConflicts() {
+    try {
+      localStorage.setItem(this._conflictStorageKey(), JSON.stringify(this.conflicts));
+    } catch {
+      // Storage unavailable: conflicts stay in memory for this page.
+    }
+  }
+
+  findConflict(todoId) {
+    const todo = this.findTodo(todoId);
+    const uuid = todo ? this._expandedKey(todo) : "";
+    return this.conflicts.find(item => item.uuid === uuid || item.id === todoId) || null;
+  }
+
+  _localRowAfterSave(existing, payload) {
+    const row = { ...(existing || {}) };
+    const fields = ["title", "notes", "notesFormat", "dueDate", "dueTime", "urgent",
+      "repeat", "repeatUnit", "repeatEvery", "location", "images", "achievable"];
+    for (const field of fields) {
+      if (payload && payload[field] !== undefined) {
+        row[field] = field === "images" ? [...(payload[field] || [])] : payload[field];
+      }
+    }
+    row.plain = row.achievable === false;
+    row.hasNotes = Boolean(row.notes);
+    row.hasModified = true;
+    if (payload && payload.repeatStart !== undefined
+        && (row.repeatUnit === "minute" || row.repeatUnit === "hour") && payload.repeatStart) {
+      row.repeatAt = payload.repeatStart;
+    }
+    return row;
+  }
+
+  _applyConflictRow(conflict) {
+    const list = this.state.todos || (this.state.todos = []);
+    const index = list.findIndex(todo =>
+      this._expandedKey(todo) === conflict.uuid || (conflict.id >= 0 && todo.id === conflict.id));
+    if (conflict.local) {
+      const local = { ...conflict.local, conflict: true };
+      if (index >= 0) list[index] = local;
+      else list.push(local);
+      this._applyExpandedTodo(local);
+    } else if (conflict.server) {
+      const serverRow = { ...conflict.server, conflict: true };
+      if (index >= 0) list[index] = serverRow;
+      else list.push(serverRow);
+      this._applyExpandedTodo(serverRow);
+    } else if (index >= 0) {
+      list.splice(index, 1);
+    }
+    this._sortTodos();
+  }
+
+  _applyConflictsToState() {
+    for (const todo of this.state.todos || []) todo.conflict = false;
+    for (const conflict of this.conflicts) this._applyConflictRow(conflict);
+  }
+
+  _registerConflict({ uuid, id, action, local, server, serverHash, autoOpen = false }) {
+    const next = {
+      uuid: String(uuid),
+      id: Number(id),
+      action: action || "save",
+      local: local ? { ...local } : null,
+      server: server ? { ...server } : null,
+      serverHash: String(serverHash || ""),
+    };
+    const existing = this.conflicts.find(item => item.uuid === next.uuid);
+    if (existing) Object.assign(existing, next);
+    else this.conflicts.push(next);
+    const conflict = existing || next;
+    if (conflict.server && conflict.server.hash) {
+      this._rowHashes[conflict.uuid] = conflict.server.hash;
+    } else if (conflict.serverHash) {
+      this._rowHashes[conflict.uuid] = conflict.serverHash;
+    }
+    this._applyConflictRow(conflict);
+    this._persistConflicts();
+    this.hasLocalChanges = true;
+    this.emit({ kind: "conflict", autoOpen: Boolean(autoOpen), todoId: conflict.id });
+  }
+
+  _updateConflictLocal(conflict, local, action) {
+    if (action) conflict.action = action;
+    conflict.local = local ? { ...local } : null;
+    this._applyConflictRow(conflict);
+    this._persistConflicts();
+    this.hasLocalChanges = true;
+    this.emit({ kind: "conflict", autoOpen: false, todoId: conflict.id });
+  }
+
+  _removeConflict(uuid) {
+    const index = this.conflicts.findIndex(item => item.uuid === uuid);
+    if (index < 0) return;
+    this.conflicts.splice(index, 1);
+    this._persistConflicts();
+    const row = (this.state.todos || []).find(todo => this._expandedKey(todo) === uuid);
+    if (row) row.conflict = false;
+    this.hasLocalChanges = this.conflicts.length > 0;
+  }
+
+  _todoSavePayload(row) {
+    const isShort = row.repeatUnit === "minute" || row.repeatUnit === "hour";
+    return {
+      title: row.title || "",
+      notes: row.notes || "",
+      notesFormat: row.notesFormat || "",
+      dueDate: row.dueDate || "",
+      dueTime: row.dueTime || "",
+      urgent: Boolean(row.urgent),
+      repeat: Boolean(row.repeat),
+      repeatUnit: row.repeatUnit || "day",
+      repeatEvery: Number(row.repeatEvery) || 1,
+      repeatStart: row.repeat && isShort ? (row.repeatAt || "") : "",
+      location: row.location || "",
+      images: [...(row.images || [])],
+      achievable: row.achievable !== false,
+    };
+  }
+
+  async resolveConflict(uuid, resolution = {}) {
+    const conflict = this.conflicts.find(item => item.uuid === uuid);
+    if (!conflict) return false;
+    const source = resolution.source || "";
+    if (source === "server") {
+      if (conflict.server) {
+        this._rowHashes[uuid] = conflict.serverHash || conflict.server.hash || "";
+        this._upsertTodo({ ...conflict.server, conflict: false });
+      } else {
+        this.state.todos = (this.state.todos || [])
+          .filter(todo => this._expandedKey(todo) !== uuid);
+      }
+      this._removeConflict(uuid);
+      this.emit({ kind: "todos" });
+      return true;
+    }
+    const headers = conflict.serverHash ? { "X-Base-Hash": conflict.serverHash } : {};
+    try {
+      if (resolution.delete) {
+        if (conflict.server) {
+          await apiDelete(`/api/v1/todos/${conflict.id}`, headers);
+        }
+        this.state.todos = (this.state.todos || [])
+          .filter(todo => this._expandedKey(todo) !== uuid);
+        this._removeConflict(uuid);
+        this.emit({ kind: "todos" });
+        return true;
+      }
+      if (conflict.action === "done" && (source === "local" || source === "merged")) {
+        const local = conflict.local || conflict.server;
+        const data = await apiPost(`/api/v1/todos/${conflict.id}/done`,
+          { done: Boolean(local && local.done) }, headers);
+        if (data && data.todo) {
+          this._rememberHashes([data.todo]);
+          this._upsertTodo({ ...data.todo, conflict: false });
+        }
+        this._removeConflict(uuid);
+        this.emit({ kind: "todos" });
+        return true;
+      }
+      const base = source === "merged"
+        ? { ...(conflict.local || conflict.server || {}) }
+        : { ...(conflict.local || {}) };
+      if (!base || base.id === undefined) return false;
+      if (source === "merged") {
+        base.title = String(resolution.title || "");
+        base.notes = String(resolution.notes || "");
+        base.hasNotes = Boolean(base.notes);
+        if (resolution.dueDate !== undefined) base.dueDate = String(resolution.dueDate || "");
+        if (resolution.dueTime !== undefined) base.dueTime = String(resolution.dueTime || "");
+      }
+      let data;
+      if (!conflict.server) {
+        data = await apiPost("/api/v1/todos", this._todoSavePayload({ ...base, id: -1 }));
+      } else {
+        data = await apiPut(`/api/v1/todos/${conflict.id}`,
+          this._todoSavePayload(base), headers);
+      }
+      if (data && data.todo) {
+        this.state.todos = (this.state.todos || []).filter(todo =>
+          this._expandedKey(todo) !== uuid && todo.id !== data.todo.id);
+        this._rememberHashes([data.todo]);
+        this._upsertTodo({ ...data.todo, conflict: false });
+      }
+      this._removeConflict(uuid);
+      this.emit({ kind: "todos" });
+      return true;
+    } catch (err) {
+      if (err && err.status === 409 && err.code === "conflict" && err.data) {
+        conflict.server = err.data.server || null;
+        conflict.serverHash = String(err.data.serverHash || "");
+        if (conflict.server && conflict.server.hash) {
+          this._rowHashes[uuid] = conflict.server.hash;
+        }
+        this._persistConflicts();
+        this.emit({ kind: "conflict", autoOpen: false, todoId: conflict.id });
+      }
+      throw err;
+    }
+  }
+
   async saveTodo(todoId, payload) {
-    const data = todoId >= 0
-      ? await apiPut(`/api/v1/todos/${todoId}`, payload)
-      : await apiPost("/api/v1/todos", payload);
-    if (data && data.todo) this._upsertTodo(data.todo);
+    const existing = todoId >= 0 ? this.findTodo(todoId) : null;
+    if (existing) {
+      const conflict = this.findConflict(todoId);
+      if (conflict) {
+        this._updateConflictLocal(conflict, this._localRowAfterSave(existing, payload), "save");
+        return todoId;
+      }
+    }
+    let data;
+    try {
+      data = todoId >= 0
+        ? await apiPut(`/api/v1/todos/${todoId}`, payload, this._baseHeaders(existing))
+        : await apiPost("/api/v1/todos", payload);
+    } catch (err) {
+      if (todoId >= 0 && err && err.status === 409 && err.code === "conflict" && existing) {
+        const local = this._localRowAfterSave(existing, payload);
+        this._registerConflict({
+          uuid: existing.uuid || String(existing.id),
+          id: todoId,
+          action: "save",
+          local,
+          server: err.data && err.data.server ? err.data.server : null,
+          serverHash: err.data && err.data.serverHash ? err.data.serverHash : "",
+          autoOpen: true,
+        });
+        return todoId;
+      }
+      throw err;
+    }
+    if (data && data.todo) {
+      this._rememberHashes([data.todo]);
+      this._upsertTodo(data.todo);
+    }
     this._commitTodos(data);
     return data.id;
   }
 
   async setDone(todoId, done) {
-    const data = await apiPost(`/api/v1/todos/${todoId}/done`, { done });
-    if (data && data.todo) this._upsertTodo(data.todo);
+    const existing = this.findTodo(todoId);
+    if (existing) {
+      const conflict = this.findConflict(todoId);
+      if (conflict) {
+        this._updateConflictLocal(conflict, {
+          ...existing, done: Boolean(done), hasModified: true,
+        }, "done");
+        return;
+      }
+    }
+    let data;
+    try {
+      data = await apiPost(`/api/v1/todos/${todoId}/done`, { done }, this._baseHeaders(existing));
+    } catch (err) {
+      if (err && err.status === 409 && err.code === "conflict" && existing) {
+        this._registerConflict({
+          uuid: existing.uuid || String(existing.id),
+          id: todoId,
+          action: "done",
+          local: { ...existing, done: Boolean(done), hasModified: true },
+          server: err.data && err.data.server ? err.data.server : null,
+          serverHash: err.data && err.data.serverHash ? err.data.serverHash : "",
+          autoOpen: true,
+        });
+        return;
+      }
+      throw err;
+    }
+    if (data && data.todo) {
+      this._rememberHashes([data.todo]);
+      this._upsertTodo(data.todo);
+    }
     this._commitTodos(data);
   }
 
@@ -422,15 +756,52 @@ export class Store {
 
   async copyTodo(todoId, day) {
     const data = await apiPost(`/api/v1/todos/${todoId}/copy`, { day });
-    if (data && data.todo) this._upsertTodo(data.todo);
+    if (data && data.todo) {
+      this._rememberHashes([data.todo]);
+      this._upsertTodo(data.todo);
+    }
     this._commitTodos(data);
     return data.id;
   }
 
   async deleteTodo(todoId) {
-    const data = await apiDelete(`/api/v1/todos/${todoId}`);
+    const existing = this.findTodo(todoId);
+    if (existing) {
+      const conflict = this.findConflict(todoId);
+      if (conflict) {
+        this._updateConflictLocal(conflict, null, "delete");
+        return;
+      }
+    }
+    let data;
+    try {
+      data = await apiDelete(`/api/v1/todos/${todoId}`, this._baseHeaders(existing));
+    } catch (err) {
+      if (err && err.status === 409 && err.code === "conflict") {
+        const server = err.data && err.data.server ? err.data.server : null;
+        const serverHash = err.data && err.data.serverHash ? err.data.serverHash : "";
+        if (!server && !serverHash) {
+          // Already deleted on the server: the local delete matches it.
+          this.state.todos = (this.state.todos || []).filter(todo => todo.id !== todoId);
+          this._commitTodos({ revision: this.state.revision });
+          return;
+        }
+        this._registerConflict({
+          uuid: (existing && existing.uuid) || (server && server.uuid) || String(todoId),
+          id: todoId,
+          action: "delete",
+          local: null,
+          server: server || existing || null,
+          serverHash,
+          autoOpen: true,
+        });
+        return;
+      }
+      throw err;
+    }
     this.state.todos = (this.state.todos || []).filter(todo => todo.id !== todoId);
     if (data && data.todo) {
+      this._rememberHashes([data.todo]);
       const trash = (this.state.trash || []).filter(todo => todo.id !== todoId);
       trash.unshift(data.todo);
       this.state.trash = trash;
@@ -441,7 +812,10 @@ export class Store {
   async restoreTodo(todoId, toToday) {
     const data = await apiPost(`/api/v1/trash/${todoId}/restore`, { toToday });
     this.state.trash = (this.state.trash || []).filter(todo => todo.id !== todoId);
-    if (data && data.todo) this._upsertTodo(data.todo);
+    if (data && data.todo) {
+      this._rememberHashes([data.todo]);
+      this._upsertTodo(data.todo);
+    }
     this._commitTodos(data);
   }
 
