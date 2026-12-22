@@ -49,7 +49,10 @@
     "%1 deleted on server and synced to local": "%1 deleted on server and synced to local",
     "%1 conflict(s)": "%1 conflict(s)",
     "Up to date": "Up to date",
-    "Order changed": "Order changed"
+    "Order changed": "Order changed",
+    "Saving…": "Saving…",
+    "Saved": "Saved",
+    "Save failed": "Save failed"
   },
   "zh_CN": {
     "Sign in with the account created by the administrator": "使用管理员创建的账号登录",
@@ -101,6 +104,9 @@
     "%1 deleted on server and synced to local": "%1 个服务器删除的事件已同步到本地",
     "%1 conflict(s)": "%1 个冲突",
     "Up to date": "已是最新",
-    "Order changed": "顺序已更改"
+    "Order changed": "顺序已更改",
+    "Saving…": "正在保存…",
+    "Saved": "已保存",
+    "Save failed": "保存失败"
   }
 }

@@ -947,16 +947,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
     syncNotes();
     const v = validation();
     if (!dirty() || !v.canSave) return;
-    const url = state.todoId >= 0 ? `/api/v1/todos/${state.todoId}` : "/api/v1/todos";
-    try {
-      fetch(url, {
-        method: state.todoId >= 0 ? "PUT" : "POST",
-        headers: { "Content-Type": "application/json", "X-Requested-With": "CToD" },
-        body: JSON.stringify(currentData()),
-        credentials: "same-origin",
-        keepalive: true,
-      }).catch(() => {});
-    } catch { /* ignore */ }
+    store.saveTodoOnPageHide(state.todoId, currentData());
   };
 
   const escHandler = () => cancel();

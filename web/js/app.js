@@ -139,9 +139,10 @@ async function enterApp() {
   mainView.render();
   if (!appStarted) {
     appStarted = true;
-    store.subscribe(() => {
+    store.subscribe(detail => {
       if (!mainView) return;
-      mainView.render();
+      if (detail && detail.kind === "saveStatus") mainView.renderSaveStatus();
+      else mainView.render();
     });
   }
 }

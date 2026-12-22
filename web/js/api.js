@@ -9,6 +9,7 @@ export class ApiError extends Error {
 
 let unauthorizedHandler = null;
 let connectionHandler = null;
+let saveActivityHandler = null;
 
 export function setUnauthorizedHandler(fn) {
   unauthorizedHandler = fn;
@@ -18,6 +19,15 @@ export function setConnectionHandler(fn) {
   connectionHandler = fn;
 }
 
+export function setSaveActivityHandler(fn) {
+  saveActivityHandler = fn;
+}
+
+function tracksAutoSave(method, path) {
+  return method !== "GET" && path.startsWith("/api/v1/")
+    && !path.startsWith("/api/v1/auth/");
+}
+
 async function request(method, path, { body, headers = {}, raw = null, auth = true } = {}) {
   const finalHeaders = { "X-Requested-With": "CToD", ...headers };
   let payload = raw;
@@ -25,6 +35,8 @@ async function request(method, path, { body, headers = {}, raw = null, auth = tr
     finalHeaders["Content-Type"] = "application/json";
     payload = JSON.stringify(body);
   }
+  const tracked = tracksAutoSave(method, path);
+  if (tracked && saveActivityHandler) saveActivityHandler("start");
   let response;
   try {
     response = await fetch(path, {
@@ -36,6 +48,7 @@ async function request(method, path, { body, headers = {}, raw = null, auth = tr
     });
   } catch (err) {
     if (connectionHandler) connectionHandler(false);
+    if (tracked && saveActivityHandler) saveActivityHandler("error");
     throw new ApiError(0, "network_error", err && err.message ? err.message : "network error");
   }
   if (connectionHandler) connectionHandler(true);
@@ -49,6 +62,7 @@ async function request(method, path, { body, headers = {}, raw = null, auth = tr
     }
   }
   if (!response.ok) {
+    if (tracked && saveActivityHandler) saveActivityHandler("error");
     if (response.status === 401 && auth && unauthorizedHandler) {
       unauthorizedHandler();
     }
@@ -56,6 +70,7 @@ async function request(method, path, { body, headers = {}, raw = null, auth = tr
     const detail = data && data.detail ? data.detail : response.statusText;
     throw new ApiError(response.status, code, detail);
   }
+  if (tracked && saveActivityHandler) saveActivityHandler("success");
   return data;
 }
 

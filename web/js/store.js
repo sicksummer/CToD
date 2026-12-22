@@ -1,6 +1,6 @@
 import {
   apiGet, apiPost, apiPut, apiPatch, apiDelete, apiLogin, apiLogout, uploadImage,
-  setConnectionHandler,
+  setConnectionHandler, setSaveActivityHandler,
 } from "./api.js";
 
 const SERVER_TIME_FORMAT = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)$/;
@@ -28,6 +28,9 @@ export class Store {
     this._manualSyncing = false;
     this.lastSyncResult = null;
     this.hasLocalChanges = false;
+    this.saveStatus = "idle";
+    this._pendingSaves = 0;
+    this._saveStatusTimer = null;
     this._syncedOrder = null;
     // Whether each row shows its notes is kept in this browser only (see setExpanded); it is not
     // saved on the server and not synced between devices.
@@ -35,6 +38,77 @@ export class Store {
     this._loadExpanded();
     this.listening = false;
     setConnectionHandler(connected => this._setConnection(connected ? "connected" : "disconnected"));
+    setSaveActivityHandler(event => this._onSaveActivity(event));
+  }
+
+  _clearSaveStatusTimer() {
+    if (this._saveStatusTimer) {
+      clearTimeout(this._saveStatusTimer);
+      this._saveStatusTimer = null;
+    }
+  }
+
+  _setSaveStatus(status) {
+    if (this.saveStatus === status) return;
+    this.saveStatus = status;
+    this.emit({ kind: "saveStatus" });
+  }
+
+  _onSaveActivity(event) {
+    if (event === "start") {
+      this._pendingSaves += 1;
+      this._clearSaveStatusTimer();
+      this._setSaveStatus("saving");
+      return;
+    }
+    this._pendingSaves = Math.max(0, this._pendingSaves - 1);
+    if (event === "error") {
+      this._clearSaveStatusTimer();
+      this._setSaveStatus("error");
+      this._saveStatusTimer = setTimeout(() => {
+        this._saveStatusTimer = null;
+        if (this._pendingSaves === 0 && this.saveStatus === "error") this._setSaveStatus("idle");
+      }, 4000);
+      return;
+    }
+    if (this._pendingSaves > 0) {
+      this._setSaveStatus("saving");
+      return;
+    }
+    this._clearSaveStatusTimer();
+    this._setSaveStatus("saved");
+    this._saveStatusTimer = setTimeout(() => {
+      this._saveStatusTimer = null;
+      if (this._pendingSaves === 0 && this.saveStatus === "saved") this._setSaveStatus("idle");
+    }, 2500);
+  }
+
+  _resetSaveStatus() {
+    this._clearSaveStatusTimer();
+    this._pendingSaves = 0;
+    this.saveStatus = "idle";
+  }
+
+  // Saves the detail page's pending edit while the page is being unloaded (keepalive fetch);
+  // tracked like the normal auto-saves so the status beside Sync reflects it while possible.
+  saveTodoOnPageHide(todoId, payload) {
+    const url = todoId >= 0 ? `/api/v1/todos/${todoId}` : "/api/v1/todos";
+    this._onSaveActivity("start");
+    try {
+      fetch(url, {
+        method: todoId >= 0 ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "CToD" },
+        body: JSON.stringify(payload),
+        credentials: "same-origin",
+        keepalive: true,
+      }).then(response => {
+        this._onSaveActivity(response.ok ? "success" : "error");
+      }, () => {
+        this._onSaveActivity("error");
+      });
+    } catch {
+      this._onSaveActivity("error");
+    }
   }
 
   _setConnection(status) {
@@ -130,6 +204,7 @@ export class Store {
     this.state = null;
     this.clockBase = null;
     this._syncedOrder = null;
+    this._resetSaveStatus();
   }
 
   _syncTodoSignature(todo) {

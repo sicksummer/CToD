@@ -75,13 +75,15 @@ export class MainView {
       iconEl("sync", 14, "#007AFF"),
       h("span", { class: "day-status-text" }));
     this.topbarStatus.addEventListener("click", () => this.refreshFromServer());
+    this.saveStatus = h("div", { class: "save-status", "aria-live": "polite" });
+    this.saveStatus.hidden = true;
     this.syncResult = h("div", { class: "sync-result", "aria-live": "polite" });
     this.syncResult.hidden = true;
     this.backButton = h("button", { type: "button", class: "round-icon-button", text: "✕", "aria-label": "Back" });
     this.topbarTitle = h("div", { class: "topbar-title" });
     this.moreButton = h("button", { type: "button", class: "more-button", text: "•••" });
     const topbar = h("header", { class: "topbar" },
-      this.topbarStatus, this.syncResult, this.backButton, this.topbarTitle, this.moreButton);
+      this.topbarStatus, this.saveStatus, this.syncResult, this.backButton, this.topbarTitle, this.moreButton);
     this.backButton.addEventListener("click", () => this.goBack());
     this.moreButton.addEventListener("click", () => this.openMainMenu());
 
@@ -861,6 +863,32 @@ export class MainView {
     this._syncResultTimer = setTimeout(() => { this._hideSyncResult(); }, 5000);
   }
 
+  renderSaveStatus() {
+    if (!this.saveStatus) return;
+    clear(this.saveStatus);
+    const status = store.saveStatus || "idle";
+    if (status === "idle") {
+      this.saveStatus.hidden = true;
+      return;
+    }
+    const info = {
+      saving: { key: "saving", icon: "sync", color: "#007AFF", text: t("Saving…") },
+      saved: { key: "saved", icon: "check", color: "#248A3D", text: t("Saved") },
+      error: { key: "saveError", icon: "warning", color: "#FF3B30", text: t("Save failed") },
+    }[status];
+    if (!info) {
+      this.saveStatus.hidden = true;
+      return;
+    }
+    const icon = iconEl(info.icon, 12, info.color);
+    if (status === "saving") icon.classList.add("save-spin");
+    this.saveStatus.appendChild(h("span", {
+      class: "save-status-item " + status, title: info.text, "aria-label": info.text,
+      dataset: { key: info.key },
+    }, icon, h("span", { class: "save-status-text", text: info.text })));
+    this.saveStatus.hidden = false;
+  }
+
   async refreshFromServer() {
     if (!store.state || this._refreshingFromServer) return;
     this._refreshingFromServer = true;
@@ -881,6 +909,7 @@ export class MainView {
 
   render() {
     if (!store.state) return;
+    this.renderSaveStatus();
     if (this._drag) return;
     const state = store.state;
     this.backButton.style.display = "none";

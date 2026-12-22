@@ -189,8 +189,50 @@ input, textarea {
   white-space: nowrap;
 }
 
-.sync-result[hidden] {
+.sync-result[hidden],
+.save-status[hidden] {
   display: none;
+}
+
+.save-status {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.save-status-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--text);
+}
+
+.save-status-item.saving {
+  color: #007AFF;
+}
+
+.save-status-item.saved {
+  color: #248A3D;
+}
+
+.save-status-item.error {
+  color: #FF3B30;
+}
+
+.save-status-item svg {
+  flex: 0 0 auto;
+}
+
+.save-status-item.saving svg {
+  animation: spin 0.9s linear infinite;
+}
+
+.save-status-text {
+  white-space: nowrap;
 }
 
 .sync-result-item {
