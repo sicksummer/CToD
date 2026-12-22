@@ -48,14 +48,11 @@ ApplicationWindow {
         stack.push(detailComponent, { todoId: todoId, defaultDate: defaultDate || "" })
     }
 
-    // The red exclamation icon on a conflicted event: open the compare/merge view for it.
-    function openConflict(todoId) {
-        if (!root.syncService)
+    // Open the compare/merge view for a conflict uuid (red ! icon or right after a manual sync).
+    function openConflictUuid(uuid) {
+        if (!root.syncService || !uuid)
             return
-        const item = root.todoModel.get(todoId)
-        const uuid = item && item.uuid ? String(item.uuid) : ""
-        if (!uuid)
-            return
+        uuid = String(uuid)
         if (typeof root.syncService.prepareConflict === "function")
             root.syncService.prepareConflict(uuid)
         const list = root.syncService.conflicts || []
@@ -69,7 +66,18 @@ ApplicationWindow {
         if (!found)
             return
         conflictDialog.targetUuid = uuid
-        conflictDialog.open()
+        if (conflictDialog.opened)
+            conflictDialog.prepare()
+        else
+            conflictDialog.open()
+    }
+
+    // The red exclamation icon on a conflicted event: open the compare/merge view for it.
+    function openConflict(todoId) {
+        const item = root.todoModel.get(todoId)
+        const uuid = item && item.uuid ? String(item.uuid) : ""
+        if (uuid)
+            root.openConflictUuid(uuid)
     }
 
     function showFromTray() {
@@ -553,36 +561,10 @@ ApplicationWindow {
         target: root.syncService
         ignoreUnknownSignals: true
         function onConflictsChanged() { Qt.callLater(conflictDialog.refreshState) }
-        function onConflictsDetected(count) { syncConflictNoticeDialog.open() }
-    }
-
-    // First prompt when a manual sync finds conflicts; the red ! icons mark the events.
-    Dialog {
-        id: syncConflictNoticeDialog
-        objectName: "syncConflictNoticeDialog"
-        anchors.centerIn: parent
-        width: Math.max(240, Math.min(root.width - 32, 360))
-        modal: true
-        title: qsTr("Sync conflict")
-
-        ColumnLayout {
-            anchors.fill: parent
-
-            Label {
-                objectName: "syncConflictNoticeText"
-                text: qsTr("Conflicts found. Click the red ! icon on an event to resolve.")
-                wrapMode: Text.Wrap
-                Layout.fillWidth: true
-            }
-        }
-
-        footer: DialogButtonBox {
-            Button {
-                objectName: "syncConflictNoticeOkButton"
-                text: qsTr("OK")
-                flat: true
-                onClicked: syncConflictNoticeDialog.close()
-            }
+        function onConflictsDetected(count) {
+            const list = root.syncService && root.syncService.conflicts ? root.syncService.conflicts : []
+            if (list.length > 0)
+                root.openConflictUuid(String(list[0].uuid || ""))
         }
     }
 
@@ -590,8 +572,8 @@ ApplicationWindow {
         id: conflictDialog
         objectName: "syncConflictDialog"
         anchors.centerIn: parent
-        width: Math.max(260, Math.min(root.width - 24, 380))
-        height: Math.min(root.height - 64, 600)
+        width: Math.max(300, Math.min(root.width - 24, 620))
+        height: Math.min(root.height - 48, 650)
         modal: true
         closePolicy: Popup.CloseOnEscape
         title: qsTr("Sync conflict")
@@ -606,11 +588,31 @@ ApplicationWindow {
         }
         property var localRow: conflict ? conflict.local : null
         property var serverRow: conflict ? conflict.server : null
-        property string sourceChoice: "local"
+        readonly property bool localDeleted: localRow === null
+                                            || Boolean(localRow && localRow.deleted_at)
+        readonly property bool serverDeleted: serverRow === null
+                                             || Boolean(serverRow && serverRow.deleted_at)
+        readonly property bool deleteConflict: localDeleted && !serverDeleted
+        readonly property bool showStatus: !localDeleted && !serverDeleted
+                                             && Boolean(localRow.done) !== Boolean(serverRow.done)
 
         function refreshState() {
             if (opened && !conflict)
                 close()
+        }
+
+        function notesText(row) {
+            const notes = row && row.notes ? String(row.notes) : ""
+            return notes !== "" ? notes : "—"
+        }
+
+        function scheduleText(row) {
+            if (!row)
+                return "—"
+            const date = row.due_date ? String(row.due_date) : ""
+            const time = row.due_time ? String(row.due_time) : ""
+            const text = (date + " " + time).trim()
+            return text !== "" ? text : "—"
         }
 
         function prepare() {
@@ -618,31 +620,38 @@ ApplicationWindow {
             if (!c)
                 return
             const base = c.local ? c.local : c.server
-            sourceChoice = c.local ? "local" : "server"
             titleField.text = base ? String(base.title || "") : ""
             notesArea.text = base ? String(base.notes || "") : ""
+            dateField.text = base ? String(base.due_date || "") : ""
+            timeField.text = base ? String(base.due_time || "") : ""
         }
 
-        function useSource(which) {
+        function useServer() {
             const c = conflict
             if (!c)
                 return
-            const row = which === "server" ? c.server : c.local
-            if (!row)
+            if (root.syncService.resolveConflict(c.uuid, { source: "server" }))
+                close()
+        }
+
+        function useLocal() {
+            const c = conflict
+            if (!c || !c.local)
                 return
-            sourceChoice = which
-            titleField.text = String(row.title || "")
-            notesArea.text = String(row.notes || "")
+            if (root.syncService.resolveConflict(c.uuid, { source: "local" }))
+                close()
         }
 
         function submit() {
             const c = conflict
-            if (!c)
+            if (!c || localDeleted || deleteConflict)
                 return
             if (root.syncService.resolveConflict(c.uuid, {
-                source: sourceChoice,
+                source: "merged",
                 title: titleField.text,
-                notes: notesArea.text
+                notes: notesArea.text,
+                dueDate: dateField.text.trim(),
+                dueTime: timeField.text.trim()
             }))
                 close()
         }
@@ -661,92 +670,315 @@ ApplicationWindow {
             anchors.fill: parent
             spacing: 8
 
-            Label { text: qsTr("Local"); color: "#8E8E93"; font.pixelSize: 13 }
             Label {
-                objectName: "conflictLocalTitle"
-                text: conflictDialog.localRow ? String(conflictDialog.localRow.title || "") : qsTr("Deleted")
-                font.bold: true
+                objectName: "conflictIntro"
+                text: conflictDialog.deleteConflict
+                      ? qsTr("Deleted locally, but the event was changed on the server.")
+                      : (conflictDialog.serverDeleted
+                         ? qsTr("The event was deleted on the server.")
+                         : qsTr("This event was changed on the server. Choose a version or merge them."))
+                color: "#8E8E93"
+                font.pixelSize: 12
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
             }
-            Label {
-                objectName: "conflictLocalNotes"
-                text: conflictDialog.localRow ? String(conflictDialog.localRow.notes || "") : ""
-                visible: text !== ""
-                wrapMode: Text.Wrap
-                maximumLineCount: 3
-                elide: Text.ElideRight
-                Layout.fillWidth: true
-            }
-            Label { text: qsTr("Server"); color: "#8E8E93"; font.pixelSize: 13 }
-            Label {
-                objectName: "conflictServerTitle"
-                text: conflictDialog.serverRow ? String(conflictDialog.serverRow.title || "") : qsTr("Deleted")
-                font.bold: true
-                wrapMode: Text.Wrap
-                Layout.fillWidth: true
-            }
-            Label {
-                objectName: "conflictServerNotes"
-                text: conflictDialog.serverRow ? String(conflictDialog.serverRow.notes || "") : ""
-                visible: text !== ""
-                wrapMode: Text.Wrap
-                maximumLineCount: 3
-                elide: Text.ElideRight
-                Layout.fillWidth: true
-            }
+
             RowLayout {
-                spacing: 8
-                Button {
-                    objectName: "conflictUseLocalButton"
-                    text: qsTr("Use local")
-                    visible: conflictDialog.localRow !== null
-                    onClicked: conflictDialog.useSource("local")
+                spacing: 10
+                Layout.fillWidth: true
+
+                Rectangle {
+                    objectName: "conflictLocalCard"
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignTop
+                    Layout.minimumWidth: 0
+                    implicitHeight: localCard.implicitHeight + 20
+                    radius: 10
+                    color: "#FFF7F6"
+                    border.color: "#FFD0CC"
+
+                    ColumnLayout {
+                        id: localCard
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 4
+
+                        Label {
+                            text: qsTr("Local version")
+                            font.pixelSize: 13
+                            font.bold: true
+                            Layout.fillWidth: true
+                        }
+                        Label {
+                            objectName: "conflictLocalDeleted"
+                            visible: conflictDialog.localDeleted
+                            text: qsTr("Deleted locally")
+                            color: "#FF3B30"
+                            font.pixelSize: 13
+                            font.bold: true
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                        }
+                        Label {
+                            visible: !conflictDialog.localDeleted
+                            text: qsTr("Title")
+                            color: "#8E8E93"
+                            font.pixelSize: 11
+                        }
+                        Label {
+                            objectName: "conflictLocalTitle"
+                            visible: !conflictDialog.localDeleted
+                            text: conflictDialog.localRow ? String(conflictDialog.localRow.title || "") : ""
+                            font.pixelSize: 13
+                            font.bold: true
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                        }
+                        Label {
+                            visible: !conflictDialog.localDeleted
+                            text: qsTr("Notes")
+                            color: "#8E8E93"
+                            font.pixelSize: 11
+                        }
+                        Label {
+                            objectName: "conflictLocalNotes"
+                            visible: !conflictDialog.localDeleted
+                            text: conflictDialog.notesText(conflictDialog.localRow)
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 6
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                        Label {
+                            visible: !conflictDialog.localDeleted
+                            text: qsTr("Date")
+                            color: "#8E8E93"
+                            font.pixelSize: 11
+                        }
+                        Label {
+                            objectName: "conflictLocalDate"
+                            visible: !conflictDialog.localDeleted
+                            text: conflictDialog.scheduleText(conflictDialog.localRow)
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                        }
+                        Label {
+                            visible: !conflictDialog.localDeleted && conflictDialog.showStatus
+                            text: qsTr("Status")
+                            color: "#8E8E93"
+                            font.pixelSize: 11
+                        }
+                        Label {
+                            objectName: "conflictLocalStatus"
+                            visible: !conflictDialog.localDeleted && conflictDialog.showStatus
+                            text: conflictDialog.localRow && conflictDialog.localRow.done
+                                  ? qsTr("Completed") : qsTr("Not completed")
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                        }
+                    }
                 }
+
+                Rectangle {
+                    objectName: "conflictServerCard"
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignTop
+                    Layout.minimumWidth: 0
+                    implicitHeight: serverCard.implicitHeight + 20
+                    radius: 10
+                    color: "#F6FAFF"
+                    border.color: "#CFE3FF"
+
+                    ColumnLayout {
+                        id: serverCard
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 4
+
+                        Label {
+                            text: qsTr("Server version")
+                            font.pixelSize: 13
+                            font.bold: true
+                            Layout.fillWidth: true
+                        }
+                        Label {
+                            objectName: "conflictServerDeleted"
+                            visible: conflictDialog.serverDeleted
+                            text: qsTr("Deleted on server")
+                            color: "#FF3B30"
+                            font.pixelSize: 13
+                            font.bold: true
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                        }
+                        Label {
+                            visible: !conflictDialog.serverDeleted
+                            text: qsTr("Title")
+                            color: "#8E8E93"
+                            font.pixelSize: 11
+                        }
+                        Label {
+                            objectName: "conflictServerTitle"
+                            visible: !conflictDialog.serverDeleted
+                            text: conflictDialog.serverRow ? String(conflictDialog.serverRow.title || "") : ""
+                            font.pixelSize: 13
+                            font.bold: true
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                        }
+                        Label {
+                            visible: !conflictDialog.serverDeleted
+                            text: qsTr("Notes")
+                            color: "#8E8E93"
+                            font.pixelSize: 11
+                        }
+                        Label {
+                            objectName: "conflictServerNotes"
+                            visible: !conflictDialog.serverDeleted
+                            text: conflictDialog.notesText(conflictDialog.serverRow)
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 6
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                        Label {
+                            visible: !conflictDialog.serverDeleted
+                            text: qsTr("Date")
+                            color: "#8E8E93"
+                            font.pixelSize: 11
+                        }
+                        Label {
+                            objectName: "conflictServerDate"
+                            visible: !conflictDialog.serverDeleted
+                            text: conflictDialog.scheduleText(conflictDialog.serverRow)
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                        }
+                        Label {
+                            visible: !conflictDialog.serverDeleted && conflictDialog.showStatus
+                            text: qsTr("Status")
+                            color: "#8E8E93"
+                            font.pixelSize: 11
+                        }
+                        Label {
+                            objectName: "conflictServerStatus"
+                            visible: !conflictDialog.serverDeleted && conflictDialog.showStatus
+                            text: conflictDialog.serverRow && conflictDialog.serverRow.done
+                                  ? qsTr("Completed") : qsTr("Not completed")
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                        }
+                    }
+                }
+            }
+
+            ColumnLayout {
+                visible: !conflictDialog.deleteConflict && !conflictDialog.localDeleted
+                spacing: 4
+                Layout.fillWidth: true
+
+                Label {
+                    text: qsTr("Merged version")
+                    font.pixelSize: 13
+                    font.bold: true
+                    Layout.fillWidth: true
+                }
+                Label { text: qsTr("Title"); color: "#8E8E93"; font.pixelSize: 11 }
+                TextField {
+                    id: titleField
+                    objectName: "conflictMergedTitle"
+                    placeholderText: qsTr("Title")
+                    Layout.fillWidth: true
+                }
+                Label { text: qsTr("Notes"); color: "#8E8E93"; font.pixelSize: 11 }
+                TextArea {
+                    id: notesArea
+                    objectName: "conflictMergedNotes"
+                    placeholderText: qsTr("Notes")
+                    wrapMode: TextEdit.Wrap
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 70
+                }
+                RowLayout {
+                    spacing: 10
+                    Layout.fillWidth: true
+                    ColumnLayout {
+                        spacing: 2
+                        Layout.fillWidth: true
+                        Label { text: qsTr("Date"); color: "#8E8E93"; font.pixelSize: 11 }
+                        TextField {
+                            id: dateField
+                            objectName: "conflictMergedDate"
+                            placeholderText: "YYYY-MM-DD"
+                            Layout.fillWidth: true
+                        }
+                    }
+                    ColumnLayout {
+                        spacing: 2
+                        Layout.fillWidth: true
+                        Label { text: qsTr("Time"); color: "#8E8E93"; font.pixelSize: 11 }
+                        TextField {
+                            id: timeField
+                            objectName: "conflictMergedTime"
+                            placeholderText: "HH:MM"
+                            Layout.fillWidth: true
+                        }
+                    }
+                }
+            }
+        }
+
+        footer: ColumnLayout {
+            width: conflictDialog.width - 32
+            spacing: 4
+
+            RowLayout {
+                spacing: 4
+                Layout.alignment: Qt.AlignRight
                 Button {
                     objectName: "conflictUseServerButton"
-                    text: qsTr("Use server")
-                    visible: conflictDialog.serverRow !== null
-                    onClicked: conflictDialog.useSource("server")
+                    text: qsTr("Use server version")
+                    flat: true
+                    onClicked: conflictDialog.useServer()
                 }
-            }
-            Label { text: qsTr("Merged event"); color: "#8E8E93"; font.pixelSize: 13 }
-            TextField {
-                id: titleField
-                objectName: "conflictMergedTitle"
-                placeholderText: qsTr("Title")
-                Layout.fillWidth: true
-            }
-            TextArea {
-                id: notesArea
-                objectName: "conflictMergedNotes"
-                placeholderText: qsTr("Notes")
-                wrapMode: TextEdit.Wrap
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.minimumHeight: 70
-            }
-            RowLayout {
-                spacing: 8
+                Button {
+                    objectName: "conflictUseLocalButton"
+                    text: qsTr("Use local version")
+                    flat: true
+                    visible: !conflictDialog.localDeleted
+                    onClicked: conflictDialog.useLocal()
+                }
                 Button {
                     objectName: "conflictSaveButton"
-                    text: qsTr("Save & push")
+                    text: qsTr("Save merged")
+                    flat: true
                     highlighted: true
+                    visible: !conflictDialog.deleteConflict && !conflictDialog.localDeleted
                     enabled: titleField.text.trim().length > 0
                     onClicked: conflictDialog.submit()
                 }
                 Button {
                     objectName: "conflictDeleteButton"
-                    text: qsTr("Delete")
+                    text: qsTr("Delete on server")
+                    flat: true
                     Material.foreground: "#FF3B30"
+                    visible: conflictDialog.deleteConflict
                     onClicked: conflictDialog.removeEvent()
                 }
-                Button {
-                    objectName: "conflictLaterButton"
-                    text: qsTr("Cancel")
-                    flat: true
-                    onClicked: conflictDialog.close()
-                }
+            }
+            Button {
+                objectName: "conflictLaterButton"
+                text: qsTr("Close")
+                flat: true
+                Layout.alignment: Qt.AlignRight
+                onClicked: conflictDialog.close()
             }
         }
     }

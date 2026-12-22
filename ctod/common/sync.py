@@ -550,10 +550,10 @@ class SyncService(QObject):
         # replacing them with the older answer: the answer becomes the new baseline and the next
         # manual sync picks the local changes up as changed events.
         local_changes = self._local_rows_changed() or self._model.drag_active()
-        previous_uuids = {item.get("uuid") for item in self._conflicts}
         if local_changes:
             if clean_conflicts:
                 self._set_conflicts(clean_conflicts)
+                self.conflictsDetected.emit(len(clean_conflicts))
             self._save_baseline(rows)
         else:
             if clean_conflicts:
@@ -602,8 +602,7 @@ class SyncService(QObject):
                         self._finish_sync(False, "local_error")
                         return
                 self._set_conflicts(clean_conflicts)
-                if any(item["uuid"] not in previous_uuids for item in clean_conflicts):
-                    self.conflictsDetected.emit(len(clean_conflicts))
+                self.conflictsDetected.emit(len(clean_conflicts))
             else:
                 # Nothing changed on either side: leave the local rows and the model alone.
                 # Reloading them would reset the lists and jump back to the top.
@@ -650,8 +649,12 @@ class SyncService(QObject):
         elif local_row is not None:
             local_row = None
         rows = [row for row in rows if row.get("uuid") != uuid]
+        source = str(merged.get("source") or "")
+        delete_local_only = (not accept_delete and source == "server" and server_row is None)
+        if delete_local_only:
+            # Accept the server's deletion: remove the local event, nothing to upload.
+            accept_delete = True
         if not accept_delete:
-            source = str(merged.get("source") or "")
             if source == "server" and server_row is not None:
                 final = dict(server_row)
             elif source == "local" and local_row is not None:
@@ -701,7 +704,8 @@ class SyncService(QObject):
                 return False
             self._forced_rows = [row for row in self._forced_rows if row.get("uuid") != uuid]
             self._forced_deleted = [value for value in self._forced_deleted if value != uuid]
-            self._forced_deleted.append(uuid)
+            if not delete_local_only:
+                self._forced_deleted.append(uuid)
         self._persist_forced()
         remaining = [item for item in self._conflicts if item.get("uuid") != uuid]
         self._set_conflicts(remaining)
