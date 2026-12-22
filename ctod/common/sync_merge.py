@@ -289,6 +289,11 @@ def _collapse_generated_copies(local: Dict[int, Dict], server: Dict[int, Dict],
             continue
         server_row = min(server_rows, key=lambda row: row["id"])
         local_row = min(local_rows, key=lambda row: row["id"])
+        if (local_row["id"] == server_row["id"] and local_row["id"] in base):
+            # The same copy (same id) already synced before: normal baseline merging must decide
+            # whether the app edited it (e.g. its notes); _pick_copy could drop that edit when
+            # modified_at only has minute precision.
+            continue
         if not _same_source(local_row, server_row, local, server, base):
             continue
         chosen = _pick_copy(local_row, server_row, local, server)
