@@ -121,6 +121,7 @@ class SyncService(QObject):
         self._model.rowsMoved.connect(self._update_local_changes)
         self._model.modelReset.connect(self._update_local_changes)
         self._model.layoutChanged.connect(self._update_local_changes)
+        self._model.dragFinished.connect(self._update_local_changes)
         if self._logged_in:
             self._load_saved_state()
         self._update_local_changes()
@@ -159,6 +160,9 @@ class SyncService(QObject):
 
     def _compute_local_changes(self) -> bool:
         """Whether local events or their manual order differ from the last synced baseline."""
+        if self._model.drag_active():
+            # Intermediate drag moves are not a committed local change; check again on dragFinished.
+            return self._has_local_changes
         if not self._logged_in:
             return False
         try:

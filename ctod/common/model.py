@@ -221,6 +221,7 @@ class TodoListModel(QAbstractListModel):
         self._revision = 0
         self._drag_active = False
         self._drag_changed = False
+        self._drag_start_order: List[Tuple[int, int]] = []
         self._conflict_uuids = set()
         # Test mode (About -> tap the version 5 times): todos on earlier days can be added and
         # completed ones there changed or reopened. Not saved: every start is in normal mode.
@@ -451,6 +452,7 @@ class TodoListModel(QAbstractListModel):
             return
         self._drag_active = True
         self._drag_changed = False
+        self._drag_start_order = [(item.id, item.sort_index) for item in self._items]
         self.dragStarted.emit()
 
     def end_drag(self) -> None:
@@ -460,7 +462,31 @@ class TodoListModel(QAbstractListModel):
         self._drag_active = False
         changed = self._drag_changed
         self._drag_changed = False
+        self._drag_start_order = []
         self.dragFinished.emit(changed)
+
+    def restore_drag_order(self) -> None:
+        """Restore the full order saved by begin_drag (used when the visible order is unchanged)."""
+        if not self._drag_active or not self._drag_start_order:
+            return
+        target = list(self._drag_start_order)
+        target_ids = [todo_id for todo_id, _ in target]
+        if [item.id for item in self._items] == target_ids:
+            self._drag_changed = False
+            return
+        by_id = {item.id: item for item in self._items}
+        if len(by_id) != len(target_ids) or any(todo_id not in by_id for todo_id in target_ids):
+            return
+        for index, todo_id in enumerate(target_ids):
+            current = next(i for i, item in enumerate(self._items) if item.id == todo_id)
+            if current != index:
+                self.move_row(current, index)
+        positions = {todo_id: pos for todo_id, pos in target}
+        for item in self._items:
+            if item.id in positions:
+                item.sort_index = positions[item.id]
+        self._repo.set_positions([(item.id, item.sort_index) for item in self._items])
+        self._drag_changed = False
 
     def drag_active(self) -> bool:
         return self._drag_active
@@ -1066,6 +1092,7 @@ class TodoFilterModel(QAbstractProxyModel):
         self._show_completed = False
         self._date = ""
         self._rows: List[int] = []  # the source rows shown, in the manual order
+        self._drag_visible_ids: Optional[List[int]] = None
         self.setSourceModel(source)
         self._rows = self._accepted_rows()
         source.rowsInserted.connect(self._source_rows_inserted)
@@ -1236,14 +1263,27 @@ class TodoFilterModel(QAbstractProxyModel):
         """A row was picked up in this view: do not sync the intermediate order."""
         source = self.sourceModel()
         if source is not None:
+            self._drag_visible_ids = [
+                source.data(source.index(row, 0), TodoListModel.IdRole)
+                for row in self._rows
+            ]
             source.begin_drag()
 
     @Slot()
     def endDrag(self):
         """The dragged row was dropped: sync the final order once."""
         source = self.sourceModel()
-        if source is not None:
-            source.end_drag()
+        if source is None:
+            return
+        if self._drag_visible_ids is not None:
+            current_ids = [
+                source.data(source.index(row, 0), TodoListModel.IdRole)
+                for row in self._rows
+            ]
+            if current_ids == self._drag_visible_ids:
+                source.restore_drag_order()
+            self._drag_visible_ids = None
+        source.end_drag()
 
     @Slot(int, int, result=bool)
     def moveRow(self, from_row, to_row):
