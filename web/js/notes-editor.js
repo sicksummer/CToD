@@ -1,7 +1,7 @@
 import {
   OBJECT, parseFormat, dumpFormat, runsToJs, runsToPy, segments, alignNotes,
   setLinkRuns, formatAt, linkRangeAt, normalizeUrl, normalizeLink, linkIcon, migrateLinks,
-  plainText, notesToHtml,
+  plainText, notesToHtml, browserLinkSpans,
 } from "./notes.js";
 import { NOTES_CLIPBOARD_MIME } from "./util.js";
 
@@ -178,6 +178,20 @@ function normalizeRuns(runs, textLength) {
   return merged;
 }
 
+function appendAutoLinkedText(fragment, text) {
+  let pos = 0;
+  for (const span of browserLinkSpans(text)) {
+    if (span.start > pos) fragment.appendChild(document.createTextNode(text.slice(pos, span.start)));
+    const auto = document.createElement("span");
+    auto.className = "notes-auto-link";
+    auto.dataset.href = span.text;
+    auto.textContent = span.text;
+    fragment.appendChild(auto);
+    pos = span.end;
+  }
+  if (pos < text.length) fragment.appendChild(document.createTextNode(text.slice(pos)));
+}
+
 function buildDom(root, notes, images, runs) {
   while (root.firstChild) root.removeChild(root.firstChild);
   const fragment = document.createDocumentFragment();
@@ -194,7 +208,7 @@ function buildDom(root, notes, images, runs) {
           a.textContent = piece;
           fragment.appendChild(a);
         } else {
-          fragment.appendChild(document.createTextNode(piece));
+          appendAutoLinkedText(fragment, piece);
         }
       }
       if (index < pieces.length - 1) {
@@ -359,7 +373,9 @@ export class NotesEditor {
     const root = this.root;
     root.addEventListener("input", () => {
       if (this.composing) return;
+      const selection = this.selectionOffsets();
       this._syncFromDom();
+      this._refreshAutoLinksDom(selection);
       this._recordHistory(true);
       this._notify();
     });
@@ -371,7 +387,9 @@ export class NotesEditor {
     root.addEventListener("compositionend", () => {
       this.composing = false;
       this._leaveCompositionLink();
+      const selection = this.selectionOffsets();
       this._syncFromDom();
+      this._refreshAutoLinksDom(selection);
       this._recordHistory(true);
       this._notify();
     });
@@ -476,14 +494,23 @@ export class NotesEditor {
         if (this.options.onImageClick) this.options.onImageClick(target.dataset.src || target.src);
         return;
       }
-      const anchor = target && target.closest ? target.closest("a.notes-link") : null;
-      if (anchor && (event.ctrlKey || event.metaKey)) {
+      const linkNode = target && target.closest
+        ? target.closest("a.notes-link, .notes-auto-link") : null;
+      if (linkNode && (event.ctrlKey || event.metaKey)) {
         event.preventDefault();
         event.stopPropagation();
-        const href = anchor.dataset.href || anchor.getAttribute("data-href") || "";
+        const href = linkNode.dataset.href || linkNode.getAttribute("data-href") || "";
         if (href && this.options.onOpenLink) this.options.onOpenLink(href);
       }
     });
+  }
+
+  _refreshAutoLinksDom(selection) {
+    if (browserLinkSpans(this.notes).length === 0
+        && !this.root.querySelector(".notes-auto-link")) {
+      return;
+    }
+    this._renderDom(selection);
   }
 
   _syncFromDom() {
@@ -859,6 +886,7 @@ export class NotesEditor {
       placeCaret(node, node.data.length);
     }
     this._syncFromDom();
+    this._refreshAutoLinksDom(this.selectionOffsets());
     this._recordHistory(typing);
     this._notify();
   }

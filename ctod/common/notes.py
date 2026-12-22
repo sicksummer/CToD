@@ -19,6 +19,7 @@ from typing import Iterable, List, Sequence, Tuple
 import shiboken6
 from PySide6.QtCore import QByteArray, QMimeData, QObject, QPointF, QUrl, Qt, Slot
 from PySide6.QtGui import (
+    QColor,
     QGuiApplication,
     QImage,
     QImageReader,
@@ -34,6 +35,7 @@ from PySide6.QtQuick import QQuickTextDocument
 
 from .note_links import (
     Run,
+    browser_link_spans,
     dump_format,
     goto_url,
     is_network_address,
@@ -46,6 +48,10 @@ from .note_links import (
 )
 
 OBJECT = "\ufffc"
+# Custom char format property marking a browser-openable address detected in plain notes text.
+# It is only visual (not a link run): saving notes never turns it into notes_format.
+AUTO_LINK_PROPERTY = 0x100001
+AUTO_LINK_COLOR = QColor("#007AFF")
 # Images are shown at most this large in notes (keeping their aspect ratio).
 MAX_WIDTH = 120
 MAX_HEIGHT = 90
@@ -244,6 +250,7 @@ def _set_link(fmt: QTextCharFormat, href: str) -> None:
     if href:
         fmt.setAnchor(True)
         fmt.setAnchorHref(href)
+        fmt.setForeground(AUTO_LINK_COLOR)
     else:
         for prop in (QTextFormat.Property.IsAnchor, QTextFormat.Property.AnchorHref,
                      QTextFormat.Property.ForegroundBrush, QTextFormat.Property.TextUnderlineStyle):
@@ -287,8 +294,9 @@ def set_content(document: QTextDocument, notes: str, images: List[str], fmt: str
         document.clear()
         cursor = QTextCursor(document)
         _insert_content(cursor, document, notes, images, fmt)
-        document.setUndoRedoEnabled(undo)
         _remember_document_links(document)
+        _apply_auto_links(document)
+        document.setUndoRedoEnabled(undo)
 
 
 def fix_text_formats(document: QTextDocument) -> None:
@@ -403,6 +411,76 @@ def _change_formats(document: QTextDocument, start: int, end: int, change) -> No
         cursor.setPosition(b, QTextCursor.KeepAnchor)
         cursor.setCharFormat(fmt)
     cursor.endEditBlock()
+
+
+def _auto_href(fmt: QTextCharFormat) -> str:
+    value = fmt.property(AUTO_LINK_PROPERTY)
+    return str(value) if value else ""
+
+
+def _clear_auto_format(fmt: QTextCharFormat) -> None:
+    if not _auto_href(fmt):
+        return
+    fmt.clearProperty(AUTO_LINK_PROPERTY)
+    fmt.clearProperty(QTextFormat.Property.ForegroundBrush)
+    fmt.clearProperty(QTextFormat.Property.TextUnderlineStyle)
+
+
+def _set_auto_format(fmt: QTextCharFormat, href: str) -> None:
+    fmt.setProperty(AUTO_LINK_PROPERTY, href)
+    fmt.setForeground(AUTO_LINK_COLOR)
+    fmt.setFontUnderline(False)
+
+
+def _auto_format_matches(fmt: QTextCharFormat, href: str) -> bool:
+    return _auto_href(fmt) == href and fmt.foreground().color() == AUTO_LINK_COLOR
+
+
+def _apply_auto_links(document: QTextDocument) -> None:
+    """Colour browser-openable plain-text addresses blue without turning them into link runs."""
+    with _editing_links():
+        notes, _images, explicit = _read(document)
+        desired = []
+        for start, end, url in browser_link_spans(notes):
+            if any(start < run_end and end > run_start for run_start, run_end, _href_value in explicit):
+                continue
+            doc_start = _document_position(notes, start)
+            doc_end = _document_position(notes, end)
+            if doc_end > doc_start:
+                desired.append((doc_start, doc_end, url))
+
+        # Clear stale auto formatting (deleted text, newly typed text that inherited a format or
+        # an address whose URL changed) without touching already-correct fragments.
+        to_clear = []
+        block = document.begin()
+        while block.isValid():
+            it = block.begin()
+            while not it.atEnd():
+                fragment = it.fragment()
+                if fragment.isValid():
+                    fmt = fragment.charFormat()
+                    if _auto_href(fmt):
+                        start = fragment.position()
+                        end = start + fragment.length()
+                        matched = any(ds <= start and end <= de and url == _auto_href(fmt)
+                                      for ds, de, url in desired)
+                        if not matched:
+                            to_clear.append((start, end))
+                it += 1
+            block = block.next()
+        for start, end in to_clear:
+            _change_formats(document, start, end, _clear_auto_format)
+
+        # Apply/update only ranges that do not already have the right auto format.
+        for doc_start, doc_end, url in desired:
+            needs = False
+            for _a, _b, fmt in _fragments(document, doc_start, doc_end):
+                if not _auto_format_matches(fmt, url):
+                    needs = True
+                    break
+            if needs:
+                _change_formats(document, doc_start, doc_end,
+                                lambda fmt, href=url: _set_auto_format(fmt, href))
 
 
 def link_range(document: QTextDocument, pos: int) -> Tuple[int, int, str]:
@@ -724,6 +802,7 @@ class NotesEditor(QObject):
         document = _text_document(quick_document)
         fix_text_formats(document)
         _normalize_links(document)
+        _apply_auto_links(document)
         notes, images, _runs = _read(document)
         return {"notes": notes, "images": images}
 
@@ -732,6 +811,7 @@ class NotesEditor(QObject):
         """The notes format (links) of the editor's text (see content())."""
         document = _text_document(quick_document)
         _normalize_links(document)
+        _apply_auto_links(document)
         return dump_format(_read(document)[2])
 
     @Slot(QObject, int, int, result="QVariantMap")
@@ -776,8 +856,21 @@ class NotesEditor(QObject):
 
     @Slot(QObject, float, float, result=str)
     def linkAt(self, quick_document, x, y) -> str:
-        """Address of the link at document point (x, y), or ""."""
-        return _text_document(quick_document).documentLayout().anchorAt(QPointF(x, y))
+        """Address of the link or auto-detected browser address at document point (x, y)."""
+        document = _text_document(quick_document)
+        href = document.documentLayout().anchorAt(QPointF(x, y))
+        if href:
+            return href
+        pos = document.documentLayout().hitTest(QPointF(x, y), Qt.FuzzyHit)
+        for candidate in (pos, pos - 1):
+            if candidate < 0 or candidate >= document.characterCount():
+                continue
+            cursor = QTextCursor(document)
+            cursor.setPosition(candidate)
+            value = _auto_href(cursor.charFormat())
+            if value:
+                return value
+        return ""
 
     @Slot(QObject, int, int, "QVariantList")
     def insertImages(self, quick_document, start, end, urls) -> None:

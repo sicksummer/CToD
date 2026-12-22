@@ -11,8 +11,8 @@ def test_notes_rich_text_keeps_whitespace_and_links():
     assert rich.startswith('<div style="white-space:pre-wrap;">') and rich.endswith("</div>")
     # Tabs, leading spaces and newlines are kept verbatim; pre-wrap renders them like the editor.
     assert "\n\t1. 打开 " in rich and "\n    2. &lt;done&gt;" in rich
-    # Links are not blue or underlined (the same grey as the list row's notes).
-    assert '<a href="https://qt.io" style="color:#8E8E93;text-decoration:none;">https://qt.io</a>' in rich
+    # Browser-openable addresses are blue without underline.
+    assert '<a href="https://qt.io" style="color:#007AFF;text-decoration:none;">https://qt.io</a>' in rich
 
 
 def test_images_are_inline_where_they_are_in_the_notes():

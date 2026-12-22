@@ -2,15 +2,15 @@ import { store } from "./store.js";
 import { t } from "./i18n.js";
 import {
   h, clear, iconEl, formatLongDate, formatShortDate, parseClock, formatClock,
-  pad2, firstDayOfWeek, deepEqual,
+  pad2, firstDayOfWeek, deepEqual, copyText,
 } from "./util.js";
 import { Calendar } from "./calendar.js";
 import { NotesEditor } from "./notes-editor.js";
-import { renderNotes } from "./notes.js";
+import { renderNotes, gotoUrl } from "./notes.js";
 import { showImageViewer } from "./image-viewer.js";
 import {
   openDialog, confirmDialog, openEmojiPopover, openPatternPopover, showToast, pushEsc, popEsc,
-  openNoteLink, showLinkCopyDialog,
+  openNoteLink,
 } from "./dialog.js";
 import { openMapPicker } from "./map.js";
 
@@ -303,11 +303,8 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
     type: "button", class: "notes-tool-button", title: t("Insert an icon"),
     text: "📌",
   });
-  const patternButton = h("button", {
-    type: "button", class: "notes-tool-button pattern-tool-button", title: t("Patterns"),
-  }, iconEl("pattern", 22, "#3C3C43"));
   const notesToolbar = h("div", { class: "notes-toolbar" },
-    linkButton, numbersButton, iconsButton, patternButton,
+    linkButton, numbersButton, iconsButton,
     h("div", { class: "toolbar-spacer" }));
   const toolbarSeparator = h("div", { class: "separator notes-separator" });
   const notesAreaHost = h("div", { class: "notes-area-host" });
@@ -507,7 +504,6 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
     }
     if (!editor) return;
     linkButton.disabled = state.readOnly;
-    patternButton.disabled = state.readOnly;
   }
 
   function insertTitleText(text) {
@@ -745,7 +741,10 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
         updateSaveButton();
       },
       onImageClick: url => showImageViewer(url),
-      onOpenLink: href => openNoteLink(href, { showGoto: false }),
+      onOpenLink: href => {
+        const url = gotoUrl(href);
+        if (url) window.open(url, "_blank", "noopener");
+      },
     });
     notesAreaHost.appendChild(editor.root);
     editor.root.addEventListener("keyup", updateToolbarState);
@@ -761,7 +760,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
     notesAreaHost.appendChild(staticNotes);
   }
 
-  for (const btn of [linkButton, numbersButton, iconsButton, patternButton,
+  for (const btn of [linkButton, numbersButton, iconsButton,
     titleNumbersButton, titleIconsButton, titlePatternButton]) {
     btn.addEventListener("mousedown", event => event.preventDefault());
   }
@@ -841,17 +840,6 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
     setTimeout(() => input.focus(), 0);
   }
 
-  patternButton.addEventListener("click", () => {
-    if (!editor || state.readOnly) return;
-    openPatternPopover(patternButton, store.state.patterns || [], {
-      onPick: text => {
-        editor.insertText(text);
-        updateSaveButton();
-      },
-      onAdd: () => openPatternDialog(),
-      onEdit: (index, text) => openPatternDialog(index, text),
-    });
-  });
   linkButton.addEventListener("click", () => {
     if (!editor || state.readOnly) return;
     const fmt = editor.formatAtSelection();
@@ -859,7 +847,49 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
     const onExisting = hasSelection && Boolean(fmt.href)
       && fmt.selectionStart >= fmt.linkStart && fmt.selectionEnd <= fmt.linkEnd;
     if (onExisting) {
-      showLinkCopyDialog(fmt.href, { showGoto: false });
+      const offsets = { start: fmt.linkStart, end: fmt.linkEnd };
+      const urlInput = h("input", {
+        type: "text", class: "text-input", placeholder: "https://",
+        value: fmt.href || "",
+        autocomplete: "off", spellcheck: false,
+      });
+      const buttons = [
+        {
+          text: t("Copy"), kind: "flat", name: "copy",
+          onClick: async () => {
+            const ok = await copyText(urlInput.value);
+            showToast(ok ? t("Copied") : t("Could not copy"));
+          },
+        },
+        {
+          text: t("Save"), kind: "flat", name: "save",
+          onClick: () => {
+            if (urlInput.value.trim() === "") return false;
+            editor.insertLinkAt(offsets, urlInput.value);
+            updateSaveButton();
+          },
+        },
+        { text: t("Cancel"), kind: "flat" },
+      ];
+      const dialog = openDialog({
+        title: t("Edit link"),
+        className: "form-dialog link-dialog",
+        content: [urlInput],
+        buttons,
+      });
+      const saveButton = dialog.buttonEls.save;
+      const syncSave = () => { saveButton.disabled = urlInput.value.trim() === ""; };
+      urlInput.addEventListener("input", syncSave);
+      syncSave();
+      urlInput.addEventListener("keydown", event => {
+        if (event.key === "Enter" && urlInput.value.trim() !== "") {
+          event.preventDefault();
+          editor.insertLinkAt(offsets, urlInput.value);
+          updateSaveButton();
+          dialog.close();
+        }
+      });
+      setTimeout(() => { urlInput.focus(); urlInput.select(); }, 0);
       return;
     }
     const offsets = editor.selectionOrEnd();

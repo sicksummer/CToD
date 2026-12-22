@@ -93,19 +93,17 @@ def test_trash_cancels_and_restore_reschedules(setup):
     assert notifier.scheduled == {t.id: (at(TOMORROW, "09:00"), False)}
 
 
-def test_carried_over_days_are_not_reminded(setup):
-    model, notifier, _ = setup
-    t = model.add("read", due_date=TOMORROW.isoformat(), due_time="20:00", repeat=True)
-    next_day = TOMORROW + timedelta(days=1)
-    model.roll_repeats(next_day)
-    model.carry_over(next_day)
-    carried = next(x for x in model.todos() if x.carried)
-    live = next(x for x in model.todos() if not x.carried and x.repeat)
-    assert carried.id == t.id and carried.due_date == TOMORROW.isoformat()
-    assert live.due_date == next_day.isoformat()
-    # Only the copy for the new day is reminded, not the carried-over record.
+def test_legacy_carried_over_days_are_not_reminded(setup):
+    model, notifier, scheduler = setup
+    carried = model.add("read", due_date=TOMORROW.isoformat(), due_time="20:00", repeat=True,
+                        carried=True)
+    live = model.add("live", due_date=TOMORROW.isoformat(), due_time="21:00")
+    assert carried.carried is True
+    # Only the live todo is reminded, not the day carried over by an older version.
     assert set(notifier.scheduled) == {live.id}
-    assert notifier.scheduled[live.id][0] == at(next_day, "20:00")
+    assert notifier.scheduled[live.id][0] == at(TOMORROW, "21:00")
+    scheduler.sync_all()
+    assert set(notifier.scheduled) == {live.id}
 
 
 def test_sync_all_replaces_everything(setup):

@@ -6,14 +6,15 @@ from PySide6.QtCore import QModelIndex
 
 from ctod.common.note_links import LINK_ICON
 from ctod.common.model import (
-    DAY_START,
     TodoFilterModel,
     TodoListModel,
     TrashModel,
+    delayed_days,
     period_anchor,
-    start_time,
+    shown_until,
+    shows_on,
 )
-from ctod.common.storage import Todo, TodoRepository
+from ctod.common.storage import TodoRepository
 
 
 @pytest.fixture
@@ -53,8 +54,8 @@ def test_loads_existing_rows_and_roles(model):
     assert {bytes(v) for v in model.roleNames().values()} == {
         b"todoId", b"title", b"notes", b"done", b"dueDate", b"dueTime", b"urgent", b"location",
         b"images", b"notesRich", b"repeat", b"createdDate", b"carried", b"doneAt", b"reopenedAt",
-        b"createdAt", b"repeatUnit", b"repeatEvery", b"repeatAt", b"diary", b"address",
-        b"sortIndex", b"startTime", b"endTime", b"modifiedAt", b"expanded",
+        b"createdAt", b"repeatUnit", b"repeatEvery", b"repeatAt", b"achievable", b"lastDay",
+        b"sortIndex", b"modifiedAt", b"expanded", b"delayTimes", b"hasModified", b"conflict",
     }
 
 
@@ -71,33 +72,41 @@ def test_add_empty_title_rejected(model):
     assert model.rowCount() == 1
 
 
+_GET_FIELDS = ("title", "notes", "notesFormat", "dueDate", "dueTime", "urgent", "repeat",
+               "repeatUnit", "repeatEvery", "repeatAt", "locked", "lastAlarm", "location",
+               "images", "achievable")
+
+
 def test_save_and_get_round_trip(model):
     data = {"title": " Doctor ", "notes": "n", "dueDate": "2026-12-03", "dueTime": "08:30",
             "urgent": True, "location": " Clinic "}
     new_id = model.save(-1, data)
     assert new_id > 0
-    assert model.get(new_id) == {
+    got = model.get(new_id)
+    assert {key: got[key] for key in _GET_FIELDS} == {
         "title": "Doctor", "notes": "n", "notesFormat": "",
         "dueDate": "2026-12-03", "dueTime": "08:30", "urgent": True,
         "repeat": False, "repeatUnit": "day", "repeatEvery": 1, "repeatAt": "",
         "locked": False, "lastAlarm": "08:30", "location": "Clinic", "images": [],
-        "diary": False, "address": False, "startTime": "", "endTime": "",
+        "achievable": True,
     }
+    assert got["uuid"]
+    assert got["createdAt"] == model._repo.get(new_id).created_at[:16].replace("T", " ")
     row = ids(model).index(new_id)
     assert model.data(model.index(row), TodoListModel.DueTimeRole) == "08:30"
 
     cleared = {"title": "Doctor", "notes": "", "dueDate": "", "dueTime": "", "urgent": False,
                "repeat": True, "repeatUnit": "day", "repeatEvery": 2, "location": "",
-               "images": [], "diary": False, "address": False, "startTime": "",
-               "endTime": ""}
+               "images": []}
     assert model.save(new_id, cleared) == new_id
     # The last alarm time is remembered after the alarm is turned off.
-    assert model.get(new_id) == {
+    got = model.get(new_id)
+    assert {key: got[key] for key in _GET_FIELDS} == {
         "title": "Doctor", "notes": "", "notesFormat": "",
         "dueDate": "", "dueTime": "", "urgent": False, "repeat": True,
         "repeatUnit": "day", "repeatEvery": 2, "repeatAt": "",
         "locked": False, "lastAlarm": "08:30", "location": "", "images": [],
-        "diary": False, "address": False, "startTime": "", "endTime": "",
+        "achievable": True,
     }
 
 
@@ -116,12 +125,13 @@ def test_set_reminder_changes_only_reminder_fields(model):
     model.dataChanged.connect(lambda tl, br, roles: changed.append(tl.row()))
     assert model.setReminder(todo_id, "2026-12-24", "18:30", True) is True
     assert changed == [ids(model).index(todo_id)]
-    assert model.get(todo_id) == {
+    got = model.get(todo_id)
+    assert {key: got[key] for key in _GET_FIELDS} == {
         "title": "Call", "notes": "n", "notesFormat": "",
         "dueDate": "2026-12-24", "dueTime": "18:30", "urgent": True,
         "repeat": False, "repeatUnit": "day", "repeatEvery": 1, "repeatAt": "",
         "locked": False, "lastAlarm": "18:30", "location": "Office", "images": [],
-        "diary": False, "address": False, "startTime": "", "endTime": "",
+        "achievable": True,
     }
     assert model.setReminder(todo_id, "", "", False) is True
     assert model.get(todo_id)["dueDate"] == "" and model.get(todo_id)["urgent"] is False
@@ -234,7 +244,8 @@ def test_set_repeat_keeps_other_fields(model):
 def test_roll_repeats_completed_day(model):
     todo_id = model.save(-1, {"title": "run", "dueDate": "2026-12-02", "dueTime": "07:00",
                               "repeat": True})
-    model.setDone(todo_id, True)
+    model._repo.set_done(todo_id, True, date(2026, 12, 2))
+    model.reload()
     assert model.roll_repeats(TODAY) == 1
     moved, copy = sorted(by_title(model, "run"), key=lambda t: t.id)
     assert (moved.due_date, moved.due_time, moved.done, moved.repeat) == (
@@ -243,44 +254,45 @@ def test_roll_repeats_completed_day(model):
     assert model.roll_repeats(TODAY) == 0
 
 
-def test_uncompleted_repeating_days_are_carried_over(model):
+def test_uncompleted_repeating_todo_shows_across_days_without_copies(model):
     todo_id = model.save(-1, {"title": "read", "dueDate": "2026-11-30", "repeat": True})
     assert model.roll_repeats(TODAY) == 0
-    assert model._repo.get(todo_id).due_date == "2026-11-30"  # roll_repeats leaves it to carry_over
-    assert model.carry_over(TODAY) == 1
-    original = model._repo.get(todo_id)
-    copy = next(t for t in by_title(model, "read") if t.id != todo_id)
-    assert (original.due_date, original.carried, original.done, original.repeat) == (
-        "2026-11-30", True, False, False)
-    assert (copy.due_date, copy.done, copy.repeat, copy.repeat_unit) == (
-        "2026-12-03", False, True, "day")
-    assert period_anchor(copy) == "2026-11-30"  # the copy carries the period's day
-    assert model.roll_repeats(TODAY) == 0 and model.carry_over(TODAY) == 0  # nothing twice
+    (todo,) = by_title(model, "read")
+    assert todo.id == todo_id and todo.due_date == "2026-11-30"
+    assert shown_until(todo, TODAY) == "2026-12-03"
+    assert shows_on(todo, "2026-11-30", TODAY) is True
+    assert shows_on(todo, "2026-12-02", TODAY) is True
+    assert shows_on(todo, "2026-12-03", TODAY) is True
+    assert shows_on(todo, "2026-12-04", TODAY) is False
+    assert delayed_days(todo, TODAY) == 3
 
 
 def test_repeating_todo_day_by_day_and_period_days(model):
     todo_id = model.save(-1, {"title": "E0", "dueDate": "2026-12-01", "repeat": True,
                               "repeatUnit": "day", "repeatEvery": 3})
     for day in (date(2026, 12, 2), date(2026, 12, 3)):
-        model.roll_repeats(day)
-        model.carry_over(day)
-    live = [t for t in model.todos() if not t.carried and t.title == "E0"]
+        assert model.roll_repeats(day) == 0
+    live = [t for t in model.todos() if t.title == "E0"]
     assert len(live) == 1
     assert (live[0].due_date, live[0].repeat, period_anchor(live[0])) == (
-        "2026-12-03", True, "2026-12-01")
-    # The period day keeps the carried copy: Dec 4 is the next period day after Dec 1.
-    model.setDone(live[0].id, True)
+        "2026-12-01", True, "2026-12-01")
+    assert shows_on(live[0], "2026-12-03", date(2026, 12, 3)) is True
+    # Completed on Dec 3: Dec 4 is the next period day after the day it was completed.
+    model._repo.set_done(live[0].id, True, date(2026, 12, 3))
+    model.reload()
     assert model.roll_repeats(date(2026, 12, 4)) == 1
     assert model._repo.get(live[0].id).due_date == "2026-12-04"
     assert model._repo.get(live[0].id).done is False
     assert period_anchor(model._repo.get(live[0].id)) == "2026-12-01"
-    assert len([t for t in by_title(model, "E0") if t.done]) == 1
+    completed = [t for t in by_title(model, "E0") if t.done]
+    assert len(completed) == 1 and completed[0].due_date == "2026-12-01"
 
 
 def test_yearly_repeat_on_february_29(model):
     todo_id = model.save(-1, {"title": "leap", "dueDate": "2024-02-29", "repeat": True,
                               "repeatUnit": "year", "repeatEvery": 1})
-    model.setDone(todo_id, True)
+    model._repo.set_done(todo_id, True, date(2024, 2, 29))
+    model.reload()
     assert model.roll_repeats(date(2025, 2, 28)) == 1
     moved = model._repo.get(todo_id)
     assert (moved.due_date, moved.done, period_anchor(moved)) == ("2025-02-28", False, "2024-02-29")
@@ -300,34 +312,39 @@ def test_period_anchor_is_kept_and_reset(model):
     todo_id = model.save(-1, {"title": "e", "dueDate": "2026-12-01", "repeat": True,
                               "repeatUnit": "day", "repeatEvery": 3})
     assert period_anchor(model._repo.get(todo_id)) == "2026-12-01"
-    model.carry_over(TODAY)
-    copy = next(t for t in by_title(model, "e") if t.id != todo_id)
-    assert period_anchor(copy) == "2026-12-01"
-    data = model.get(copy.id)
+    model.roll_repeats(TODAY)  # carried over stays the same todo: its period day is unchanged
+    assert period_anchor(model._repo.get(todo_id)) == "2026-12-01"
+    data = model.get(todo_id)
     data["title"] = "edited"  # only another field: the period keeps its first day
-    assert model.save(copy.id, data) == copy.id
-    assert period_anchor(model._repo.get(copy.id)) == "2026-12-01"
-    data = model.get(copy.id)
+    assert model.save(todo_id, data) == todo_id
+    assert period_anchor(model._repo.get(todo_id)) == "2026-12-01"
+    data = model.get(todo_id)
     data["repeatEvery"] = 2  # a new rule restarts the period on the todo's day
-    assert model.save(copy.id, data) == copy.id
-    assert period_anchor(model._repo.get(copy.id)) == "2026-12-03"
-    data = model.get(copy.id)
+    assert model.save(todo_id, data) == todo_id
+    assert period_anchor(model._repo.get(todo_id)) == "2026-12-01"
+    data = model.get(todo_id)
     data["dueDate"] = "2026-12-05"
-    assert model.save(copy.id, data) == copy.id
-    assert period_anchor(model._repo.get(copy.id)) == "2026-12-05"
+    assert model.save(todo_id, data) == todo_id
+    assert period_anchor(model._repo.get(todo_id)) == "2026-12-05"
 
 
-def test_filter_by_day_hides_carried_in_list(model):
+def test_filter_by_day_shows_carried_over_days_and_hides_legacy_carried(model):
     model.save(-1, {"title": "read", "dueDate": "2026-12-02", "repeat": True})
     model.roll_repeats(TODAY)
-    model.carry_over(TODAY)
     everything = TodoFilterModel(model)
     day = TodoFilterModel(model)
     day.showCompleted = True
     day.date = "2026-12-02"
-    assert shown(everything) == ["existing", "read"]  # not the carried-over day
+    assert shown(everything) == ["existing", "read"]
     assert shown(day) == ["read"]
-    assert day.data(day.index(0, 0), TodoListModel.CarriedRole) is True
+    day.date = "2026-12-03"
+    assert shown(day) == ["read"]
+    day.date = "2026-12-04"
+    assert shown(day) == []
+    # A day carried over by an older version stays hidden in the undated list.
+    model._repo.add("legacy", due_date="2026-12-01", carried=True)
+    model.reload()
+    assert shown(TodoFilterModel(model)) == ["existing", "read"]
 
 
 def test_rows_are_in_the_manual_order(model):
@@ -390,41 +407,14 @@ def test_drag_in_a_filtered_view_moves_the_dragged_todo(model):
 
 
 def test_due_days_marks_days(model):
+    model.roll_repeats(TODAY)  # today is 2026-12-03 for the model
     a = model.save(-1, {"title": "a", "dueDate": "2026-12-03"})
     model.save(-1, {"title": "b", "dueDate": "2026-12-03"})
     c = model.save(-1, {"title": "c", "dueDate": "2026-12-04"})
-    model.setDone(a, True)
-    model.setDone(c, True)
+    model._repo.set_done(a, True, TODAY)
+    model._repo.set_done(c, True, TODAY)
+    model.reload()
     assert model.dueDays == {"2026-12-03": False, "2026-12-04": True}
-
-
-def test_start_and_end_times(model):
-    day = date.today().isoformat()
-    timed = model.save(-1, {"title": "meeting", "dueDate": day, "startTime": "09:00",
-                            "endTime": "10:30"})
-    untimed = model.save(-1, {"title": "call", "dueDate": day})
-    assert (model.get(timed)["startTime"], model.get(timed)["endTime"]) == ("09:00", "10:30")
-    assert (model.get(untimed)["startTime"], model.get(untimed)["endTime"]) == ("", "")
-    role = lambda todo_id, r: model.data(model.index(ids(model).index(todo_id)), r)
-    assert (role(timed, TodoListModel.StartTimeRole), role(timed, TodoListModel.EndTimeRole)) == ("09:00", "10:30")
-    # Without a chosen time it starts and ends when it was created.
-    created = model._repo.get(untimed).created_at[11:16]
-    assert role(untimed, TodoListModel.StartTimeRole) == role(untimed, TodoListModel.EndTimeRole) == created
-    # An end before the start is refused; other changes keep the times.
-    assert model.save(timed, {"title": "meeting", "dueDate": day, "startTime": "11:00",
-                              "endTime": "10:00"}) == -1
-    assert model.setRepeat(timed, True) is True
-    assert model.get(timed)["startTime"] == "09:00"
-    copy = model.copyTo(timed, "2099-01-01")
-    assert (model.get(copy)["startTime"], model.get(copy)["endTime"]) == ("09:00", "10:30")
-
-
-def test_start_time_rule():
-    assert start_time(Todo(1, "t", "", "2026-12-01T08:15:00")) == "08:15"
-    future = Todo(1, "t", "", "2026-12-01T08:15:00", due_date="2026-12-05")
-    assert start_time(future) == DAY_START
-    chosen = Todo(1, "t", "", "2026-12-01T08:15:00", due_date="2026-12-05", start_time="12:00")
-    assert start_time(chosen) == "12:00"
 
 
 def test_completion_reopening_and_creation_times(model):
@@ -461,7 +451,8 @@ def test_roll_repeats_keeps_completion_time_and_clears_reopening(model):
     model._repo.set_done(done_id, True, date(2026, 12, 2), "2026-12-02 07:15")
     reopened_id = model.save(-1, {"title": "read", "dueDate": "2026-12-02", "repeat": True})
     model.setDone(reopened_id, True)
-    model.setDone(reopened_id, False)
+    model.setDone(reopened_id, False)  # reopened: reopened_at recorded
+    model._repo.set_done(reopened_id, True, date(2026, 12, 2), "2026-12-02 07:15")
     m = TodoListModel(model._repo)
     m.roll_repeats(TODAY)
     copy = next(t for t in by_title(m, "run") if t.id != done_id)
@@ -470,82 +461,57 @@ def test_roll_repeats_keeps_completion_time_and_clears_reopening(model):
     assert m._repo.get(reopened_id).reopened_at is None
 
 
-def test_diary_is_a_todo_that_cannot_be_completed(model):
-    model.save(-1, {"title": "journal", "dueDate": "2026-12-04", "diary": True})
-    todo_id = ids(model)[1]
-    assert model.data(model.index(1), TodoListModel.DiaryRole) is True
-    assert model.get(todo_id)["diary"] is True
+def test_record_is_a_todo_that_cannot_be_completed(model):
+    todo_id = model.save(-1, {"title": "journal", "dueDate": "2026-12-04", "achievable": False})
+    assert model.data(model.index(1), TodoListModel.AchievableRole) is False
+    assert model.get(todo_id)["achievable"] is False
+    assert model._repo.get(todo_id).plain is True
     assert model.setDone(todo_id, True) is False
     assert model.data(model.index(1), TodoListModel.DoneRole) is False
     # Changes that do not touch the flag keep it (they go through update()).
     assert model.setReminder(todo_id, "2026-12-04", "08:00", False) is True
     assert model.setRepeat(todo_id, True) is True
     got = model.get(todo_id)
-    assert got["diary"] is True
-    # ... but a diary has no alarm or repeat rule.
+    assert got["achievable"] is False
+    # ... but a record has no alarm or repeat rule.
     assert (got["dueTime"], got["repeat"]) == ("", False)
 
 
-def test_saving_a_diary_drops_alarm_and_repeat(model):
+def test_saving_a_record_drops_alarm_and_repeat(model):
     todo_id = model.save(-1, {"title": "day", "dueDate": "2026-12-04", "dueTime": "08:30",
                               "repeat": True, "repeatUnit": "day", "repeatEvery": 2,
-                              "diary": True})
+                              "achievable": False})
     got = model.get(todo_id)
     assert (got["dueDate"], got["dueTime"]) == ("2026-12-04", "")
     assert (got["repeat"], got["repeatEvery"]) == (False, 1)
 
 
-def test_saving_a_todo_as_diary_clears_its_completion(model):
+def test_saving_a_todo_as_record_clears_its_completion(model):
     todo_id = model.save(-1, {"title": "x", "dueDate": "2099-01-01"})
     assert model.setDone(todo_id, True) is True
     data = model.get(todo_id)
-    data["diary"] = True
+    data["achievable"] = False
     assert model.save(todo_id, data) == todo_id
     row = ids(model).index(todo_id)
-    assert model.get(todo_id)["diary"] is True
+    assert model.get(todo_id)["achievable"] is False
     assert model.data(model.index(row), TodoListModel.DoneRole) is False
 
 
-def test_diary_view_orders_by_day_and_time(model):
-    old = model.save(-1, {"title": "old", "dueDate": "2026-12-01", "diary": True})
-    journal = model.save(-1, {"title": "journal", "dueDate": "2026-12-10", "diary": True})
-    later = model.save(-1, {"title": "later", "dueDate": "2026-12-10", "diary": True})
-    model.save(-1, {"title": "task"})
-    model._repo.set_created(old, "2026-12-01T07:30:00")
-    model._repo.set_created(journal, "2026-12-10T08:15:00")
-    model._repo.set_created(later, "2026-12-10T09:45:00")
-    m = TodoListModel(model._repo)
-    proxy = TodoFilterModel(m)
-    proxy.diaryView = True
-    assert shown(proxy) == ["later", "journal", "old"]
-    # Entries written on another day than their diary day show 00:00, so that day's newest
-    # written entry is not ordered by when it was written.
-    model._repo.set_created(later, "2026-12-11T09:45:00")  # moved to a later day, shows 00:00
-    model._repo.set_created(journal, "2026-12-10T23:00:00")
-    m.reload()
-    assert shown(proxy) == ["journal", "later", "old"]
-    # Changing the diary day moves the row to its new place.
-    data = m.get(old)
-    data["dueDate"] = "2026-12-20"
-    assert m.save(old, data) == old
-    assert shown(proxy) == ["old", "journal", "later"]
-    # Diary entries are not tasks: they do not make the day's dot red.
-    assert "2026-12-10" not in m.dueDays
-
-
-def test_hide_diary_and_address_views(model):
-    model.save(-1, {"title": "journal", "dueDate": "2026-12-03", "diary": True})
-    model.save(-1, {"title": "office", "dueDate": "2026-12-03", "address": True})
-    model.save(-1, {"title": "task", "dueDate": "2026-12-03"})
-    view = TodoFilterModel(model)
-    view.date = "2026-12-03"
-    view.hideDiary = True
-    assert shown(view) == ["task"]
-    view.hideDiary = False
-    assert shown(view) == ["journal", "task"]
-    addresses = TodoFilterModel(model)
-    addresses.addressView = True
-    assert shown(addresses) == ["office"]
+def test_records_show_only_on_their_own_date(model):
+    model.roll_repeats(TODAY)  # today is 2026-12-03 for the model
+    model.save(-1, {"title": "journal", "dueDate": "2026-12-02", "achievable": False})
+    model.save(-1, {"title": "office", "dueDate": "2026-12-03", "achievable": False})
+    model.save(-1, {"title": "task", "dueDate": "2026-12-02"})
+    day = TodoFilterModel(model)
+    day.showCompleted = True
+    day.date = "2026-12-02"
+    assert shown(day) == ["journal", "task"]  # the task carried over, the record did not
+    day.date = "2026-12-03"
+    assert shown(day) == ["office", "task"]
+    day.date = "2026-12-04"
+    assert shown(day) == []  # the uncompleted task showed until today (2026-12-03) only
+    assert "2026-12-02" in model.dueDays  # the task marks its days, the record never does
+    assert model.dueDays["2026-12-02"] is False
 
 
 def test_day_counts_for_the_progress_bar(model):
@@ -553,11 +519,12 @@ def test_day_counts_for_the_progress_bar(model):
     first = model.save(-1, {"title": "a", "dueDate": "2026-12-03"})
     model.save(-1, {"title": "b", "dueDate": "2026-12-03"})
     model.save(-1, {"title": "later", "dueDate": "2026-12-04"})
-    model.save(-1, {"title": "journal", "dueDate": "2026-12-03", "diary": True})
-    model.save(-1, {"title": "office", "dueDate": "2026-12-03", "address": True})
-    # A diary or address entry is not a task, and an undated todo is on no day.
+    model.save(-1, {"title": "journal", "dueDate": "2026-12-03", "achievable": False})
+    model.save(-1, {"title": "office", "dueDate": "2026-12-03", "achievable": False})
+    # A record is not a task, and an undated todo is on no day.
     assert model.dayCounts("2026-12-03") == {"total": 2, "done": 0}
-    model.setDone(first, True)
+    model._repo.set_done(first, True, TODAY)
+    model.reload()
     assert model.dayCounts("2026-12-03") == {"total": 2, "done": 1}
     assert model.dayCounts("2026-12-04") == {"total": 1, "done": 0}
     assert model.dayCounts("2026-01-01") == {"total": 0, "done": 0}
@@ -569,45 +536,39 @@ def test_day_counts_for_the_progress_bar(model):
     assert model.dayCounts("2026-12-03") == {"total": 3, "done": 1}
 
 
-def test_address_entries_only_show_in_the_address_view(model):
+def test_records_show_on_their_day_only_and_are_not_carried(model):
     model.roll_repeats(TODAY)
     model.save(-1, {"title": "office", "dueDate": "2026-12-03", "location": "Main Street 1",
-                    "address": True})
-    model.save(-1, {"title": "old office", "dueDate": "2026-11-01", "address": True})
+                    "achievable": False})
+    model.save(-1, {"title": "old office", "dueDate": "2026-11-01", "achievable": False})
     model.save(-1, {"title": "task", "dueDate": "2026-12-03"})
 
     listing = TodoFilterModel(model)
     day = TodoFilterModel(model)
     day.showCompleted = True
     day.date = "2026-12-03"
-    assert shown(listing) == ["existing", "task"]
-    assert shown(day) == ["task"]
-
-    addresses = TodoFilterModel(model)
-    addresses.addressView = True
-    assert shown(addresses) == ["office", "old office"]
-    addresses.addressView = False
-    assert shown(addresses) == ["existing", "task"]
+    assert shown(listing) == ["existing", "office", "old office", "task"]
+    assert shown(day) == ["office", "task"]
 
 
-def test_an_address_entry_is_a_record_that_cannot_be_completed(model):
+def test_a_record_is_plain_and_keeps_its_type(model):
     todo_id = model.save(-1, {"title": "Office", "dueDate": "2026-12-04", "dueTime": "08:30",
-                              "repeat": True, "location": "Main Street 1", "address": True})
+                              "repeat": True, "location": "Main Street 1", "achievable": False})
     got = model.get(todo_id)
-    assert (got["address"], got["diary"], got["location"]) == (True, False, "Main Street 1")
+    assert (got["achievable"], got["location"]) == (False, "Main Street 1")
     # No alarm or repeat rule; the date stays.
     assert (got["dueDate"], got["dueTime"], got["repeat"]) == ("2026-12-04", "", False)
-    assert model.data(model.index(1), TodoListModel.AddressRole) is True
+    assert model.data(model.index(1), TodoListModel.AchievableRole) is False
     assert model.setDone(todo_id, True) is False
     # Changes that do not touch the flag keep it (they go through update()).
     assert model.setRepeat(todo_id, True) is True
-    assert model.get(todo_id)["address"] is True
-    # An address entry keeps its type: saving without the flag does not turn it back into a task.
+    assert model.get(todo_id)["achievable"] is False
+    # A record keeps its type: saving without the flag does not turn it back into a task.
     data = model.get(todo_id)
-    data.pop("address")
+    data.pop("achievable")
     assert model.save(todo_id, data) == todo_id
-    assert model.get(todo_id)["address"] is True
-    # Address entries are not tasks: they do not even mark their day in the calendar.
+    assert model.get(todo_id)["achievable"] is False
+    # Records are not tasks: they do not even mark their day in the calendar.
     assert model.dueDays == {}
 
 
@@ -626,7 +587,8 @@ def test_expanded_role_follows_notes_and_remembers_a_choice(model):
 
 def test_expanded_can_change_on_a_locked_record_without_touching_modified_at(model):
     todo_id = model.save(-1, {"title": "old", "dueDate": "2020-01-01", "notes": "note"})
-    model.setDone(todo_id, True)
+    model._repo.set_done(todo_id, True, date(2020, 1, 1))
+    model.reload()
     assert model._locked(model._repo.get(todo_id))
     assert model._repo.get(todo_id).modified_at is None
     assert model.setExpanded(todo_id, False) is True
@@ -666,10 +628,10 @@ def test_modified_at_role_falls_back_to_creation_time(model):
     assert m.data(m.index(1), TodoListModel.ModifiedAtRole) == "2030-01-02 03:04"
 
 
-def test_save_copy_and_carry_keep_notes_format(model):
+def test_save_copy_and_repeat_roll_keep_notes_format(model):
     notes = "a" + LINK_ICON + "b"
     todo_id = model.save(-1, {"title": "n", "notes": notes, "notesFormat": '[[1,2,"x"]]',
-                              "dueDate": "2026-12-01"})
+                              "dueDate": "2026-12-01", "repeat": True})
     got = model.get(todo_id)
     assert (got["notes"], got["notesFormat"]) == (notes, '[[1,2,"x"]]')
     # A save without notesFormat keeps the stored format.
@@ -680,57 +642,55 @@ def test_save_copy_and_carry_keep_notes_format(model):
     assert model.get(todo_id)["notesFormat"] == '[[1,2,"x"]]'
     copy = model.copyTo(todo_id, "2099-01-01")
     assert model.get(copy)["notesFormat"] == '[[1,2,"x"]]'
-    assert model.carry_over(TODAY) == 1
-    carried_copy = next(t for t in by_title(model, "edited") if t.id not in (todo_id, copy))
-    assert carried_copy.notes_format == '[[1,2,"x"]]'
+    # The completed occurrence's copy made by roll_repeats keeps it too.
+    model._repo.set_done(todo_id, True, date(2026, 12, 1))
+    model.reload()
+    assert model.roll_repeats(TODAY) == 1
+    rolled_copy = next(t for t in by_title(model, "edited") if t.id not in (todo_id, copy))
+    assert rolled_copy.notes_format == '[[1,2,"x"]]'
 
 
-def test_carry_over_copies_fields_and_marks_original(model):
-    todo_id = model.save(-1, {"title": "old", "notes": "note", "dueDate": "2026-12-01",
-                              "dueTime": "10:00", "location": "Home", "startTime": "08:00",
-                              "endTime": "09:00"})
-    assert model.carry_over(TODAY) == 1
-    original = model._repo.get(todo_id)
-    copy = next(t for t in by_title(model, "old") if t.id != todo_id)
-    assert (original.carried, original.due_date, original.start_time, original.end_time) == (
-        True, "2026-12-01", "08:00", "09:00")
-    assert (copy.due_date, copy.due_time, copy.location, copy.notes) == (
-        "2026-12-03", "10:00", "Home", "note")
-    assert copy.created_at == "2026-12-03T09:00:00"
-    assert (copy.modified_at, copy.start_time, copy.end_time) == (None, None, None)
-    assert start_time(copy) == DAY_START
-    assert model.carry_over(TODAY) == 0
-    # A carried-over record is locked: it cannot be completed or saved.
-    assert model.setDone(todo_id, True) is False
-    assert model.save(todo_id, {"title": "changed"}) == -1
+def test_legacy_carried_record_is_locked(model):
+    todo = model._repo.add("old", "note", due_date="2026-12-01", due_time="10:00",
+                           location="Home", carried=True)
+    model.reload()
+    assert model._locked(todo)
+    # A record carried over by an older version is locked: it cannot be completed or saved.
+    assert model.setDone(todo.id, True) is False
+    assert model.save(todo.id, {"title": "changed"}) == -1
 
 
-def test_carry_over_skips_completed_diary_address_future_and_short_repeats(model):
+def test_shown_until_skips_completed_records_future_and_short_repeats(model):
     done = model.save(-1, {"title": "done", "dueDate": "2026-12-01"})
-    model.setDone(done, True)
-    model.save(-1, {"title": "diary", "dueDate": "2026-12-01", "diary": True})
-    model.save(-1, {"title": "address", "dueDate": "2026-12-01", "address": True})
+    model._repo.set_done(done, True, date(2026, 12, 1))
+    model.save(-1, {"title": "record", "dueDate": "2026-12-01", "achievable": False})
     model.save(-1, {"title": "future", "dueDate": "2026-12-04"})
     model._repo.add("short", due_date="2026-12-01", due_time="10:00", repeat=True,
                     repeat_unit="hour", repeat_every=1)
     model.reload()
-    assert model.carry_over(TODAY) == 0
+    by_id = {t.title: t for t in model.todos()}
+    assert shown_until(by_id["done"], TODAY) == "2026-12-01"
+    assert shows_on(by_id["done"], "2026-12-02", TODAY) is False
+    assert shown_until(by_id["record"], TODAY) == "2026-12-01"
+    assert shows_on(by_id["record"], "2026-12-02", TODAY) is False
+    assert shows_on(by_id["future"], "2026-12-03", TODAY) is False
+    assert shown_until(by_id["future"], TODAY) == "2026-12-04"
+    assert shown_until(by_id["short"], TODAY) == "2026-12-01"
 
 
 def test_restore_carried_record_keeps_original_or_moves_to_today(model):
-    todo_id = model.save(-1, {"title": "old", "dueDate": "2026-12-01"})
-    model._repo.set_created(todo_id, "2020-01-01T08:00:00")
+    todo = model._repo.add("old", due_date="2026-12-01", carried=True)
+    model._repo.set_created(todo.id, "2020-01-01T08:00:00")
     model.reload()
-    model.carry_over(TODAY)
-    model.remove(todo_id)
-    assert model.restore(todo_id, False) is True
-    restored = model._repo.get(todo_id)
+    model.remove(todo.id)
+    assert model.restore(todo.id, False) is True
+    restored = model._repo.get(todo.id)
     assert (restored.carried, restored.due_date, restored.modified_at) == (
         True, "2026-12-01", None)
     before = restored.created_at
-    model.remove(todo_id)
-    assert model.restore(todo_id, True) is True
-    restored = model._repo.get(todo_id)
+    model.remove(todo.id)
+    assert model.restore(todo.id, True) is True
+    restored = model._repo.get(todo.id)
     assert (restored.due_date, restored.carried) == (date.today().isoformat(), False)
     assert restored.created_at[:10] == date.today().isoformat()
     assert restored.modified_at is None

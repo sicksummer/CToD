@@ -5,6 +5,7 @@ from datetime import date
 import pytest
 
 from ctod.common.storage import TodoRepository
+from ctod.common.sync_merge import legacy_uuid
 
 
 @pytest.fixture
@@ -130,9 +131,12 @@ def test_migrates_db_without_done_column(tmp_path):
     assert (todo.title, todo.done) == ("old", False)
     assert (todo.repeat, todo.deleted_at, todo.last_alarm) == (False, None, None)
     assert (todo.done_at, todo.reopened_at) == (None, None)
+    # A todo without a date gets its creation day (it shows on its day).
     assert (todo.due_date, todo.due_time, todo.urgent, todo.location, todo.images) == (
-        None, None, False, "", []
+        "2026-01-01", None, False, "", []
     )
+    assert todo.achievable is True and todo.uuid
+    assert (todo.diary, todo.address) == (False, False)
     assert r.set_done(todo.id, True) is True
     assert r.update(todo.id, "old", due_date="2026-12-03", due_time="09:15", urgent=True,
                     location="Home") is True
@@ -173,30 +177,34 @@ def test_migration_keeps_alarm_times(tmp_path):
     assert (n.last_alarm, n.urgent) == (None, False)
     r.close()
 
-def test_diary_entries_cannot_be_completed(repo):
+def test_diary_entries_are_records_that_cannot_be_completed(repo):
     t = repo.add("my day", diary=True)
-    assert repo.get(t.id).diary is True
+    got = repo.get(t.id)
+    assert (got.diary, got.achievable, got.plain) == (False, False, True)
     assert repo.set_done(t.id, True) is False
     assert repo.get(t.id).done is False
 
 
-def test_turning_a_todo_into_a_diary_clears_its_completion(repo):
+def test_turning_a_todo_into_a_record_clears_its_completion(repo):
     t = repo.add("call", due_date="2026-12-05")
     assert repo.set_done(t.id, True) is True
     assert repo.update(t.id, "call", due_date="2026-12-05", diary=True) is True
     got = repo.get(t.id)
-    assert (got.diary, got.done, got.done_date, got.done_at) == (True, False, None, None)
+    assert (got.diary, got.achievable, got.plain) == (False, False, True)
+    assert (got.done, got.done_date, got.done_at) == (False, None, None)
 
-def test_diary_has_no_alarm_or_repeat(repo):
+
+def test_record_has_no_alarm_or_repeat(repo):
     t = repo.add("day", due_date="2026-12-05", due_time="08:30", urgent=True, repeat=True,
                  repeat_unit="day", repeat_every=2, diary=True)
     got = repo.get(t.id)
+    assert (got.achievable, got.plain) == (False, True)
     assert (got.due_date, got.due_time) == ("2026-12-05", None)
     assert (got.repeat, got.repeat_unit, got.repeat_every) == (False, "day", 1)
     assert (got.urgent, got.last_alarm) == (False, None)
 
 
-def test_diary_rows_are_normalized_when_the_database_is_opened(tmp_path):
+def test_legacy_diary_rows_are_normalized_when_the_database_is_opened(tmp_path):
     path = str(tmp_path / "todos.db")
     r = TodoRepository(path)
     t = r.add("day", due_date="2026-12-05")
@@ -210,16 +218,18 @@ def test_diary_rows_are_normalized_when_the_database_is_opened(tmp_path):
     r2 = TodoRepository(path)
     got = r2.get(t.id)
     r2.close()
-    assert (got.due_time, got.diary) == (None, True)
+    assert (got.due_time, got.diary, got.achievable, got.plain) == (None, False, False, True)
+    assert got.due_date == "2026-12-05"
     assert (got.repeat, got.repeat_unit, got.repeat_every) == (False, "day", 1)
     assert (got.urgent, got.last_alarm) == (False, None)
 
 
-def test_address_entries_cannot_be_completed_and_have_no_schedule(repo):
+def test_records_cannot_be_completed_and_have_no_schedule(repo):
     t = repo.add("Office", location="Main Street 1", due_date="2026-12-05", due_time="08:30",
                  repeat=True, repeat_every=2, address=True)
     got = repo.get(t.id)
-    assert (got.address, got.plain, got.location) == (True, True, "Main Street 1")
+    assert (got.address, got.achievable, got.plain, got.location) == (
+        False, False, True, "Main Street 1")
     assert (got.due_date, got.due_time) == ("2026-12-05", None)
     assert (got.repeat, got.repeat_every) == (False, 1)
     assert repo.set_done(t.id, True) is False
@@ -228,38 +238,28 @@ def test_address_entries_cannot_be_completed_and_have_no_schedule(repo):
     assert repo.update(t.id, "Office", location="Other Street 2", due_date="2026-12-05",
                        address=True) is True
     got = repo.get(t.id)
-    assert (got.address, got.location) == (True, "Other Street 2")
+    assert (got.address, got.achievable, got.location) == (
+        False, False, "Other Street 2")
 
 
-def test_an_address_entry_keeps_its_type(repo):
+def test_a_record_keeps_its_type(repo):
     t = repo.add("Office", location="Main Street 1", address=True)
     # Not even an update without the flag turns it back into a task.
     assert repo.update(t.id, "Office", due_date="2026-12-05", due_time="08:00") is True
     got = repo.get(t.id)
-    assert (got.address, got.plain, got.due_date) == (True, True, "2026-12-05")
-    assert got.due_time is None  # still an address entry: no alarm
+    assert (got.address, got.achievable, got.plain, got.due_date) == (
+        False, False, True, "2026-12-05")
+    assert got.due_time is None  # still a record: no alarm
 
 
-def test_a_diary_entry_is_not_an_address_entry(repo):
-    t = repo.add("day", diary=True)
-    got = repo.get(t.id)
-    assert (got.diary, got.address, got.plain) == (True, False, True)
+def test_legacy_diary_and_address_flags_become_plain_records(repo):
+    for kwargs in ({"diary": True}, {"address": True}):
+        got = repo.get(repo.add("x", **kwargs).id)
+        assert (got.diary, got.address, got.achievable, got.plain) == (
+            False, False, False, True)
 
 
-def test_start_and_end_time_round_trip_and_validation(repo):
-    t = repo.add("meeting", due_date="2026-12-10", start_time="09:00", end_time="10:30")
-    assert (t.start_time, t.end_time) == ("09:00", "10:30")
-    # A start alone ends at once; none is fine (the todo then counts from its creation time).
-    assert repo.update(t.id, "meeting", due_date="2026-12-10", start_time="11:00") is True
-    assert (repo.get(t.id).start_time, repo.get(t.id).end_time) == ("11:00", "11:00")
-    assert repo.update(t.id, "meeting", due_date="2026-12-10") is True
-    assert (repo.get(t.id).start_time, repo.get(t.id).end_time) == (None, None)
-    for start, end in [("10:00", "09:59"), ("9:00", None), (None, "10:00"), ("24:00", None)]:
-        with pytest.raises(ValueError):
-            repo.add("bad", start_time=start, end_time=end)
-
-
-def test_migration_adds_start_and_end_time(tmp_path):
+def test_migration_gives_old_rows_a_date_uuid_and_achievable(tmp_path):
     path = tmp_path / "old.db"
     conn = sqlite3.connect(path)
     conn.execute("CREATE TABLE todos (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,"
@@ -269,7 +269,9 @@ def test_migration_adds_start_and_end_time(tmp_path):
     conn.close()
     repo = TodoRepository(str(path))
     (todo,) = repo.list()
-    assert (todo.start_time, todo.end_time) == (None, None)
+    assert todo.due_date == "2026-01-02"
+    assert todo.uuid == legacy_uuid(todo.id, "2026-01-02T08:15:00")
+    assert (todo.achievable, todo.diary, todo.address) == (True, False, False)
     repo.close()
 
 

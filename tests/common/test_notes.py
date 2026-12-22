@@ -12,6 +12,7 @@ from PySide6.QtGui import (
 
 from ctod.common.note_links import LINK_ICON
 from ctod.common.notes import (
+    AUTO_LINK_PROPERTY,
     OBJECT,
     NotesEditor,
     _mapped_runs,
@@ -26,6 +27,48 @@ from ctod.common.notes import (
     link_range,
     slice_notes,
 )
+
+
+def test_notes_editor_auto_colors_addresses_without_saving_them_as_links(qapp):
+    doc = QTextDocument()
+    editor = NotesEditor()
+    editor.load(doc, "see example.com and 192.168.1.5:8080/x", [], "")
+    cursor = QTextCursor(doc)
+    cursor.setPosition(5)
+    fmt = cursor.charFormat()
+    assert fmt.property(AUTO_LINK_PROPERTY) == "example.com"
+    assert fmt.foreground().color() == QColor("#007AFF")
+    assert editor.format(doc) == ""
+    assert editor.content(doc)["notes"] == "see example.com and 192.168.1.5:8080/x"
+    # An explicit link icon is still a normal saved link.
+    editor.load(doc, "a" + LINK_ICON, [], '[[1,2,"https://example.org"]]')
+    assert editor.format(doc) == '[[1,2,"https://example.org"]]'
+
+
+def test_notes_editor_link_at_detects_auto_browser_addresses(qapp):
+    doc = QTextDocument()
+    doc.setTextWidth(400)
+    editor = NotesEditor()
+    editor.load(doc, "go example.com:8080/x now", [], "")
+    doc.documentLayout().documentChanged(0, 0, doc.characterCount())
+    block = doc.begin()
+    line = block.layout().lineAt(0)
+    assert line.isValid()
+    origin = doc.documentLayout().blockBoundingRect(block).topLeft()
+    def point(pos):
+        return origin.x() + line.cursorToX(pos)[0], origin.y() + line.y() + line.height() / 2
+    x, y = point(6)
+    assert editor.linkAt(doc, x, y) == "example.com:8080/x"
+    x, y = point(1)
+    assert editor.linkAt(doc, x, y) == ""
+
+
+def _clipboard_works():
+    clipboard = QGuiApplication.clipboard()
+    if clipboard is None:
+        return False
+    clipboard.setText("ctod-clipboard-probe")
+    return clipboard.text() == "ctod-clipboard-probe"
 
 
 @pytest.mark.parametrize("notes, count, expected", [
@@ -233,6 +276,8 @@ def test_mapped_runs_typing_and_deleting_around_links():
 
 
 def test_copy_and_paste_notes_with_links_images_and_replace_selection(qapp, images):
+    if not _clipboard_works():
+        pytest.skip("system clipboard is unavailable in this session")
     editor = NotesEditor()
     source = QTextDocument()
     editor.load(source, "ab\ufffccd", [images[0]])
@@ -255,6 +300,8 @@ def test_copy_and_paste_notes_with_links_images_and_replace_selection(qapp, imag
 
 
 def test_copy_plain_text_slot(qapp):
+    if not _clipboard_works():
+        pytest.skip("system clipboard is unavailable in this session")
     NotesEditor().copyPlainText("copied text")
     assert QGuiApplication.clipboard().text() == "copied text"
 

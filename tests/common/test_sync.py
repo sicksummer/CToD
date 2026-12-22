@@ -47,12 +47,10 @@ def row(row_id=1, **fields):
         "diary": False,
         "address": False,
         "sort_index": 1,
-        "start_time": None,
-        "end_time": None,
         "modified_at": None,
-        "expanded": None,
         "notes_format": "",
         "copied_from": None,
+        "delay_times": 0,
     }
     base.update(fields)
     return coerce_row(base)
@@ -64,8 +62,12 @@ def ids(rows):
 
 def test_coerce_row_defaults_and_validation():
     minimal = coerce_row({"id": 1, "title": "a"})
-    assert minimal["title"] == "a" and minimal["images"] == [] and minimal["expanded"] is None
+    assert minimal["title"] == "a" and minimal["images"] == []
+    assert "expanded" not in minimal
     assert "priority" not in minimal and "missed_days" not in minimal
+    assert minimal["delay_times"] == 0 and minimal["achievable"] is True
+    assert minimal["due_date"] == minimal["created_at"][:10]
+    assert minimal["uuid"] and minimal["sort_index"] == 0
     for bad in [{"id": 0}, {"id": -1}, {"id": "x"}, {"id": 1, "images": "x"},
                 {"id": 1, "images": [1]}, {"id": 1, "copied_from": 0}, {}]:
         with pytest.raises(ValueError):

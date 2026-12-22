@@ -17,7 +17,7 @@ from PySide6.QtCore import (
 )
 
 from .images import ImageStore
-from .note_links import migrate_links
+from .note_links import browser_link_spans, goto_url, migrate_links
 from .notes import (
     OBJECT,
     align_notes,
@@ -47,16 +47,15 @@ InlineImage = Tuple[str, int, int]
 
 
 def _linkify(text: str, link_style: str = "") -> str:
-    """HTML-escaped text with URLs turned into links."""
+    """HTML-escaped text with browser-openable addresses turned into links."""
     parts = []
     pos = 0
     style = f' style="{link_style}"' if link_style else ""
-    for match in _URL_RE.finditer(text):
-        url = match.group(0).rstrip(_TRAILING_PUNCTUATION)
-        href = url if url.lower().startswith("http") else "http://" + url
-        parts.append(html.escape(text[pos:match.start()]))
+    for start, end, url in browser_link_spans(text):
+        href = goto_url(url)
+        parts.append(html.escape(text[pos:start]))
         parts.append(f'<a href="{html.escape(href, quote=True)}"{style}>{html.escape(url)}</a>')
-        pos = match.start() + len(url)
+        pos = end
     parts.append(html.escape(text[pos:]))
     return "".join(parts)
 
@@ -79,8 +78,8 @@ def notes_rich_text(text: str, images: Sequence[InlineImage] = (), fmt: str = ""
         return (f'<a href="{IMAGE_LINK}{i}"><img src="{html.escape(url, quote=True)}" '
                 f'width="{width}" height="{height}"></a>')
     text, fmt = migrate_links(text, fmt)
-    # The list row shows its notes in this gray; links use the same text colour without underline.
-    link_style = "color:#8E8E93;text-decoration:none;"
+    # Browser-openable addresses and link icons are blue without underline.
+    link_style = "color:#007AFF;text-decoration:none;"
     if not fmt:
         body = _with_images(text, images, link_style, tag)
         return f'<div style="white-space:pre-wrap;">{body}</div>'

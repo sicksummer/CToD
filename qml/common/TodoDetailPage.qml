@@ -162,14 +162,14 @@ Page {
             notesArea.cursorPosition = start + icon.length
     }
 
-    // Selecting an existing link icon and pressing the link button shows its content (Copy only);
-    // otherwise the button adds a new link.
+    // Selecting an existing link icon and pressing the link button edits its address
+    // (Copy / Save / Cancel); otherwise the button adds a new link.
     function openLinkTool() {
         const hasSelection = notesArea.selectionEnd > notesArea.selectionStart
         const f = cursorFormat
         if (hasSelection && f.href !== ""
                 && notesArea.selectionStart >= f.linkStart && notesArea.selectionEnd <= f.linkEnd) {
-            linkCopyDialog.openWith(f.href)
+            linkDialog.openFor(f.linkStart, f.linkEnd, f.href, true)
             return
         }
         linkDialog.openFor()
@@ -1126,35 +1126,6 @@ Page {
                             }
                         }
 
-                        NotesToolButton {
-                            id: patternButton
-                            objectName: "notesPatternButton"
-                            tip: qsTr("Patterns")
-                            enabled: !page.readOnly
-                            checked: patternPopup.opened
-                            onClicked: patternPopup.opened ? patternPopup.close() : patternPopup.open()
-
-                            contentItem: Item {
-                                Icon {
-                                    anchors.centerIn: parent
-                                    name: "pattern"
-                                    size: 22
-                                    color: "#3C3C43"
-                                }
-                            }
-
-                            PatternPopup {
-                                id: patternPopup
-                                objectName: "notesPatternPopup"
-                                patterns: page.patternStore ? page.patternStore.patterns : []
-                                x: -Math.max(0, patternButton.mapToItem(page, 0, 0).x - 12)
-                                y: patternButton.height + 4
-                                onPicked: function(text) { page.insertNotesText(text) }
-                                onAddRequested: patternDialog.openAdd()
-                                onEditRequested: function(index, text) { patternDialog.openEdit(index) }
-                            }
-                        }
-
                         Item {
                             Layout.fillWidth: true
                         }
@@ -1235,8 +1206,16 @@ Page {
                                     return
                                 }
                                 const link = page.notesEditor.linkAt(notesArea.textDocument, x, y)
-                                if (link !== "" && (page.readOnly || (notesTap.point.modifiers & Qt.ControlModifier)))
-                                    linkCopyDialog.openWith(link)
+                                if (link !== "") {
+                                    if (page.readOnly) {
+                                        linkCopyDialog.openWith(link)
+                                    } else if (notesTap.point.modifiers & Qt.ControlModifier) {
+                                        // Ctrl+click on a browser-openable address opens it directly.
+                                        const url = page.notesEditor.gotoUrl(link)
+                                        if (url !== "")
+                                            Qt.openUrlExternally(url)
+                                    }
+                                }
                             }
                         }
 
@@ -1505,25 +1484,33 @@ Page {
         onAccepted: page.addImages(selectedFiles)
     }
 
-    // Adds a link icon (🔗) at the notes cursor (or replaces the selected text). The range is
-    // taken when the dialog opens: the notes lose their selection meanwhile.
+    // Adds a new link icon at the notes cursor, or edits the address of a selected link icon.
+    // The range is taken when the dialog opens: the notes lose their selection meanwhile.
     Dialog {
         id: linkDialog
         objectName: "linkDialog"
         property int start: 0
         property int end: 0
+        property bool editing: false
         anchors.centerIn: parent
         width: Math.max(240, Math.min(page.width - 32, 400))
         modal: true
-        title: qsTr("Add link")
-        onOpened: urlField.forceActiveFocus()
-        onAccepted: page.insertNotesLink(start, end, urlField.text)
+        title: editing ? qsTr("Edit link") : qsTr("Add link")
+        onOpened: {
+            urlField.forceActiveFocus()
+            urlField.selectAll()
+        }
+        onAccepted: {
+            page.insertNotesLink(start, end, urlField.text)
+            linkDialog.close()
+        }
 
-        function openFor() {
+        function openFor(linkStart, linkEnd, linkText, editExisting) {
             const hasSelection = notesArea.selectionEnd > notesArea.selectionStart
-            start = hasSelection ? notesArea.selectionStart : notesArea.cursorPosition
-            end = hasSelection ? notesArea.selectionEnd : notesArea.cursorPosition
-            urlField.text = ""
+            editing = Boolean(editExisting)
+            start = editExisting ? linkStart : (hasSelection ? notesArea.selectionStart : notesArea.cursorPosition)
+            end = editExisting ? linkEnd : (hasSelection ? notesArea.selectionEnd : notesArea.cursorPosition)
+            urlField.text = editExisting ? String(linkText || "") : ""
             open()
         }
 
@@ -1542,16 +1529,31 @@ Page {
 
         footer: DialogButtonBox {
             Button {
-                text: qsTr("Cancel")
+                objectName: "linkEditCopyButton"
+                visible: linkDialog.editing
+                text: qsTr("Copy")
                 flat: true
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    if (page.notesEditor)
+                        page.notesEditor.copyPlainText(urlField.text)
+                    linkDialog.close()
+                }
             }
             Button {
                 objectName: "linkOkButton"
-                text: qsTr("OK")
+                text: linkDialog.editing ? qsTr("Save") : qsTr("OK")
                 flat: true
                 enabled: urlField.text.trim() !== ""
-                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: if (urlField.text.trim() !== "") linkDialog.accept()
+            }
+            Button {
+                objectName: "linkCancelButton"
+                text: qsTr("Cancel")
+                flat: true
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: linkDialog.close()
             }
         }
     }
@@ -1559,7 +1561,7 @@ Page {
     LinkCopyDialog {
         id: linkCopyDialog
         notesEditor: page.notesEditor
-        // Goto is available outside editing (read-only details); editing shows Copy only.
+        // Read-only details show Copy / Go / Cancel; while editing Ctrl+click goes directly.
         showGoto: page.readOnly
     }
 

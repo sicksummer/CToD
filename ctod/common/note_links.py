@@ -23,6 +23,93 @@ _DOMAIN_RE = re.compile(
     r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+"
     r"(?::\d{1,5})?(?:[/?#]\S*)?$"
 )
+_URL_CHARS = r"A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%"
+_SCHEME_URL_RE = re.compile(r"(?<![A-Za-z0-9_])https?://[" + _URL_CHARS + r"]+", re.IGNORECASE)
+_BARE_ADDRESS_RE = re.compile(
+    r"(?<![A-Za-z0-9_%+\-@])"
+    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+"
+    r"|localhost)"
+    r"(?::\d{1,5})?"
+    r"(?:[/?#][" + _URL_CHARS + r"]*)?",
+    re.IGNORECASE,
+)
+_TRAILING_URL_PUNCTUATION = ".,;:!?)]}'\""
+
+
+def _valid_bare_host(host: str) -> bool:
+    host = (host or "").strip()
+    if not host:
+        return False
+    if host.lower() == "localhost":
+        return True
+    parts = host.split(".")
+    if len(parts) == 4 and all(part.isdigit() for part in parts):
+        return all(0 <= int(part) <= 255 for part in parts)
+    if len(parts) < 2:
+        return False
+    tld = parts[-1]
+    if not (re.fullmatch(r"[A-Za-z]{2,63}", tld)
+            or re.fullmatch(r"xn--[A-Za-z0-9-]{2,59}", tld, re.IGNORECASE)):
+        return False
+    for label in parts[:-1]:
+        if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label):
+            return False
+    return True
+
+
+def _valid_bare_address(candidate: str) -> bool:
+    host_part = re.split(r"[/?#]", candidate, maxsplit=1)[0]
+    if host_part.startswith("["):
+        return False
+    if ":" in host_part:
+        host, port = host_part.rsplit(":", 1)
+        if not port.isdigit() or not (0 < int(port) <= 65535):
+            return False
+    else:
+        host = host_part
+    return _valid_bare_host(host)
+
+
+def browser_link_spans(text: str) -> List[Tuple[int, int, str]]:
+    """Spans (start, end, address) of browser-openable addresses in plain text: http(s) URLs,
+    www / domain names, localhost and IPv4 addresses (with optional port/path)."""
+    text = text or ""
+    found: List[Tuple[int, int, str]] = []
+    occupied: List[Tuple[int, int]] = []
+
+    def overlaps(start: int, end: int) -> bool:
+        return any(start < b and end > a for a, b in occupied)
+
+    for match in _SCHEME_URL_RE.finditer(text):
+        raw = match.group(0)
+        while raw and raw[-1] in _TRAILING_URL_PUNCTUATION:
+            raw = raw[:-1]
+        if not raw or raw.lower() in ("http://", "https://"):
+            continue
+        after_scheme = raw.split("://", 1)[1]
+        if not after_scheme or after_scheme.startswith(("/", "?")):
+            continue
+        end = match.start() + len(raw)
+        found.append((match.start(), end, raw))
+        occupied.append((match.start(), end))
+
+    for match in _BARE_ADDRESS_RE.finditer(text):
+        raw = match.group(0)
+        while raw and raw[-1] in _TRAILING_URL_PUNCTUATION:
+            raw = raw[:-1]
+        if not raw:
+            continue
+        end = match.start() + len(raw)
+        if overlaps(match.start(), end):
+            continue
+        if not _valid_bare_address(raw):
+            continue
+        found.append((match.start(), end, raw))
+        occupied.append((match.start(), end))
+
+    found.sort(key=lambda item: (item[0], item[1]))
+    return found
 
 # (start, end, href)
 Run = Tuple[int, int, str]
@@ -95,14 +182,13 @@ def goto_url(text: str) -> str:
 
 
 def is_network_address(text: str) -> bool:
-    """Whether text is a network address: http://, https:// or www. followed by something, or
-    a domain such as example.com / example.com/path."""
+    """Whether the whole text is a browser-openable address (http(s), www, domain, localhost or
+    IPv4, optionally with port/path)."""
     text = (text or "").strip()
     if not text or any(ch.isspace() for ch in text):
         return False
-    if _NETWORK_PREFIX_RE.match(text):
-        return True
-    return bool(_DOMAIN_RE.match(text))
+    spans = browser_link_spans(text)
+    return len(spans) == 1 and spans[0][0] == 0 and spans[0][1] == len(text)
 
 
 def normalize_link(text: str) -> str:

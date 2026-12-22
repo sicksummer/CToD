@@ -48,8 +48,7 @@ export function showToast(message, duration = 2600) {
   }, duration);
 }
 
-// Shows the content of a link (🔗) with Copy (and optionally Goto, which tries the content as a
-// web address).
+// Shows a link/address with Copy, Go (open in the browser) and Cancel.
 export function showLinkCopyDialog(content, options = {}) {
   const text = String(content || "");
   const showGoto = Boolean(options.showGoto);
@@ -66,16 +65,16 @@ export function showLinkCopyDialog(content, options = {}) {
   ];
   if (showGoto) {
     buttons.push({
-      text: t("Goto"),
+      text: t("Go"),
       kind: "flat",
-      name: "goto",
+      name: "go",
       onClick: () => {
         const url = gotoUrl(text);
         if (url) window.open(url, "_blank", "noopener");
       },
     });
   }
-  buttons.push({ text: t("Close"), kind: "flat" });
+  buttons.push({ text: t("Cancel"), kind: "flat", name: "cancel" });
   openDialog({
     title: t("Link"),
     className: "link-copy-dialog",

@@ -4,7 +4,7 @@ from urllib.parse import unquote
 
 import pytest
 
-from ctod.common.model import start_time
+from ctod.common.sync_merge import row_hash
 from ctod.platform.web import amap_client, serialize, translations
 from ctod.platform.web.serialize import detail_dto, image_url, state_dto, todo_dto, trash_dto
 
@@ -23,49 +23,63 @@ def test_todo_dtos_include_new_fields_and_no_removed_ones(web):
     context = contexts.get(user)
     todo = context.repo.add("task", notes="note")
     dto = todo_dto(context, todo)
-    for key in ("id", "title", "notes", "notesFormat", "dueDate", "dueTime", "urgent",
+    for key in ("id", "hash", "title", "notes", "notesFormat", "dueDate", "dueTime", "urgent",
                 "repeat", "repeatUnit", "repeatEvery", "repeatFrom", "repeatAt", "location",
-                "images", "diary", "address", "plain", "startTime", "endTime",
-                "chosenStartTime", "chosenEndTime", "lastAlarm", "createdAt", "modifiedAt",
-                "done", "doneDate", "doneAt", "reopenedAt", "carried", "expanded", "hasNotes",
-                "locked", "sortIndex", "deletedAt"):
+                "images", "uuid", "achievable", "plain", "lastDay", "lastAlarm", "createdAt",
+                "modifiedAt", "hasModified", "delayTimes", "done", "doneDate", "doneAt",
+                "reopenedAt", "carried", "hasNotes", "locked", "sortIndex", "deletedAt"):
         assert key in dto
-    assert "priority" not in dto and "missedDays" not in dto
-    assert dto["expanded"] is True  # defaults to true when notes exist
-    assert dto["modifiedAt"] and dto["startTime"] == start_time(todo)
+    for removed in ("diary", "address", "startTime", "endTime", "chosenStartTime",
+                    "chosenEndTime", "expanded", "priority", "missedDays"):
+        assert removed not in dto, removed
+    assert dto["hash"] and dto["uuid"]
+    assert dto["achievable"] is True and dto["plain"] is False
+    assert dto["modifiedAt"] and dto["hasNotes"] is True and dto["hasModified"] is False
+    assert dto["delayTimes"] == 0
     assert dto["images"] == []
     detail = detail_dto(context, todo)
-    for key in ("id", "title", "notes", "notesFormat", "dueDate", "dueTime", "urgent",
+    for key in ("id", "hash", "title", "notes", "notesFormat", "dueDate", "dueTime", "urgent",
                 "repeat", "repeatUnit", "repeatEvery", "repeatAt", "locked", "lastAlarm",
-                "location", "images", "diary", "address", "startTime", "endTime", "carried",
-                "createdAt"):
+                "location", "images", "uuid", "achievable", "carried", "createdAt"):
         assert key in detail
-    assert "priority" not in detail
+    for removed in ("diary", "address", "startTime", "endTime", "expanded", "priority"):
+        assert removed not in detail, removed
+    assert detail["hash"] == dto["hash"]
+    assert "hash" in trash_dto(context, todo)
     trash = context.repo.add("deleted")
     context.repo.trash(trash.id)
     deleted = context.repo.list_deleted()[0]
-    assert trash_dto(context, deleted)["deletedAt"]
+    trash_data = trash_dto(context, deleted)
+    assert trash_data["deletedAt"] and trash_data["hash"]
     context.reload()
     state = state_dto(context)
     assert isinstance(state["revision"], int) and state["today"] and len(state["todos"]) == 1
     assert len(state["trash"]) == 1
+    rows = {int(item["id"]): row_hash(item) for item in context.repo.export_rows()}
+    assert state["todos"][0]["hash"] == rows[int(todo.id)]
+    assert state["trash"][0]["hash"] == rows[int(trash.id)] == trash_data["hash"]
     assert "trash" not in state_dto(context, include_trash=False)
     assert image_url("pic.png") == "/api/v1/images/pic.png"
 
 
-def test_todo_dto_expanded_and_locked_from_repository(web):
+def test_todo_dto_hash_and_locked_from_repository(web):
     app, accounts, contexts, _ = web
     user = accounts.create_user("alice", "pw")
     context = contexts.get(user)
     todo = context.repo.add("no notes")
-    assert todo_dto(context, todo)["expanded"] is False
-    context.repo.set_expanded(todo.id, True)
-    assert todo_dto(context, context.repo.get(todo.id))["expanded"] is True
-    context.repo.set_expanded(todo.id, False)
+    first = todo_dto(context, todo)
+    row = next(item for item in context.repo.export_rows() if int(item["id"]) == int(todo.id))
+    assert first["hash"] == row_hash(row)
+    assert first["hash"] == detail_dto(context, todo)["hash"]
+    assert "expanded" not in first
+    assert first["locked"] is False
     context.repo.update(todo.id, "no notes", notes="has notes")
-    assert todo_dto(context, context.repo.get(todo.id))["expanded"] is False
-    context.repo.set_expanded(todo.id, None)
-    assert todo_dto(context, context.repo.get(todo.id))["expanded"] is True
+    updated = todo_dto(context, context.repo.get(todo.id))
+    assert updated["hash"] != first["hash"]
+    assert updated["hasNotes"] is True
+    carried = context.repo.add("old carried", carried=True)
+    assert detail_dto(context, carried)["locked"] is True
+    assert todo_dto(context, carried)["locked"] is True
 
 
 def test_amap_client_credentials_search_reverse_and_urls(monkeypatch):

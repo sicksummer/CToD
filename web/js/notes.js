@@ -1,7 +1,83 @@
 export const OBJECT = "\ufffc";
 
-const URL_RE = /(?:https?:\/\/|www\.)[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+/gi;
-const TRAILING = /[.,;:!?)']+$/;
+const SCHEME_URL_RE = /https?:\/\/[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+/gi;
+const BARE_ADDRESS_RE = /(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+|localhost)(?::\d{1,5})?(?:[/?#][A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]*)?/gi;
+const TRAILING = /[.,;:!?)\]}'"]+$/;
+const LABEL_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+const TLD_RE = /^(?:[A-Za-z]{2,63}|xn--[A-Za-z0-9-]{2,59})$/i;
+
+function trimTrailingAddress(value) {
+  let text = String(value || "");
+  while (text && TRAILING.test(text)) {
+    TRAILING.lastIndex = 0;
+    const next = text.replace(TRAILING, "");
+    if (next === text) break;
+    text = next;
+  }
+  return text;
+}
+
+function validBareHost(host) {
+  if (!host) return false;
+  if (host.toLowerCase() === "localhost") return true;
+  const parts = host.split(".");
+  if (parts.length === 4 && parts.every(part => /^\d+$/.test(part))) {
+    return parts.every(part => Number(part) >= 0 && Number(part) <= 255);
+  }
+  if (parts.length < 2) return false;
+  if (!TLD_RE.test(parts[parts.length - 1])) return false;
+  return parts.slice(0, -1).every(label => LABEL_RE.test(label));
+}
+
+function validBareAddress(candidate) {
+  const hostPart = candidate.split(/[/?#]/)[0];
+  if (hostPart.startsWith("[")) return false;
+  let host = hostPart;
+  if (hostPart.includes(":")) {
+    const index = hostPart.lastIndexOf(":");
+    host = hostPart.slice(0, index);
+    const port = hostPart.slice(index + 1);
+    if (!/^\d+$/.test(port) || Number(port) <= 0 || Number(port) > 65535) return false;
+  }
+  return validBareHost(host);
+}
+
+// Browser-openable addresses in plain text: http(s) URLs, domains / www, localhost and IPv4
+// (with optional port and path). Returns { start, end, text } in JS string indices.
+export function browserLinkSpans(text) {
+  const source = String(text || "");
+  const found = [];
+  const occupied = [];
+  const overlaps = (start, end) => occupied.some(([a, b]) => start < b && end > a);
+
+  SCHEME_URL_RE.lastIndex = 0;
+  let match;
+  while ((match = SCHEME_URL_RE.exec(source)) !== null) {
+    const start = match.index;
+    if (start > 0 && /[A-Za-z0-9_]/.test(source[start - 1])) continue;
+    const raw = trimTrailingAddress(match[0]);
+    if (!raw || /^https?:\/\/$/i.test(raw)) continue;
+    const afterScheme = raw.slice(raw.indexOf("://") + 3);
+    if (!afterScheme || afterScheme.startsWith("/") || afterScheme.startsWith("?")) continue;
+    const end = start + raw.length;
+    found.push({ start, end, text: raw });
+    occupied.push([start, end]);
+  }
+
+  BARE_ADDRESS_RE.lastIndex = 0;
+  while ((match = BARE_ADDRESS_RE.exec(source)) !== null) {
+    const start = match.index;
+    if (start > 0 && /[A-Za-z0-9_%+\-@]/.test(source[start - 1])) continue;
+    const raw = trimTrailingAddress(match[0]);
+    if (!raw) continue;
+    const end = start + raw.length;
+    if (overlaps(start, end) || !validBareAddress(raw)) continue;
+    found.push({ start, end, text: raw });
+    occupied.push([start, end]);
+  }
+  found.sort((a, b) => a.start - b.start || a.end - b.end);
+  return found;
+}
 
 export function pyToJsIndex(text, pyIndex) {
   if (pyIndex <= 0) return 0;
@@ -130,15 +206,12 @@ export function gotoUrl(text) {
   return normalizeUrl(text);
 }
 
-const NETWORK_PREFIX_RE = /^(?:https?:\/\/|www\.)/i;
-const DOMAIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+(?::\d{1,5})?(?:[/?#]\S*)?$/;
-
 // Kept for older callers/tests; link icons no longer depend on the address type.
 export function isNetworkAddress(text) {
   text = (text || "").trim();
   if (!text || /\s/.test(text)) return false;
-  if (NETWORK_PREFIX_RE.test(text)) return true;
-  return DOMAIN_RE.test(text);
+  const spans = browserLinkSpans(text);
+  return spans.length === 1 && spans[0].start === 0 && spans[0].end === text.length;
 }
 
 export function normalizeLink(text) {
@@ -299,27 +372,34 @@ export function notesToHtml(notes, images, formatOrRuns, resolveUrl = url => url
   return `<div style="white-space:pre-wrap;">${out.join("")}</div>`;
 }
 
-function appendLinkified(parent, text) {
+function appendLinkified(parent, text, options = {}) {
   let pos = 0;
-  URL_RE.lastIndex = 0;
-  let match;
-  while ((match = URL_RE.exec(text)) !== null) {
-    const url = match[0].replace(TRAILING, "");
-    if (!url) continue;
-    if (match.index > pos) {
-      parent.appendChild(document.createTextNode(text.slice(pos, match.index)));
+  for (const span of browserLinkSpans(text)) {
+    if (span.start > pos) {
+      parent.appendChild(document.createTextNode(text.slice(pos, span.start)));
     }
-    const href = /^http/i.test(url) ? url : "http://" + url;
+    const url = span.text;
     const a = document.createElement("a");
     a.className = "notes-link";
-    a.href = href;
-    a.target = "_blank";
-    a.rel = "noopener noreferrer";
+    a.dataset.href = url;
+    a.setAttribute("role", "button");
+    a.tabIndex = 0;
     a.textContent = url;
-    a.addEventListener("click", event => event.stopPropagation());
+    a.addEventListener("click", event => {
+      event.stopPropagation();
+      event.preventDefault();
+      if (options.onLinkClick) options.onLinkClick(url);
+    });
+    if (options.onLinkClick) {
+      a.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          options.onLinkClick(url);
+        }
+      });
+    }
     parent.appendChild(a);
-    pos = match.index + url.length;
-    URL_RE.lastIndex = pos;
+    pos = span.end;
   }
   if (pos < text.length) parent.appendChild(document.createTextNode(text.slice(pos)));
 }
@@ -359,7 +439,7 @@ export function renderNotes(notes, images, format, options = {}) {
           }
           fragment.appendChild(a);
         } else {
-          appendLinkified(fragment, piece);
+          appendLinkified(fragment, piece, options);
         }
       }
       if (index < pieces.length - 1) {

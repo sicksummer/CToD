@@ -3,14 +3,13 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Shows the content of a link (🔗) with Copy (and, where the link can be opened from here,
-// Goto: try its content as a web address).
+// Shows a link/address with Copy, Go (open in the browser) and Cancel.
 Dialog {
     id: root
 
     property string linkText: ""
     property var notesEditor: null
-    // Show the Goto button (main list / read-only view); off in the notes editor.
+    // Show the Go button (main list / read-only view); off in the notes editor.
     property bool showGoto: false
 
     anchors.centerIn: parent
@@ -67,7 +66,7 @@ Dialog {
         Button {
             objectName: "linkGotoButton"
             visible: root.showGoto
-            text: qsTr("Goto")
+            text: qsTr("Go")
             flat: true
             DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
             onClicked: {
@@ -79,7 +78,7 @@ Dialog {
         }
         Button {
             objectName: "linkCloseButton"
-            text: qsTr("Close")
+            text: qsTr("Cancel")
             flat: true
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
         }

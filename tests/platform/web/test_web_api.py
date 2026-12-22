@@ -158,17 +158,19 @@ def test_todo_crud_actions_trash_and_move(api, web):
     created = api.call("POST", "/api/v1/todos", token=token, body={
         "title": "first", "notes": "note text", "notesFormat": "", "dueDate": today,
         "dueTime": "09:00", "urgent": True, "repeat": True, "repeatUnit": "day",
-        "repeatEvery": 2, "location": "home", "diary": False, "address": False,
-        "startTime": "08:30", "endTime": "10:00"})
+        "repeatEvery": 2, "location": "home", "achievable": True})
     assert created.status == 200
     todo_id = api.data(created)["id"]
     detail = api.data(api.call("GET", f"/api/v1/todos/{todo_id}", token=token))["todo"]
     assert detail["title"] == "first" and detail["notes"] == "note text"
     assert detail["urgent"] is True and detail["repeat"] is True
     assert detail["repeatUnit"] == "day" and detail["repeatEvery"] == 2
-    assert detail["startTime"] == "08:30" and detail["endTime"] == "10:00"
+    assert detail["achievable"] is True
     assert detail["location"] == "home"
-    assert "priority" not in detail
+    assert detail["hash"] and detail["uuid"] and detail["createdAt"]
+    for removed in ("diary", "address", "startTime", "endTime", "chosenStartTime",
+                    "chosenEndTime", "expanded", "priority"):
+        assert removed not in detail, removed
 
     updated = api.call("PUT", f"/api/v1/todos/{todo_id}", token=token,
                        body={"title": "changed", "notes": "edited"})
@@ -181,13 +183,12 @@ def test_todo_crud_actions_trash_and_move(api, web):
     state = api.data(api.call("GET", "/api/v1/todos", token=token))
     item = next(entry for entry in state["todos"] if entry["id"] == todo_id)
     assert item["done"] is True and item["doneAt"] and item["doneDate"] == today
-    assert item["expanded"] is True and item["modifiedAt"]
+    assert item["hasNotes"] is True and item["modifiedAt"] and item["hash"]
+    assert "expanded" not in item
 
+    # Expanded state is local-only and the old endpoint is gone.
     assert api.call("POST", f"/api/v1/todos/{todo_id}/expanded", token=token,
-                    body={"expanded": False}).status == 200
-    item = next(entry for entry in api.data(
-        api.call("GET", "/api/v1/todos", token=token))["todos"] if entry["id"] == todo_id)
-    assert item["expanded"] is False
+                    body={"expanded": False}).status == 404
     assert api.call("POST", "/api/v1/todos/9999/expanded", token=token,
                     body={"expanded": True}).status == 404
 
@@ -227,6 +228,75 @@ def test_todo_crud_actions_trash_and_move(api, web):
     assert emptied.status == 200 and api.data(emptied)["removed"] == 1
     assert api.call("GET", "/api/v1/todos", token=token).status == 200
     assert api.call("GET", f"/api/v1/todos/{todo_id}/nope", token=token).status == 404
+
+
+def test_todo_save_conflicts_with_base_hash(api, web):
+    app, accounts, contexts, tmp_path = web
+    token = api.login(accounts, "alice", "pw")
+    created = api.data(api.call("POST", "/api/v1/todos", token=token,
+                                body={"title": "original", "notes": "n"}))
+    todo_id = created["id"]
+    created_dto = created["todo"]
+    assert created_dto["hash"] and created_dto["id"] == todo_id
+    listed = api.data(api.call("GET", "/api/v1/todos", token=token))["todos"][0]
+    assert listed["hash"] == created_dto["hash"]
+
+    # A stale base hash rejects the save and returns the current server version.
+    conflict = api.call("PUT", f"/api/v1/todos/{todo_id}", token=token,
+                        body={"title": "local edit", "notes": "n"},
+                        headers={"X-Base-Hash": "stale"})
+    assert conflict.status == 409
+    payload = api.data(conflict)
+    assert payload["error"] == "conflict"
+    assert payload["server"]["id"] == todo_id and payload["server"]["title"] == "original"
+    assert payload["serverHash"] == listed["hash"] and payload["serverHash"] != "stale"
+    unchanged = api.data(api.call("GET", f"/api/v1/todos/{todo_id}", token=token))["todo"]
+    assert unchanged["title"] == "original"
+
+    # Matching base hash saves and returns the new hash.
+    saved = api.call("PUT", f"/api/v1/todos/{todo_id}", token=token,
+                     body={"title": "changed", "notes": "n"},
+                     headers={"X-Base-Hash": listed["hash"]})
+    assert saved.status == 200
+    saved_dto = api.data(saved)["todo"]
+    assert saved_dto["title"] == "changed" and saved_dto["hash"] != listed["hash"]
+    detail = api.data(api.call("GET", f"/api/v1/todos/{todo_id}", token=token))["todo"]
+    assert detail["hash"] == saved_dto["hash"]
+
+    # Without X-Base-Hash the old unconditional behavior is kept.
+    assert api.call("PUT", f"/api/v1/todos/{todo_id}", token=token,
+                    body={"title": "no base", "notes": "n"}).status == 200
+    current = api.data(api.call("GET", f"/api/v1/todos/{todo_id}", token=token))["todo"]
+
+    # Done and delete also reject a stale base hash.
+    done_conflict = api.call("POST", f"/api/v1/todos/{todo_id}/done", token=token,
+                             body={"done": True}, headers={"X-Base-Hash": "old"})
+    assert done_conflict.status == 409 and api.data(done_conflict)["error"] == "conflict"
+    assert api.data(done_conflict)["server"]["done"] is False
+    assert api.call("POST", f"/api/v1/todos/{todo_id}/done", token=token,
+                    body={"done": True},
+                    headers={"X-Base-Hash": current["hash"]}).status == 200
+    done_list = api.data(api.call("GET", "/api/v1/todos", token=token))["todos"]
+    done = next(entry for entry in done_list if entry["id"] == todo_id)
+    assert done["done"] is True and done["hash"] and done["lastDay"] >= done["dueDate"]
+    delete_conflict = api.call("DELETE", f"/api/v1/todos/{todo_id}", token=token,
+                               headers={"X-Base-Hash": current["hash"]})
+    assert delete_conflict.status == 409 and api.data(delete_conflict)["error"] == "conflict"
+    assert api.data(delete_conflict)["server"]["id"] == todo_id
+    deleted = api.call("DELETE", f"/api/v1/todos/{todo_id}", token=token,
+                       headers={"X-Base-Hash": done["hash"]})
+    assert deleted.status == 200
+    trash = api.data(api.call("GET", "/api/v1/trash", token=token))["trash"]
+    assert [entry["id"] for entry in trash] == [todo_id] and trash[0]["deletedAt"]
+    assert trash[0]["hash"]
+
+    # A stale save on a server-deleted event reports no server row.
+    gone = api.call("PUT", f"/api/v1/todos/{todo_id}", token=token,
+                    body={"title": "revive"}, headers={"X-Base-Hash": done["hash"]})
+    assert gone.status == 409
+    gone_payload = api.data(gone)
+    assert gone_payload["error"] == "conflict" and gone_payload["server"] is None
+    assert gone_payload["serverHash"] == ""
 
 
 def test_image_upload_save_and_serving(api, web, qapp):

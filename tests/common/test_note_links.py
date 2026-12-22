@@ -4,6 +4,7 @@ from ctod.common.model import notes_rich_text
 from ctod.common.note_links import (
     LINK_ICON,
     LINK_NETWORK_ICON,
+    browser_link_spans,
     dump_format,
     goto_url,
     is_network_address,
@@ -103,14 +104,28 @@ def test_migrate_links_turns_text_links_and_old_icons_into_icons():
     assert migrate_links("plain", "") == ("plain", "")
 
 
-def test_notes_rich_text_uses_link_icons_and_grey_unlined_links():
+def test_notes_rich_text_uses_link_icons_and_blue_unlined_links():
     rich = notes_rich_text("a" + LINK_ICON + " b", [], '[[1,2,"example.com"]]')
-    assert ('<a href="example.com" style="color:#8E8E93;text-decoration:none;">'
+    assert ('<a href="example.com" style="color:#007AFF;text-decoration:none;">'
             + LINK_ICON + "</a>") in rich
     # Old text links are migrated in the rich text as well.
     migrated = notes_rich_text("old", [], '[[0,3,"https://example.com"]]')
-    assert ('old<a href="https://example.com" style="color:#8E8E93;text-decoration:none;">'
+    assert ('old<a href="https://example.com" style="color:#007AFF;text-decoration:none;">'
             + LINK_ICON + "</a>") in migrated
-    # A plain URL is still linkified, without the blue underline.
-    plain = notes_rich_text("see www.example.com")
-    assert 'style="color:#8E8E93;text-decoration:none;"' in plain
+    # Plain URLs, domains and IPs are linkified blue without underline.
+    plain = notes_rich_text("see www.example.com and 192.168.1.5:8080/x")
+    assert 'style="color:#007AFF;text-decoration:none;"' in plain
+    assert '<a href="https://www.example.com"' in plain
+    assert '<a href="https://192.168.1.5:8080/x"' in plain
+
+
+def test_browser_link_spans_detect_urls_domains_ips_and_ports():
+    text = "看 https://example.com/a?x=1. 和 www.example.com，example.org/p 以及 192.168.1.5:8080/x、localhost:3000"
+    spans = browser_link_spans(text)
+    assert [item[2] for item in spans] == [
+        "https://example.com/a?x=1", "www.example.com", "example.org/p",
+        "192.168.1.5:8080/x", "localhost:3000"]
+    assert browser_link_spans("foo@example.com 999.1.1.1 hello world") == []
+    assert is_network_address("192.168.1.5:8080/x")
+    assert is_network_address("localhost:3000")
+    assert not is_network_address("hello world")
