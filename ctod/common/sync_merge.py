@@ -379,6 +379,120 @@ def merge_rows(local_rows: Sequence[Dict], server_rows: Sequence[Dict],
     return result
 
 
+def merge_rows_report(local_rows: Sequence[Dict], server_rows: Sequence[Dict],
+                       baseline: Dict, next_id_hint: int = 1,
+                       baseline_order: Optional[Sequence] = None) -> tuple:
+    """Merge rows by UUID and report conflicts instead of resolving them.
+
+    A conflict is returned as a dict with the shared uuid, id, kind and the local / server
+    rows (``None`` on the side where the event is missing). The server keeps its own row in
+    the merged result; the app keeps its local row and shows a merge view.
+    """
+    local = {row["id"]: coerce_row(row) for row in local_rows}
+    server = {row["id"]: coerce_row(row) for row in server_rows}
+    base: Dict[int, str] = {}
+    for key, value in (baseline or {}).items():
+        try:
+            base[int(key)] = str(value)
+        except (TypeError, ValueError):
+            continue
+    _collapse_generated_copies(local, server, base)
+
+    local_by_uuid: Dict[str, Dict] = {}
+    for row in sorted(local.values(), key=lambda item: item["id"]):
+        local_by_uuid.setdefault(row["uuid"], row)
+    server_by_uuid: Dict[str, Dict] = {}
+    for row in sorted(server.values(), key=lambda item: item["id"]):
+        server_by_uuid.setdefault(row["uuid"], row)
+
+    used_ids = {row["id"] for row in server.values()}
+    next_id = max([int(next_id_hint or 1)] + [row_id + 1 for row_id in used_ids])
+    result: List[Dict] = []
+    conflicts: List[Dict] = []
+    aligned_local: Dict[int, Dict] = {}
+
+    all_uuids = set(local_by_uuid) | set(server_by_uuid)
+    ordered_uuids = sorted(
+        all_uuids,
+        key=lambda uuid: ((server_by_uuid.get(uuid) or local_by_uuid[uuid])["id"], uuid))
+    for uuid in ordered_uuids:
+        local_row = local_by_uuid.get(uuid)
+        server_row = server_by_uuid.get(uuid)
+        if local_row is not None and server_row is not None:
+            base_hash = base.get(server_row["id"])
+            if base_hash is None and local_row["id"] != server_row["id"]:
+                base_hash = base.get(local_row["id"])
+            aligned_local[server_row["id"]] = local_row
+            local_hash = row_hash(local_row)
+            server_hash = row_hash(server_row)
+            local_unchanged = _matches_baseline(local_row, base_hash, local_hash)
+            server_unchanged = _matches_baseline(server_row, base_hash, server_hash)
+            if local_hash == server_hash:
+                result.append(server_row)
+            elif local_unchanged and not server_unchanged:
+                result.append(server_row)
+            elif server_unchanged and not local_unchanged:
+                result.append(coerce_row({**local_row, "id": server_row["id"],
+                                          "uuid": server_row["uuid"]}))
+            else:
+                result.append(server_row)
+                conflicts.append({
+                    "uuid": uuid,
+                    "id": server_row["id"],
+                    "kind": "both",
+                    "local": local_row,
+                    "server": server_row,
+                    "baseHash": base_hash,
+                })
+        elif local_row is not None:
+            base_hash = base.get(local_row["id"])
+            if base_hash is None:
+                assigned_id = local_row["id"]
+                if assigned_id in used_ids:
+                    assigned_id = next_id
+                    next_id += 1
+                used_ids.add(assigned_id)
+                applied = coerce_row({**local_row, "id": assigned_id})
+                result.append(applied)
+                aligned_local[assigned_id] = local_row
+            elif _matches_baseline(local_row, base_hash):
+                # Deleted on the server and unchanged in the app.
+                aligned_local[local_row["id"]] = local_row
+            else:
+                aligned_local[local_row["id"]] = local_row
+                conflicts.append({
+                    "uuid": uuid,
+                    "id": local_row["id"],
+                    "kind": "local_only",
+                    "local": local_row,
+                    "server": None,
+                    "baseHash": base_hash,
+                })
+        elif server_row is not None:
+            base_hash = base.get(server_row["id"])
+            if base_hash is None:
+                result.append(server_row)
+            elif _matches_baseline(server_row, base_hash):
+                # Deleted in the app and unchanged on the server.
+                pass
+            else:
+                result.append(server_row)
+                conflicts.append({
+                    "uuid": uuid,
+                    "id": server_row["id"],
+                    "kind": "server_only",
+                    "local": None,
+                    "server": server_row,
+                    "baseHash": base_hash,
+                })
+
+    if baseline_order is not None:
+        server_map = {row["id"]: row for row in server.values()}
+        _apply_order(result, aligned_local, server_map, baseline_order)
+    result.sort(key=lambda row: row["id"])
+    return result, conflicts
+
+
 def image_kind(name: str) -> bool:
     """Whether name looks like a supported image file name."""
     lower = (name or "").lower()
