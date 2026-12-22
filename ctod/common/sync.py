@@ -99,10 +99,6 @@ class SyncService(QObject):
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(800)
         self._debounce.timeout.connect(self.syncNow)
-        self._poll = QTimer(self)
-        self._poll.setInterval(15 * 1000)
-        self._poll.timeout.connect(self._poll_sync)
-        self._poll.start()
         for signal in (model.rowsInserted, model.rowsRemoved, model.rowsMoved, model.modelReset):
             signal.connect(self._schedule_sync)
         model.dataChanged.connect(self._on_data_changed)
@@ -209,8 +205,7 @@ class SyncService(QObject):
         self.loginFailed.emit(code)
 
     def shutdown(self) -> None:
-        """Stops the sync timers and the request in flight when the app exits."""
-        self._poll.stop()
+        """Stops the sync debounce timer and the request in flight when the app exits."""
         self._debounce.stop()
         self._logged_in = False
         self._syncing = False
@@ -244,14 +239,13 @@ class SyncService(QObject):
         if self._logged_in:
             self.syncNow()
 
-    def _poll_sync(self) -> None:
-        if self._logged_in and not self._connecting and not self._syncing:
-            self.syncNow()
-
     def _on_data_changed(self, _top_left=None, _bottom_right=None, roles=()) -> None:
-        """Sync after a todo changed, except when only the local row display (expanded) changed."""
+        """Sync after a todo actually changed. The local row display (expanded) and values that
+        only depend on the current day (last day, delay count) are not saved changes, so they do
+        not trigger a sync."""
         roles = list(roles or [])
-        if roles and all(role == self._model.ExpandedRole for role in roles):
+        derived = {self._model.ExpandedRole, self._model.LastDayRole, self._model.DelayTimesRole}
+        if roles and all(role in derived for role in roles):
             return
         self._schedule_sync()
 
@@ -370,8 +364,8 @@ class SyncService(QObject):
         # replacing them with the older answer: the answer becomes the new baseline and the next
         # sync, started right away, merges the local changes into it.
         local_changes = self._local_rows_changed()
-        # Nothing changed on either side (the usual periodic sync): leave the local rows and the
-        # model alone. Reloading them would reset the lists and jump back to the top.
+        # Nothing changed on either side: leave the local rows and the model alone. Reloading them
+        # would reset the lists and jump back to the top.
         if not local_changes and self._rows_differ(rows):
             try:
                 self._applying = True

@@ -70,7 +70,6 @@ function loginErrorMessage(err) {
 }
 
 function showLogin() {
-  store.stopPolling();
   if (activeTrash) { activeTrash.close(); activeTrash = null; }
   if (mainView) { mainView.destroy(); mainView = null; }
   clearEscStack();
@@ -138,7 +137,6 @@ async function enterApp() {
     onLogout: () => doLogout(),
   });
   mainView.render();
-  store.startPolling();
   if (!appStarted) {
     appStarted = true;
     store.subscribe(() => {
@@ -175,24 +173,6 @@ document.addEventListener("keydown", event => {
     event.preventDefault();
   }
 });
-
-// Refresh as soon as the Web App / Safari comes back to the foreground. iOS standalone Web Apps
-// do not always fire visibilitychange on resume and may suspend the polling timer, so also react
-// to pageshow / focus / online and to the first touch after a pause.
-function pollOnResume() {
-  if (store.state) store.pollRevision();
-}
-
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "hidden") pollOnResume();
-});
-window.addEventListener("pageshow", pollOnResume);
-window.addEventListener("focus", pollOnResume);
-window.addEventListener("online", pollOnResume);
-document.addEventListener("resume", pollOnResume);
-document.addEventListener("pointerdown", () => {
-  if (store.state) store.pollRevisionIfStale(5000);
-}, true);
 
 setUnauthorizedHandler(async () => {
   if (!store.state) return;

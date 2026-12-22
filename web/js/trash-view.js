@@ -84,6 +84,5 @@ export function openTrashView() {
   }
 
   render();
-  store.pollRevision().catch(() => {});
   return { close, render, isOpen: () => !closed };
 }

@@ -25,8 +25,6 @@ export class Store {
     this.clockBase = null;
     this.refreshing = null;
     this._refreshingNow = null;
-    this._pollingRevision = null;
-    this._lastPollStarted = 0;
     this._manualSyncing = false;
     // Whether each row shows its notes is kept in this browser only (see setExpanded); it is not
     // saved on the server and not synced between devices.
@@ -124,54 +122,8 @@ export class Store {
 
   async logout() {
     try { await apiLogout(); } catch { /* session may already be gone */ }
-    this.stopPolling();
     this.state = null;
     this.clockBase = null;
-  }
-
-  startPolling() {
-    if (this.pollingTimer) clearInterval(this.pollingTimer);
-    this.pollingTimer = setInterval(() => {
-      // Do not check document.visibilityState here: in an iOS standalone Web App it can stay
-      // "hidden" after returning from the background, which stopped all polling until a reopen.
-      if (this.state) this.pollRevision();
-    }, 15000);
-  }
-
-  stopPolling() {
-    if (this.pollingTimer) clearInterval(this.pollingTimer);
-    this.pollingTimer = null;
-  }
-
-  async pollRevision() {
-    if (!this.state) return;
-    if (this._pollingRevision) return this._pollingRevision;
-    this._lastPollStarted = Date.now();
-    this._pollingRevision = (async () => {
-      try {
-        const data = await apiGet("/api/v1/revision");
-        const todayChanged = data.today !== this.state.today;
-        this.syncClock(data.serverNow, data.today);
-        if (data.revision !== this.state.revision) {
-          await this.refresh();
-        } else if (todayChanged) {
-          this.state.today = data.today;
-          this.emit({ kind: "clock" });
-        }
-      } catch (err) {
-        if (err && err.status === 401) return;
-        console.warn("poll failed", err);
-      } finally {
-        this._pollingRevision = null;
-      }
-    })();
-    return this._pollingRevision;
-  }
-
-  pollRevisionIfStale(maxAgeMs = 5000) {
-    if (!this.state || this._pollingRevision) return;
-    if (Date.now() - this._lastPollStarted < maxAgeMs) return;
-    this.pollRevision();
   }
 
   async refresh() {
