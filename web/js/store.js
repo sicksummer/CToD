@@ -372,9 +372,9 @@ export class Store {
     this._sortTodos();
   }
 
-  _commitTodos(data, changed = true) {
+  _commitTodos(data) {
     if (data && typeof data.revision === "number") this.state.revision = data.revision;
-    if (changed) this.hasLocalChanges = true;
+    this.hasLocalChanges = this.conflicts.length > 0;
     this.emit({ kind: "todos" });
   }
 
@@ -735,7 +735,6 @@ export class Store {
   }
 
   async moveTodo(todoId, toId) {
-    const beforeOrder = (this.state.todos || []).map(todo => todo.id).join(",");
     const data = await apiPost("/api/v1/todos/move", { id: todoId, toId });
     if (data && Array.isArray(data.order)) {
       const byId = new Map((this.state.todos || []).map(todo => [todo.id, todo]));
@@ -750,8 +749,7 @@ export class Store {
       for (const todo of byId.values()) ordered.push(todo);
       this.state.todos = ordered;
     }
-    const afterOrder = (this.state.todos || []).map(todo => todo.id).join(",");
-    this._commitTodos(data, beforeOrder !== afterOrder);
+    this._commitTodos(data);
   }
 
   async copyTodo(todoId, day) {
