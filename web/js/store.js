@@ -28,6 +28,7 @@ export class Store {
     this._manualSyncing = false;
     this.lastSyncResult = null;
     this.hasLocalChanges = false;
+    this._syncedOrder = null;
     // Whether each row shows its notes is kept in this browser only (see setExpanded); it is not
     // saved on the server and not synced between devices.
     this._expanded = {};
@@ -106,6 +107,7 @@ export class Store {
     };
     this._applyExpanded();
     this.hasLocalChanges = false;
+    this._syncedOrder = (this.state.todos || []).map(todo => todo.id);
     this.clockBase = null;
     this.syncClock(data.serverNow, data.today);
   }
@@ -127,6 +129,7 @@ export class Store {
     try { await apiLogout(); } catch { /* session may already be gone */ }
     this.state = null;
     this.clockBase = null;
+    this._syncedOrder = null;
   }
 
   _syncTodoSignature(todo) {
@@ -136,7 +139,21 @@ export class Store {
     return JSON.stringify(copy);
   }
 
-  _syncSummary(oldTodos, newTodos) {
+  _orderChanged(oldOrder, newOrder) {
+    const oldSet = new Set(oldOrder);
+    const newSet = new Set(newOrder);
+    if (oldOrder.filter(id => newSet.has(id)).join(",") !== newOrder.filter(id => oldSet.has(id)).join(",")) {
+      return true;
+    }
+    let seenExisting = false;
+    for (let i = newOrder.length - 1; i >= 0; i--) {
+      if (oldSet.has(newOrder[i])) seenExisting = true;
+      else if (seenExisting) return true;
+    }
+    return false;
+  }
+
+  _syncSummary(oldTodos, newTodos, syncedOrder) {
     const oldByUuid = new Map(oldTodos.map(todo => [this._expandedKey(todo), todo]));
     const newByUuid = new Map(newTodos.map(todo => [this._expandedKey(todo), todo]));
     let newFromServer = 0;
@@ -150,9 +167,13 @@ export class Store {
     for (const uuid of oldByUuid.keys()) {
       if (!newByUuid.has(uuid)) deletedServerToLocal += 1;
     }
+    const baselineOrder = Array.isArray(syncedOrder)
+      ? syncedOrder
+      : oldTodos.map(todo => todo.id);
     return {
       newFromServer, newToServer: 0, updatedFromServer, updatedToServer: 0,
       deletedLocalToServer: 0, deletedServerToLocal, conflicts: 0,
+      orderChanged: this._orderChanged(baselineOrder, newTodos.map(todo => todo.id)),
     };
   }
 
@@ -161,6 +182,7 @@ export class Store {
     if (this.refreshing) return this.refreshing;
     this.refreshing = (async () => {
       const oldTodos = (this.state.todos || []).map(todo => ({ ...todo }));
+      const syncedOrder = this._syncedOrder;
       const [todosData, trashData, patternsData] = await Promise.all([
         apiGet("/api/v1/todos"),
         apiGet("/api/v1/trash"),
@@ -177,7 +199,8 @@ export class Store {
       if (typeof todosData.amapEnabled === "boolean") this.state.amapEnabled = todosData.amapEnabled;
       if (todosData.today) this.state.today = todosData.today;
       this.syncClock(todosData.serverNow, todosData.today);
-      this.lastSyncResult = this._syncSummary(oldTodos, this.state.todos);
+      this.lastSyncResult = this._syncSummary(oldTodos, this.state.todos, syncedOrder);
+      this._syncedOrder = this.state.todos.map(todo => todo.id);
       this.hasLocalChanges = false;
       this.emit({ kind: "refresh" });
     })().finally(() => { this.refreshing = null; });

@@ -834,6 +834,9 @@ export class MainView {
       t("%1 deleted locally and synced to server", summary.deletedLocalToServer));
     add("deletedServerToLocal", summary.deletedServerToLocal, "delete", "arrowDown", "#FF9500",
       t("%1 deleted on server and synced to local", summary.deletedServerToLocal));
+    if (summary.orderChanged === true) {
+      tokens.push({ key: "orderChanged", text: t("Order changed"), icon: "swapVert", arrow: "", color: "#5856D6", label: t("Order changed") });
+    }
     add("conflicts", summary.conflicts, "warning", "", "#FF3B30", t("%1 conflict(s)", summary.conflicts));
     if (tokens.length === 0) {
       tokens.push({ key: "upToDate", text: t("Up to date"), icon: "check", arrow: "", color: "#248A3D", label: t("Up to date") });

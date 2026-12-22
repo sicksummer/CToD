@@ -75,8 +75,9 @@ class SyncService(QObject):
     localChangesChanged = Signal()
     # Counts of the events moved by a successful manual sync:
     # new from server, new to server, updated from server, updated to server,
-    # deleted locally and synced to server, deleted on server and synced to local, conflicts.
-    syncResult = Signal(int, int, int, int, int, int, int)
+    # deleted locally and synced to server, deleted on server and synced to local, conflicts,
+    # and whether the active rows' order changed.
+    syncResult = Signal(int, int, int, int, int, int, int, bool)
 
     def __init__(self, repo: TodoRepository, model: TodoListModel, data_dir: Path,
                  settings: QSettings, parent=None, pattern_store=None, amap_service=None):
@@ -772,8 +773,35 @@ class SyncService(QObject):
             log.exception("sync: cannot read local rows")
             return True
 
+    @staticmethod
+    def _order_has_changed(rows: List[dict], baseline_order: Optional[List[int]]) -> bool:
+        """Whether the active order differs from the baseline (ignoring pure additions/deletions)."""
+        if baseline_order is None:
+            return False
+        try:
+            active = sorted((row for row in rows if not row.get("deleted_at")),
+                            key=lambda row: (int(row.get("sort_index") or 0),
+                                             int(row["id"])))
+            final_order = [int(row["id"]) for row in active]
+            baseline = [int(value) for value in baseline_order]
+        except (KeyError, TypeError, ValueError):
+            return False
+        base_set = set(baseline)
+        final_set = set(final_order)
+        common_final = [value for value in final_order if value in base_set]
+        common_base = [value for value in baseline if value in final_set]
+        if common_final != common_base:
+            return True
+        seen_existing = False
+        for value in reversed(final_order):
+            if value in base_set:
+                seen_existing = True
+            elif seen_existing:
+                return True
+        return False
+
     def _sync_result_counts(self, rows: List[dict],
-                            conflicts: List[dict]) -> Tuple[int, int, int, int, int, int, int]:
+                            conflicts: List[dict]) -> Tuple[int, int, int, int, int, int, int, bool]:
         """Counts of what this sync moved, for the brief summary beside the sync button."""
         pre_by_uuid: Dict[str, dict] = {}
         for raw in self._sent_rows or []:
@@ -833,8 +861,10 @@ class SyncService(QObject):
             if uuid in final_by_uuid or uuid in conflict_uuids:
                 continue
             deleted_server_to_local += 1
+        order_changed = self._order_has_changed(rows, self._load_order_baseline())
         return (new_from_server, new_to_server, updated_from_server, updated_to_server,
-                deleted_local_to_server, deleted_server_to_local, len(conflict_uuids))
+                deleted_local_to_server, deleted_server_to_local, len(conflict_uuids),
+                order_changed)
 
     def _finish_sync_ok(self) -> None:
         result = self._pending_result

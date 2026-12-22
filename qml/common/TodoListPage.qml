@@ -63,6 +63,11 @@ Page {
                          text: String(r.deletedServerToLocal), color: "#FF9500",
                          label: qsTr("%1 deleted on server and synced to local").arg(r.deletedServerToLocal) })
         }
+        if (r.orderChanged === true) {
+            items.push({ key: "orderChanged", icon: "swapVert", arrow: "",
+                         text: qsTr("Order changed"), color: "#5856D6",
+                         label: qsTr("Order changed") })
+        }
         if (r.conflicts > 0) {
             items.push({ key: "conflicts", icon: "warning", arrow: "",
                          text: String(r.conflicts), color: "#FF3B30",
@@ -85,7 +90,7 @@ Page {
         target: page.syncService
         ignoreUnknownSignals: true
         function onSyncResult(newFromServer, newToServer, updatedFromServer, updatedToServer,
-                              deletedLocalToServer, deletedServerToLocal, conflicts) {
+                              deletedLocalToServer, deletedServerToLocal, conflicts, orderChanged) {
             page.syncResult = {
                 "newFromServer": newFromServer,
                 "newToServer": newToServer,
@@ -93,7 +98,8 @@ Page {
                 "updatedToServer": updatedToServer,
                 "deletedLocalToServer": deletedLocalToServer,
                 "deletedServerToLocal": deletedServerToLocal,
-                "conflicts": conflicts
+                "conflicts": conflicts,
+                "orderChanged": orderChanged
             }
             page.syncResultVisible = true
             syncResultTimer.restart()
