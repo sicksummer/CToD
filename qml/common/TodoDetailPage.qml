@@ -23,7 +23,8 @@ Page {
     // no position source is available).
     property bool showLocateButton: true
     property int todoId: -1
-    // Due date ("YYYY-MM-DD") of a new todo, e.g. the day selected in the date view.
+    // The day chosen when creating a new todo ("YYYY-MM-DD", e.g. the day selected in the date
+    // view): today or an earlier day creates it today, a later day on that day (see load()).
     property string defaultDate: ""
 
     signal closeRequested()
@@ -54,8 +55,9 @@ Page {
         && cursorFormat.linkStart < cursorFormat.linkEnd
     // Where "+" inserts images: the notes cursor if the notes have focus, else the end.
     property int imageInsertPosition: -1
-    // The todo's day: today for new todos (or the day picked in the date view); changed in the
-    // "Date" card, to today or later (any day in test mode). Older todos may have none.
+    // The todo's day: today for new todos (or the day picked in the date view when that is
+    // later); changed in the "Date" card when editing, to today or later (any day in test mode).
+    // Older todos may have none.
     property bool hasDate: false
     property date selectedDate: new Date()
     property bool dateExpanded: false
@@ -389,7 +391,10 @@ Page {
             achievable = t.achievable
         } else {
             hasDate = true
-            selectedDate = defaultDate !== "" ? new Date(defaultDate + "T00:00:00") : new Date()
+            // The date is not chosen here: created on the picked day when that is later, otherwise
+            // today. It only shows up when that day arrives; "Created" is the actual creation time.
+            const today = isoDate(new Date())
+            selectedDate = new Date((defaultDate > today ? defaultDate : today) + "T00:00:00")
             repeatEditor.setStart("", isoDate(selectedDate))
             achievable = true
         }
@@ -1284,12 +1289,15 @@ Page {
                     }
                 }
 
-                // The day (a todo that cannot be completed may be on any day, earlier ones too).
+                // The day, when editing an existing todo (a new todo has no date to choose here,
+                // see load(); a todo that cannot be completed may be on any day, earlier too).
                 SectionHeader {
                     text: qsTr("Date")
+                    visible: page.todoId >= 0
                 }
                 Card {
                     objectName: "dateTimeCard"
+                    visible: page.todoId >= 0
                     enabled: !page.readOnly
 
                     ValueRow {
@@ -1318,7 +1326,7 @@ Page {
                 }
                 Label {
                     objectName: "dateTimeHint"
-                    visible: !page.plain && text !== ""
+                    visible: page.todoId >= 0 && !page.plain && text !== ""
                     text: page.dateInvalid ? qsTr("Choose today or a later day") : ""
                     color: page.dateInvalid ? "#FF3B30" : "#8E8E93"
                     font.pixelSize: 12

@@ -42,7 +42,8 @@ ApplicationWindow {
 
     Material.accent: "#007AFF"
 
-    // defaultDate ("YYYY-MM-DD" or "") is the due date of a new todo.
+    // defaultDate ("YYYY-MM-DD" or "") is the day picked when creating a todo: today or an
+    // earlier day creates it today, a later day on that day (see TodoDetailPage.load()).
     function openDetail(todoId, defaultDate) {
         stack.push(detailComponent, { todoId: todoId, defaultDate: defaultDate || "" })
     }

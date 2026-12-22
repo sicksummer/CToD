@@ -140,9 +140,8 @@ export class MainView {
   _handleDayHold(date) {
     store.state.selectedDate = date;
     store.emit({ kind: "date" });
-    if (date >= store.state.today) {
-      this.callbacks.onOpenDetail(-1, { defaultDate: date });
-    }
+    // The picked day: today's event when it is today or earlier, else on that later day.
+    this.callbacks.onOpenDetail(-1, { defaultDate: date });
   }
 
   // The main page has no sub-views to go back from (the back gesture leaves it to the browser).
@@ -741,9 +740,8 @@ export class MainView {
       this._renderProgress();
       this._renderList(this.dayList, this.dayEmpty, store.dayTodos().map(todo => this._buildRow(todo, "day", this.dayList)));
     }
-    // No new tasks on a past day.
-    const showFab = state.selectedDate >= state.today;
-    this.fab.style.display = showFab ? "" : "none";
+    // Also for a past selected day: a new event is then created for today (see detail-view.js).
+    this.fab.style.display = "";
   }
 
   _renderList(list, emptyEl, rows) {

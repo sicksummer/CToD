@@ -422,11 +422,11 @@ Page {
             heightBudget: page.height * 0.55
             Layout.fillWidth: true
             onPicked: function(date) { selectedDate = date }
-            // Holding a day adds a todo on it: today or later, like "+" (any day in test mode).
+            // Holding a day adds a todo from that day, like "+": today or an earlier day creates
+            // it today, a later day on that day (see TodoDetailPage.load()).
             onHeld: function(date) {
                 selectedDate = date
-                if (page.isoDate(date) >= page.isoDate(new Date()) || page.todoModel.testMode)
-                    page.newRequested(page.isoDate(date))
+                page.newRequested(page.isoDate(date))
             }
         }
 
@@ -948,9 +948,7 @@ Page {
 
     RoundButton {
         objectName: "addButton"
-        // No new tasks on a past day (any day in test mode).
-        visible: page.isoDate(dayCalendar.selectedDate) >= page.isoDate(page.now)
-                 || page.todoModel.testMode
+        // Creates from the selected day: today when that is today or earlier, else on that day.
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 24

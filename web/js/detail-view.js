@@ -161,7 +161,9 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
     state.achievable = todo.achievable !== false;
   } else {
     state.hasDate = true;
-    state.selectedDate = defaultDate || store.state.today;
+    // The date is not chosen here: created on the picked day when that is later, otherwise today.
+    // It only shows up when that day arrives; the creation time stays the actual time.
+    state.selectedDate = defaultDate && defaultDate > store.state.today ? defaultDate : store.state.today;
     setRepeatStart("", state.selectedDate);
     state.achievable = true;
   }
@@ -543,7 +545,8 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
     addImageButton.style.display = editor ? "" : "none";
     if (editor) updateToolbarState();
 
-    // Date
+    // Date (only when editing; a new todo takes the day picked in the date view, see above)
+    dateSection.style.display = state.todoId >= 0 ? "" : "none";
     dateSectionHeader.textContent = t("Date");
     dateRow.set({
       value: state.hasDate ? formatLongDate(state.selectedDate) : t("No date"),
