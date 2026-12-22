@@ -76,6 +76,7 @@ PYTHON=/path/to/python.exe ./deploy.sh   # 指定 Python；不指定时依次找
 
 ## 验证状态
 
+- 复制 BMP 之外的表情（📌、🔴、✅ 等）后面的文字（`ctod/common/notes.py` 的 `text_index`：`copySelection` / `copyText` 收到的是 Qt 的 UTF-16 位置，先换成 Python 字符下标再截取，原来每个这样的表情会让选区右移一位，选“📌test”里的 test 只复制到 est 和后面的换行）已在 Windows 真实窗口里用模拟选中 + Ctrl+C 验证过：列表行展开的备注和详细信息页的备注里，📌 后在行尾的 test、🔴 后的 line、跨行的 test↵next、两个表情后的 end、只选表情本身都复制出完全一致的文字，连跑 3 次都通过。
 - 日期标题行的前一天 / 今天 / 后一天按钮（`qml/common/TodoListPage.qml` 的 `showDay()`，`qml/common/Icon.qml` 新增 `chevronLeft` / `chevronRight` / `today`）已在 Windows 真实窗口里用模拟点击验证过（中英文界面，截图核对）：启动时在今天且“今天”按钮变灰；后一天、再后一天、回到今天、前一天都显示对应那天的任务，日历选中日期跟着变；从月末按后一天跳到下月 1 日且日历翻到下个月（12 月 31 日 → 次年 1 月 1 日）。手机上的点按**未验证**（共用 QML）。
 - 列表行只在单击标题行时展开/折叠、展开的备注可选中复制（`qml/common/TodoDelegate.qml` 的 `onTitleLine`、`notesText`、`copyNotes`）已在 Windows 真实窗口里用模拟鼠标/按键验证过（中英文界面，截图核对）：单击备注、单击最下面的时间行都不折叠；鼠标拖动选中备注文字，Ctrl+C 复制的就是选中的文字；以前右键弹出的“复制 / 全部复制”菜单现已改为右键不显示（见下一条）；备注里的链接单击照常打开且不折叠；单击标题行折叠、再单击展开；从标题行左滑打开左滑按钮、长按标题行拿起这一行。
 - 主界面备注右键不显示“复制 / 全部复制”菜单（`qml/common/TodoDelegate.qml` 去掉 `notesText` 的右键 `TapHandler`，保留触屏长按的 `TapHandler` 和 `notesMenu`；`web/js/main-view.js` 去掉 `notesEl` 的 `contextmenu` 弹出菜单，监听只 `preventDefault()`/`stopPropagation()`，保留触屏长按的 `_openNotesMenu`）：已在 Windows 上用真实 `Main.qml`/`ListView` 的 `TodoDelegate` 验证右键备注后 `notesMenu.visible=false`（触屏菜单项仍在）；Web 用 Edge 无头浏览器（CDP）在列表备注上真实右键（按下/抬起），不再出现 `.popover` 菜单且无 JS 报错。

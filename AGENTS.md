@@ -73,6 +73,7 @@
 
 快速模式每次改动后在这里追加一条（功能、改动的文件、跳过了什么）；全流程模式补齐后删除对应条目（见第 1 节）。
 
+- 修复复制表情后面的文字少第一个字、多一个换行（`ctod/common/notes.py` 新增 `text_index`，`NotesEditor.copySelection` / `copyText` 先把 UTF-16 位置换成字符下标；`PLAT.md`）：跳过了单元测试（`text_index` 的 BMP 内外字符、代理对中间的位置、-1；`copyText` / `copySelection` 在表情后、跨行、行尾的选区），放 `tests/common/test_notes.py`；`tests/ui/ui_full_test.py` 的复制检查项；全量 pytest / 全量 QML 检查（只跑了 `test_notes.py` 和该功能的真实窗口检查）。
 - 日期标题行的前一天 / 今天 / 后一天按钮（`qml/common/TodoListPage.qml` 的 `showDay()` 和三个按钮、`qml/common/Icon.qml` 新增 `chevronLeft` / `chevronRight` / `today`、翻译、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了 `tests/ui/ui_full_test.py` 的检查项（三个按钮切换日期、今天时“今天”变灰、跨月跨年、日历隐藏时可用、中英文提示）以及全量 pytest / 全量 QML 检查（只验证了该功能、`qmllint`、`test_i18n.py` 和启动检查）。
 - Windows 日期视图快捷键 Ctrl+Q（显示/隐藏日历）/ Ctrl+W（显示/隐藏已完成）（`qml/common/Main.qml`、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了单元测试、`tests/ui/ui_full_test.py` 的快捷键检查项、以及全量 pytest / 全量 QML 检查（只验证了这两个快捷键和启动检查）。
 - Web 端移除快捷键（`web/js/app.js`、`web/js/main-view.js`、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了 `tests/ui/web_full_test.py` 的更新（其中 Ctrl+A / Ctrl+D / Ctrl+T / Ctrl+M / Ctrl+E 检查现在会失败，且部分步骤用 Ctrl+T 打开垃圾箱需改为通过菜单/按钮），以及全量 pytest / 全量 QML 检查（只验证了 Web 端不再响应 Ctrl 快捷键、Esc 仍可关闭弹窗和返回）。

@@ -516,6 +516,22 @@ def _document_position(notes: str, index: int) -> int:
     return len(notes[:index].encode("utf-16-le")) // 2
 
 
+def text_index(notes: str, position: int) -> int:
+    """The Python string index in notes of a QTextDocument / TextEdit position (UTF-16 code
+    units: an emoji such as 📌 outside the BMP counts as 2 there, as 1 in Python). -1 stays -1
+    (all of the notes); a position inside a surrogate pair goes to the start of its character."""
+    if position < 0:
+        return position
+    units = 0
+    for index, ch in enumerate(notes):
+        if units >= position:
+            return index
+        units += 2 if ord(ch) > 0xFFFF else 1
+        if units > position:
+            return index
+    return len(notes)
+
+
 def _clear_extra_links(document: QTextDocument, notes: str, raw: Sequence[Run],
                        expected: Sequence[Run]) -> None:
     """Clear link formatting from the parts of raw runs that are not in an expected run."""
@@ -665,15 +681,19 @@ class NotesEditor(QObject):
 
     @Slot(QObject, int, int, result=bool)
     def copySelection(self, quick_document, start, end) -> bool:
-        """Copies the selected part of the editor's notes (text, images and links)."""
+        """Copies the selected part of the editor's notes (text, images and links); start / end
+        are the editor's (UTF-16) positions."""
         document = _text_document(quick_document)
         notes, images, runs = _read(document)
-        return copy_notes(notes, images, dump_format(runs), start, end)
+        return copy_notes(notes, images, dump_format(runs), text_index(notes, start), text_index(notes, end))
 
     @Slot(str, "QVariantList", str, int, int, result=bool)
     def copyText(self, notes, images, fmt, start, end) -> bool:
-        """Copies notes from a list row (start / end -1: all of them)."""
-        return copy_notes(notes or "", [str(u) for u in images or []], fmt or "", start, end)
+        """Copies notes from a list row (start / end -1: all of them); start / end are the row's
+        TextEdit (UTF-16) positions."""
+        notes = notes or ""
+        return copy_notes(notes, [str(u) for u in images or []], fmt or "",
+                          text_index(notes, start), text_index(notes, end))
 
     @Slot(QObject, int, int, result=bool)
     def pasteNotes(self, quick_document, start, end) -> bool:
