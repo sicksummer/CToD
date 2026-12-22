@@ -695,7 +695,14 @@ Page {
             Layout.fillWidth: true
             Layout.fillHeight: true
             move: Transition { NumberAnimation { properties: "x,y"; duration: 150; easing.type: Easing.OutCubic } }
-            displaced: Transition { NumberAnimation { properties: "x,y"; duration: 150; easing.type: Easing.OutCubic } }
+            // Only animate rows moving out of the way while dragging: during hide/show filtering
+            // this transition leaves variable-height (expanded) rows and the rows after them at
+            // wrong positions once a completed row is inserted again.
+            displaced: dayList.draggingId >= 0 ? dragDisplaced : null
+            Transition {
+                id: dragDisplaced
+                NumberAnimation { properties: "x,y"; duration: 150; easing.type: Easing.OutCubic }
+            }
 
             Label {
                 anchors.centerIn: parent
