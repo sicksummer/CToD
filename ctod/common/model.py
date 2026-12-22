@@ -169,6 +169,8 @@ def _parse_stamp(text: str) -> datetime:
 
 
 class TodoListModel(QAbstractListModel):
+    dragStarted = Signal()
+    dragFinished = Signal(bool)
     IdRole = Qt.UserRole + 1
     TitleRole = Qt.UserRole + 2
     NotesRole = Qt.UserRole + 3
@@ -215,6 +217,8 @@ class TodoListModel(QAbstractListModel):
         self._items = repo.list()
         self._today = date.today()
         self._revision = 0
+        self._drag_active = False
+        self._drag_changed = False
         # Test mode (About -> tap the version 5 times): todos on earlier days can be added and
         # completed ones there changed or reopened. Not saved: every start is in normal mode.
         self._test_mode = False
@@ -423,6 +427,26 @@ class TodoListModel(QAbstractListModel):
         """Row of the todo with this id, or -1."""
         return self._row_of(todo_id)
 
+    def begin_drag(self) -> None:
+        """A row was picked up: sync waits until it is dropped (see end_drag)."""
+        if self._drag_active:
+            return
+        self._drag_active = True
+        self._drag_changed = False
+        self.dragStarted.emit()
+
+    def end_drag(self) -> None:
+        """The dragged row was dropped: sync the final order once."""
+        if not self._drag_active:
+            return
+        self._drag_active = False
+        changed = self._drag_changed
+        self._drag_changed = False
+        self.dragFinished.emit(changed)
+
+    def drag_active(self) -> bool:
+        return self._drag_active
+
     def move_row(self, from_row: int, to_row: int) -> bool:
         """Move a todo to another position (drag and drop); the order is saved."""
         if not (0 <= from_row < len(self._items)) or not (0 <= to_row < len(self._items)):
@@ -432,6 +456,8 @@ class TodoListModel(QAbstractListModel):
         destination = to_row if to_row < from_row else to_row + 1
         if not self.beginMoveRows(QModelIndex(), from_row, from_row, QModelIndex(), destination):
             return False
+        if self._drag_active:
+            self._drag_changed = True
         item = self._items.pop(from_row)
         self._items.insert(to_row, item)
         for index, todo in enumerate(self._items):
@@ -1186,6 +1212,20 @@ class TodoFilterModel(QAbstractProxyModel):
         self.dateChanged.emit()
 
     date = Property(str, _get_date, _set_date, notify=dateChanged)
+
+    @Slot()
+    def beginDrag(self):
+        """A row was picked up in this view: do not sync the intermediate order."""
+        source = self.sourceModel()
+        if source is not None:
+            source.begin_drag()
+
+    @Slot()
+    def endDrag(self):
+        """The dragged row was dropped: sync the final order once."""
+        source = self.sourceModel()
+        if source is not None:
+            source.end_drag()
 
     @Slot(int, int, result=bool)
     def moveRow(self, from_row, to_row):

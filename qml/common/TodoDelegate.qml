@@ -239,6 +239,7 @@ SwipeDelegate {
         dragging = true
         view.draggingId = dragId
         view.interactive = false  // the list must not scroll while the row is dragged
+        view.model.beginDrag()
     }
 
     function dragTo(mouse) {
@@ -311,6 +312,7 @@ SwipeDelegate {
         if (view) {
             view.draggingId = -1
             view.interactive = true
+            view.model.endDrag()
         }
     }
 

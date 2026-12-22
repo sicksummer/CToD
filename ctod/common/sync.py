@@ -88,6 +88,7 @@ class SyncService(QObject):
         self._syncing = False
         self._applying = False
         self._sync_pending = False
+        self._drag_sync_pending = False
         # The local rows sent with the sync request in flight (see _apply_sync).
         self._sent_rows: Optional[List[dict]] = None
         self._last_error = ""
@@ -102,6 +103,8 @@ class SyncService(QObject):
         for signal in (model.rowsInserted, model.rowsRemoved, model.rowsMoved, model.modelReset):
             signal.connect(self._schedule_sync)
         model.dataChanged.connect(self._on_data_changed)
+        model.dragStarted.connect(self._on_drag_started)
+        model.dragFinished.connect(self._on_drag_finished)
         if pattern_store is not None:
             pattern_store.changed.connect(self._schedule_sync)
         if amap_service is not None:
@@ -249,7 +252,22 @@ class SyncService(QObject):
             return
         self._schedule_sync()
 
+    def _on_drag_started(self) -> None:
+        """Hold sync while a row is being dragged: the intermediate order is not final."""
+        if self._debounce.isActive():
+            self._drag_sync_pending = True
+            self._debounce.stop()
+
+    def _on_drag_finished(self, changed: bool) -> None:
+        pending = self._drag_sync_pending or changed or self._sync_pending
+        self._drag_sync_pending = False
+        self._sync_pending = False
+        if pending:
+            self._schedule_sync()
+
     def _schedule_sync(self, *_args) -> None:
+        if self._model.drag_active():
+            return
         if not self._logged_in or self._applying:
             return
         if self._syncing:
@@ -364,7 +382,7 @@ class SyncService(QObject):
         # completing a todo, ...) are not in the server's answer. Keep the local rows instead of
         # replacing them with the older answer: the answer becomes the new baseline and the next
         # sync, started right away, merges the local changes into it.
-        local_changes = self._local_rows_changed()
+        local_changes = self._local_rows_changed() or self._model.drag_active()
         # Nothing changed on either side: leave the local rows and the model alone. Reloading them
         # would reset the lists and jump back to the top.
         if not local_changes and self._rows_differ(rows):
@@ -592,7 +610,7 @@ class SyncService(QObject):
         self._last_error = code
         self.stateChanged.emit()
         self.syncFinished.emit(ok)
-        if self._sync_pending:
+        if self._sync_pending and not self._model.drag_active():
             self._sync_pending = False
             if ok:
                 QTimer.singleShot(0, self, self.syncNow)
