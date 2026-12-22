@@ -48,6 +48,7 @@ export class MainView {
     this._drag = null;
     this._openSwipe = null;
     this._suppressClick = false;
+    this._syncResultTimer = null;
     this.root.classList.add("main-view");
     this._build();
     this._onResize = () => {
@@ -74,11 +75,13 @@ export class MainView {
       iconEl("sync", 14, "#007AFF"),
       h("span", { class: "day-status-text" }));
     this.topbarStatus.addEventListener("click", () => this.refreshFromServer());
+    this.syncResult = h("div", { class: "sync-result", "aria-live": "polite" });
+    this.syncResult.hidden = true;
     this.backButton = h("button", { type: "button", class: "round-icon-button", text: "✕", "aria-label": "Back" });
     this.topbarTitle = h("div", { class: "topbar-title" });
     this.moreButton = h("button", { type: "button", class: "more-button", text: "•••" });
     const topbar = h("header", { class: "topbar" },
-      this.topbarStatus, this.backButton, this.topbarTitle, this.moreButton);
+      this.topbarStatus, this.syncResult, this.backButton, this.topbarTitle, this.moreButton);
     this.backButton.addEventListener("click", () => this.goBack());
     this.moreButton.addEventListener("click", () => this.openMainMenu());
 
@@ -806,11 +809,62 @@ export class MainView {
     this.progressBox.appendChild(bar);
   }
 
+  _hideSyncResult() {
+    if (this._syncResultTimer) {
+      clearTimeout(this._syncResultTimer);
+      this._syncResultTimer = null;
+    }
+    if (this.syncResult) {
+      this.syncResult.hidden = true;
+      clear(this.syncResult);
+    }
+  }
+
+  _syncResultTokens(summary) {
+    if (!summary) return [];
+    const tokens = [];
+    const add = (key, count, icon, arrow, color, label) => {
+      if (count > 0) tokens.push({ key, count, icon, arrow, color, label });
+    };
+    add("newFromServer", summary.newFromServer, "add", "arrowDown", "#248A3D", t("%1 new from server", summary.newFromServer));
+    add("newToServer", summary.newToServer, "add", "arrowUp", "#007AFF", t("%1 new to server", summary.newToServer));
+    add("updatedFromServer", summary.updatedFromServer, "edit", "arrowDown", "#248A3D", t("%1 updated from server", summary.updatedFromServer));
+    add("updatedToServer", summary.updatedToServer, "edit", "arrowUp", "#007AFF", t("%1 updated to server", summary.updatedToServer));
+    add("deletedLocalToServer", summary.deletedLocalToServer, "delete", "arrowUp", "#FF9500",
+      t("%1 deleted locally and synced to server", summary.deletedLocalToServer));
+    add("deletedServerToLocal", summary.deletedServerToLocal, "delete", "arrowDown", "#FF9500",
+      t("%1 deleted on server and synced to local", summary.deletedServerToLocal));
+    add("conflicts", summary.conflicts, "warning", "", "#FF3B30", t("%1 conflict(s)", summary.conflicts));
+    if (tokens.length === 0) {
+      tokens.push({ key: "upToDate", text: t("Up to date"), icon: "check", arrow: "", color: "#248A3D", label: t("Up to date") });
+    }
+    return tokens;
+  }
+
+  _showSyncResult(summary) {
+    this._hideSyncResult();
+    if (!this.syncResult) return;
+    for (const token of this._syncResultTokens(summary)) {
+      const label = token.text !== undefined
+        ? h("span", { class: "sync-result-text", text: token.text })
+        : h("span", { class: "sync-result-count", text: String(token.count) });
+      const item = h("span", {
+        class: "sync-result-item", title: token.label, "aria-label": token.label,
+        dataset: { key: token.key },
+      }, iconEl(token.icon, 12, token.color), token.arrow ? iconEl(token.arrow, 8, token.color) : null, label);
+      this.syncResult.appendChild(item);
+    }
+    this.syncResult.hidden = false;
+    this._syncResultTimer = setTimeout(() => { this._hideSyncResult(); }, 5000);
+  }
+
   async refreshFromServer() {
     if (!store.state || this._refreshingFromServer) return;
     this._refreshingFromServer = true;
+    this._hideSyncResult();
     try {
       await store.refreshNow();
+      this._showSyncResult(store.lastSyncResult);
     } catch (err) {
       if (!err || err.status !== 401) {
         showToast(err && err.code === "network_error"
@@ -845,6 +899,7 @@ export class MainView {
   }
 
   destroy() {
+    this._hideSyncResult();
     window.removeEventListener("resize", this._onResize);
     if (this.calendar) this.calendar.destroy();
     this.root.remove();

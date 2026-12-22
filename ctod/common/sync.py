@@ -72,6 +72,10 @@ class SyncService(QObject):
     syncFinished = Signal(bool)
     conflictsChanged = Signal()
     conflictsDetected = Signal(int)
+    # Counts of the events moved by a successful manual sync:
+    # new from server, new to server, updated from server, updated to server,
+    # deleted locally and synced to server, deleted on server and synced to local, conflicts.
+    syncResult = Signal(int, int, int, int, int, int, int)
 
     def __init__(self, repo: TodoRepository, model: TodoListModel, data_dir: Path,
                  settings: QSettings, parent=None, pattern_store=None, amap_service=None):
@@ -103,6 +107,7 @@ class SyncService(QObject):
         self._last_error = ""
         self._last_sync = ""
         self._last_changed: List[dict] = []
+        self._pending_result: Optional[Tuple[int, ...]] = None
         self._conflicts: List[dict] = []
         self._forced_rows: List[dict] = []
         self._forced_deleted: List[str] = []
@@ -295,6 +300,7 @@ class SyncService(QObject):
         order = [int(row["id"]) for row in active]
         changed = self._changed_events(rows, baseline)
         self._last_changed = changed
+        self._pending_result = None
         body = {
             "sync": True,
             "changed": changed,
@@ -490,6 +496,7 @@ class SyncService(QObject):
         if not self._logged_in:
             return
         clean_conflicts = self._normalize_conflicts(conflicts or [])
+        self._pending_result = self._sync_result_counts(rows, clean_conflicts)
         # Local changes made while the request was in flight (expanding / collapsing a row,
         # completing a todo, ...) are not in the server's answer. Keep the local rows instead of
         # replacing them with the older answer: the answer becomes the new baseline and the next
@@ -718,13 +725,81 @@ class SyncService(QObject):
             log.exception("sync: cannot read local rows")
             return True
 
+    def _sync_result_counts(self, rows: List[dict],
+                            conflicts: List[dict]) -> Tuple[int, int, int, int, int, int, int]:
+        """Counts of what this sync moved, for the brief summary beside the sync button."""
+        pre_by_uuid: Dict[str, dict] = {}
+        for raw in self._sent_rows or []:
+            try:
+                row = coerce_row(raw)
+            except (TypeError, ValueError):
+                continue
+            pre_by_uuid[row["uuid"]] = row
+        final_by_uuid: Dict[str, dict] = {}
+        for raw in rows or []:
+            try:
+                row = coerce_row(raw)
+            except (TypeError, ValueError):
+                continue
+            final_by_uuid[row["uuid"]] = row
+        conflict_uuids = {str(item.get("uuid") or "") for item in conflicts}
+        deleted_conflict_ids = set()
+        for item in conflicts:
+            if item.get("kind") != "server_only":
+                continue
+            try:
+                deleted_conflict_ids.add(int(item.get("id")))
+            except (TypeError, ValueError):
+                pass
+        baseline = self._load_baseline()
+        new_to_server = updated_to_server = deleted_local_to_server = 0
+        for item in self._last_changed or []:
+            if item.get("deleted"):
+                try:
+                    old_id = int(item.get("id"))
+                except (TypeError, ValueError):
+                    continue
+                if old_id not in deleted_conflict_ids:
+                    deleted_local_to_server += 1
+                continue
+            uuid = str(item.get("uuid") or "")
+            if uuid in conflict_uuids:
+                continue
+            try:
+                old_id = int(item.get("id"))
+            except (TypeError, ValueError):
+                old_id = None
+            if old_id is not None and str(old_id) in baseline:
+                updated_to_server += 1
+            else:
+                new_to_server += 1
+        new_from_server = updated_from_server = deleted_server_to_local = 0
+        for uuid, final_row in final_by_uuid.items():
+            if uuid in conflict_uuids:
+                continue
+            pre_row = pre_by_uuid.get(uuid)
+            if pre_row is None:
+                new_from_server += 1
+            elif row_hash(pre_row) != row_hash(final_row):
+                updated_from_server += 1
+        for uuid in pre_by_uuid:
+            if uuid in final_by_uuid or uuid in conflict_uuids:
+                continue
+            deleted_server_to_local += 1
+        return (new_from_server, new_to_server, updated_from_server, updated_to_server,
+                deleted_local_to_server, deleted_server_to_local, len(conflict_uuids))
+
     def _finish_sync_ok(self) -> None:
+        result = self._pending_result
+        self._pending_result = None
         self._last_sync = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         if self._forced_rows or self._forced_deleted:
             self._forced_rows = []
             self._forced_deleted = []
             self._persist_forced()
         self._finish_sync(True, "")
+        if result is not None:
+            self.syncResult.emit(*result)
 
     def _sync_patterns(self, rows: List[dict]) -> None:
         if not self._logged_in or self._patterns is None:
@@ -906,6 +981,7 @@ class SyncService(QObject):
     def _finish_sync(self, ok: bool, code: str) -> None:
         self._syncing = False
         self._sent_rows = None
+        self._pending_result = None
         self._last_error = code
         self.stateChanged.emit()
         self.syncFinished.emit(ok)

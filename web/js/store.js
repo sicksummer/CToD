@@ -26,6 +26,7 @@ export class Store {
     this.refreshing = null;
     this._refreshingNow = null;
     this._manualSyncing = false;
+    this.lastSyncResult = null;
     // Whether each row shows its notes is kept in this browser only (see setExpanded); it is not
     // saved on the server and not synced between devices.
     this._expanded = {};
@@ -126,10 +127,38 @@ export class Store {
     this.clockBase = null;
   }
 
+  _syncTodoSignature(todo) {
+    const copy = { ...todo };
+    delete copy.expanded;
+    delete copy.sortIndex;
+    return JSON.stringify(copy);
+  }
+
+  _syncSummary(oldTodos, newTodos) {
+    const oldByUuid = new Map(oldTodos.map(todo => [this._expandedKey(todo), todo]));
+    const newByUuid = new Map(newTodos.map(todo => [this._expandedKey(todo), todo]));
+    let newFromServer = 0;
+    let updatedFromServer = 0;
+    let deletedServerToLocal = 0;
+    for (const [uuid, todo] of newByUuid) {
+      const previous = oldByUuid.get(uuid);
+      if (!previous) newFromServer += 1;
+      else if (this._syncTodoSignature(previous) !== this._syncTodoSignature(todo)) updatedFromServer += 1;
+    }
+    for (const uuid of oldByUuid.keys()) {
+      if (!newByUuid.has(uuid)) deletedServerToLocal += 1;
+    }
+    return {
+      newFromServer, newToServer: 0, updatedFromServer, updatedToServer: 0,
+      deletedLocalToServer: 0, deletedServerToLocal, conflicts: 0,
+    };
+  }
+
   async refresh() {
     if (!this.state) return;
     if (this.refreshing) return this.refreshing;
     this.refreshing = (async () => {
+      const oldTodos = (this.state.todos || []).map(todo => ({ ...todo }));
       const [todosData, trashData, patternsData] = await Promise.all([
         apiGet("/api/v1/todos"),
         apiGet("/api/v1/trash"),
@@ -146,6 +175,7 @@ export class Store {
       if (typeof todosData.amapEnabled === "boolean") this.state.amapEnabled = todosData.amapEnabled;
       if (todosData.today) this.state.today = todosData.today;
       this.syncClock(todosData.serverNow, todosData.today);
+      this.lastSyncResult = this._syncSummary(oldTodos, this.state.todos);
       this.emit({ kind: "refresh" });
     })().finally(() => { this.refreshing = null; });
     return this.refreshing;
@@ -155,6 +185,7 @@ export class Store {
     if (!this.state) return false;
     if (this._refreshingNow) return this._refreshingNow;
     const started = Date.now();
+    this.lastSyncResult = null;
     this._manualSyncing = true;
     this._setConnection("syncing");
     this._refreshingNow = (async () => {

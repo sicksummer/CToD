@@ -179,6 +179,41 @@ input, textarea {
   background: rgba(118, 118, 128, 0.28);
 }
 
+.sync-result {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.sync-result[hidden] {
+  display: none;
+}
+
+.sync-result-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex: 0 0 auto;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.sync-result-count,
+.sync-result-text {
+  margin-left: 1px;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
 .round-icon-button {
   margin-left: auto;
   width: 40px;

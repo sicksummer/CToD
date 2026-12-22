@@ -25,6 +25,86 @@ Page {
     property var notesEditor: null
     // Manual sync with a CToD server account (SyncService); null without it.
     property var syncService: null
+    // Brief summary of the last manual sync shown to the right of the sync button.
+    property var syncResult: ({})
+    property bool syncResultVisible: false
+    readonly property var syncResultItems: {
+        if (!page.syncResultVisible || !page.syncResult)
+            return []
+        const r = page.syncResult
+        const items = []
+        if (r.newFromServer > 0) {
+            items.push({ key: "newFromServer", icon: "add", arrow: "arrowDown",
+                         text: String(r.newFromServer), color: "#248A3D",
+                         label: qsTr("%1 new from server").arg(r.newFromServer) })
+        }
+        if (r.newToServer > 0) {
+            items.push({ key: "newToServer", icon: "add", arrow: "arrowUp",
+                         text: String(r.newToServer), color: "#007AFF",
+                         label: qsTr("%1 new to server").arg(r.newToServer) })
+        }
+        if (r.updatedFromServer > 0) {
+            items.push({ key: "updatedFromServer", icon: "edit", arrow: "arrowDown",
+                         text: String(r.updatedFromServer), color: "#248A3D",
+                         label: qsTr("%1 updated from server").arg(r.updatedFromServer) })
+        }
+        if (r.updatedToServer > 0) {
+            items.push({ key: "updatedToServer", icon: "edit", arrow: "arrowUp",
+                         text: String(r.updatedToServer), color: "#007AFF",
+                         label: qsTr("%1 updated to server").arg(r.updatedToServer) })
+        }
+        if (r.deletedLocalToServer > 0) {
+            items.push({ key: "deletedLocalToServer", icon: "delete", arrow: "arrowUp",
+                         text: String(r.deletedLocalToServer), color: "#FF9500",
+                         label: qsTr("%1 deleted locally and synced to server").arg(r.deletedLocalToServer) })
+        }
+        if (r.deletedServerToLocal > 0) {
+            items.push({ key: "deletedServerToLocal", icon: "delete", arrow: "arrowDown",
+                         text: String(r.deletedServerToLocal), color: "#FF9500",
+                         label: qsTr("%1 deleted on server and synced to local").arg(r.deletedServerToLocal) })
+        }
+        if (r.conflicts > 0) {
+            items.push({ key: "conflicts", icon: "warning", arrow: "",
+                         text: String(r.conflicts), color: "#FF3B30",
+                         label: qsTr("%1 conflict(s)").arg(r.conflicts) })
+        }
+        if (items.length === 0) {
+            items.push({ key: "upToDate", icon: "check", arrow: "",
+                         text: qsTr("Up to date"), color: "#248A3D",
+                         label: qsTr("Up to date") })
+        }
+        return items
+    }
+    Timer {
+        id: syncResultTimer
+        interval: 5000
+        repeat: false
+        onTriggered: page.syncResultVisible = false
+    }
+    Connections {
+        target: page.syncService
+        ignoreUnknownSignals: true
+        function onSyncResult(newFromServer, newToServer, updatedFromServer, updatedToServer,
+                              deletedLocalToServer, deletedServerToLocal, conflicts) {
+            page.syncResult = {
+                "newFromServer": newFromServer,
+                "newToServer": newToServer,
+                "updatedFromServer": updatedFromServer,
+                "updatedToServer": updatedToServer,
+                "deletedLocalToServer": deletedLocalToServer,
+                "deletedServerToLocal": deletedServerToLocal,
+                "conflicts": conflicts
+            }
+            page.syncResultVisible = true
+            syncResultTimer.restart()
+        }
+        function onStateChanged() {
+            if (page.syncService && page.syncService.syncing && page.syncResultVisible) {
+                syncResultTimer.stop()
+                page.syncResultVisible = false
+            }
+        }
+    }
     // Top-left sync button: clicking it tells the server a manual sync is requested and pushes
     // only the events changed since the last sync.
     readonly property string serverStatusText: {
@@ -200,6 +280,57 @@ Page {
                         font.pixelSize: 12
                         anchors.verticalCenter: parent.verticalCenter
                     }
+                }
+            }
+        }
+
+        // Brief sync result immediately to the right of the sync button (icons + counts).
+        Row {
+            id: syncResultRow
+            objectName: "syncResult"
+            visible: page.syncResultVisible && page.syncResultItems.length > 0
+            anchors.left: serverStatusButton.right
+            anchors.leftMargin: 8
+            anchors.right: moreButton.left
+            anchors.rightMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
+            clip: true
+            Repeater {
+                model: page.syncResultItems
+                delegate: Row {
+                    id: syncToken
+                    objectName: "syncResult-" + modelData.key
+                    required property var modelData
+                    spacing: 1
+                    Icon {
+                        name: syncToken.modelData.icon
+                        size: 12
+                        color: syncToken.modelData.color
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Icon {
+                        visible: syncToken.modelData.arrow !== ""
+                        name: syncToken.modelData.arrow
+                        size: 8
+                        color: syncToken.modelData.color
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Label {
+                        objectName: "syncResultLabel-" + syncToken.modelData.key
+                        text: syncToken.modelData.text
+                        color: "#3A3A3C"
+                        font.pixelSize: 11
+                        font.bold: true
+                        leftPadding: 1
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    HoverHandler {
+                        id: syncTokenHover
+                    }
+                    ToolTip.text: syncToken.modelData.label
+                    ToolTip.visible: syncTokenHover.hovered
+                    ToolTip.delay: 250
                 }
             }
         }

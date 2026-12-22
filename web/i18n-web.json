@@ -40,7 +40,15 @@
     "Created: %1": "Created: %1",
     "Modified: %1": "Modified: %1",
     "Completed: %1": "Completed: %1",
-    "Delayed %1 times": "Delayed %1 times"
+    "Delayed %1 times": "Delayed %1 times",
+    "%1 new from server": "%1 new from server",
+    "%1 new to server": "%1 new to server",
+    "%1 updated from server": "%1 updated from server",
+    "%1 updated to server": "%1 updated to server",
+    "%1 deleted locally and synced to server": "%1 deleted locally and synced to server",
+    "%1 deleted on server and synced to local": "%1 deleted on server and synced to local",
+    "%1 conflict(s)": "%1 conflict(s)",
+    "Up to date": "Up to date"
   },
   "zh_CN": {
     "Sign in with the account created by the administrator": "使用管理员创建的账号登录",
@@ -83,6 +91,14 @@
     "Created: %1": "创建于 %1",
     "Modified: %1": "修改于 %1",
     "Completed: %1": "完成于 %1",
-    "Delayed %1 times": "顺延 %1 次"
+    "Delayed %1 times": "顺延 %1 次",
+    "%1 new from server": "%1 个来自服务器的新事件",
+    "%1 new to server": "%1 个新事件已同步到服务器",
+    "%1 updated from server": "%1 个来自服务器的更新",
+    "%1 updated to server": "%1 个更新已同步到服务器",
+    "%1 deleted locally and synced to server": "%1 个本地删除的事件已同步到服务器",
+    "%1 deleted on server and synced to local": "%1 个服务器删除的事件已同步到本地",
+    "%1 conflict(s)": "%1 个冲突",
+    "Up to date": "已是最新"
   }
 }
