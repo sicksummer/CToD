@@ -279,7 +279,8 @@ class SyncService(QObject):
             return
         self._sent_rows = rows
         self._request("POST", "/api/v1/sync",
-                      body={"rows": rows, "baseline": self._load_baseline()},
+                      body={"rows": rows, "baseline": self._load_baseline(),
+                            "order": self._load_order_baseline()},
                       handler=self._on_sync_reply)
 
     def _on_sync_reply(self, status: int, data: bytes, error: str) -> None:
@@ -623,6 +624,23 @@ class SyncService(QObject):
             return {}
         return {str(key): value for key, value in hashes.items() if isinstance(value, str)}
 
+    def _load_order_baseline(self) -> Optional[List[int]]:
+        """The active row ids in list order at the last sync, or None for an old baseline."""
+        order = self._load_baseline_data().get("order")
+        if not isinstance(order, list):
+            return None
+        ids: List[int] = []
+        for value in order:
+            if isinstance(value, bool):
+                continue
+            try:
+                row_id = int(value)
+            except (TypeError, ValueError):
+                continue
+            if row_id not in ids:
+                ids.append(row_id)
+        return ids
+
     def _load_pattern_baseline(self) -> List[str]:
         patterns = self._load_baseline_data().get("patterns")
         if not isinstance(patterns, list):
@@ -652,9 +670,17 @@ class SyncService(QObject):
             patterns = self._load_pattern_baseline()
         if amap is None:
             amap = self._load_amap_baseline()
+        order: List[int] = []
+        try:
+            active = [row for row in rows if not row.get("deleted_at")]
+            active.sort(key=lambda row: (int(row.get("sort_index") or 0), int(row["id"])))
+            order = [int(row["id"]) for row in active]
+        except (KeyError, TypeError, ValueError):
+            order = []
         data = {
             "target": self._target_key(),
             "hashes": hashes,
+            "order": order,
             "patterns": dedupe_patterns(list(patterns)),
         }
         if amap is not None:

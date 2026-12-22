@@ -479,8 +479,19 @@ class WebApp:
         for row in local_rows:
             if any(not _safe_name(name) or not image_kind(name) for name in row["images"]):
                 raise ApiError(400, "invalid_images", "invalid image name")
+        order = data.get("order")
+        baseline_order = None
+        if isinstance(order, list):
+            baseline_order = []
+            for value in order:
+                if isinstance(value, bool):
+                    continue
+                try:
+                    baseline_order.append(int(value))
+                except (TypeError, ValueError):
+                    continue
         merged = merge_rows(local_rows, ctx.repo.export_rows(), baseline,
-                            ctx.repo.next_id_hint())
+                            ctx.repo.next_id_hint(), baseline_order=baseline_order)
         ctx.repo.replace_sync_rows(merged)
         ctx.reload()
         rows_out = ctx.repo.export_rows()

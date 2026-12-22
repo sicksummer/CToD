@@ -100,20 +100,92 @@ def coerce_row(raw) -> Dict:
     return row
 
 
-def row_hash(row: Dict) -> str:
-    """Stable hash of a row's synced content (the id is the baseline key, not part of it)."""
+def _row_hash(row: Dict, include_order: bool) -> str:
     normalized = coerce_row(row)
     # copied_from is left out while it is unset, so baselines saved before it existed stay valid.
     # delay_times is left out while it is 0, the uuid while it is the legacy one and achievable
     # while it is True, for the same reason (rows from older versions).
     payload = {name: normalized[name] for name in SYNC_FIELDS
-               if not (name == "copied_from" and normalized[name] is None)
+               if (include_order or name != "sort_index")
+               and not (name == "copied_from" and normalized[name] is None)
                and not (name == "delay_times" and normalized[name] == 0)
                and not (name == "uuid"
                         and normalized[name] == legacy_uuid(normalized["id"], normalized["created_at"]))
                and not (name == "achievable" and normalized[name])}
     data = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def row_hash(row: Dict) -> str:
+    """Stable hash of a row's synced content (the id and the list order are handled separately)."""
+    return _row_hash(row, include_order=False)
+
+
+def _legacy_row_hash(row: Dict) -> str:
+    """The hash before the list order was split from the row content (old baseline files)."""
+    return _row_hash(row, include_order=True)
+
+
+def _matches_baseline(row: Dict, base_hash: Optional[str], content_hash: Optional[str] = None) -> bool:
+    if base_hash is None:
+        return False
+    if (row_hash(row) if content_hash is None else content_hash) == base_hash:
+        return True
+    return _legacy_row_hash(row) == base_hash
+
+
+def _active_order(rows: Iterable[Dict]) -> List[int]:
+    active = [row for row in rows if not row.get("deleted_at")]
+    active.sort(key=lambda row: (int(row.get("sort_index") or 0), int(row["id"])))
+    return [int(row["id"]) for row in active]
+
+
+def _apply_order(result: List[Dict], local: Dict[int, Dict], server: Dict[int, Dict],
+                 baseline_order: Sequence) -> None:
+    """Gives the merged active rows the order from the side that changed the order.
+
+    A drag changes the sort_index of every row, so per-row merging would mix two orders or
+    treat the reorder as a conflict. The order is compared with the last synced order instead:
+    only the app reordered -> its order; only the server reordered -> the server order; both
+    reordered -> the app's order (it just sent the change); neither -> the server order.
+    """
+    active = {row["id"]: row for row in result if not row.get("deleted_at")}
+    local_order = _active_order(local.values())
+    server_order = _active_order(server.values())
+    base_ids: List[int] = []
+    for value in baseline_order:
+        try:
+            row_id = int(value)
+        except (TypeError, ValueError):
+            continue
+        if row_id not in base_ids:
+            base_ids.append(row_id)
+    base_set = set(base_ids)
+    local_set, server_set = set(local_order), set(server_order)
+    local_changed = ([row_id for row_id in local_order if row_id in base_set]
+                     != [row_id for row_id in base_ids if row_id in local_set])
+    server_changed = ([row_id for row_id in server_order if row_id in base_set]
+                      != [row_id for row_id in base_ids if row_id in server_set])
+    if local_changed and not server_changed:
+        chosen = local_order
+    elif server_changed and not local_changed:
+        chosen = server_order
+    elif local_changed and server_changed:
+        chosen = local_order
+    else:
+        chosen = server_order
+    ordered: List[int] = []
+    seen: Set[int] = set()
+    for source in (chosen, local_order, server_order):
+        for row_id in source:
+            if row_id in active and row_id not in seen:
+                ordered.append(row_id)
+                seen.add(row_id)
+    for row_id in active:
+        if row_id not in seen:
+            ordered.append(row_id)
+    for index, row_id in enumerate(ordered, 1):
+        active[row_id]["sort_index"] = index
 
 
 def referenced_images(rows: Iterable[Dict]) -> Set[str]:
@@ -234,11 +306,14 @@ def _collapse_generated_copies(local: Dict[int, Dict], server: Dict[int, Dict],
 
 
 def merge_rows(local_rows: Sequence[Dict], server_rows: Sequence[Dict],
-               baseline: Dict, next_id_hint: int = 1) -> List[Dict]:
+               baseline: Dict, next_id_hint: int = 1,
+               baseline_order: Optional[Sequence] = None) -> List[Dict]:
     """Merge local app rows into server rows.
 
     baseline maps an id to the hash of the server row at the last sync (missing for rows never
-    synced). Returns the merged rows (the server state after the sync).
+    synced). baseline_order is the order of the active row ids at that sync (None for old
+    baselines, where the order is kept as merged). Returns the merged rows (the server state
+    after the sync).
     """
     local = {row["id"]: coerce_row(row) for row in local_rows}
     server = {row["id"]: coerce_row(row) for row in server_rows}
@@ -259,11 +334,13 @@ def merge_rows(local_rows: Sequence[Dict], server_rows: Sequence[Dict],
         if local_row is not None and server_row is not None:
             local_hash = row_hash(local_row)
             server_hash = row_hash(server_row)
+            local_unchanged = _matches_baseline(local_row, base_hash, local_hash)
+            server_unchanged = _matches_baseline(server_row, base_hash, server_hash)
             if local_hash == server_hash:
                 result.append(server_row)
-            elif base_hash is not None and local_hash == base_hash and server_hash != base_hash:
+            elif local_unchanged and not server_unchanged:
                 result.append(server_row)  # only the server changed
-            elif base_hash is not None and server_hash == base_hash and local_hash != base_hash:
+            elif server_unchanged and not local_unchanged:
                 result.append(local_row)  # only the app changed
             else:
                 # Both sides changed (or there is no baseline and they differ): keep the server
@@ -274,13 +351,13 @@ def merge_rows(local_rows: Sequence[Dict], server_rows: Sequence[Dict],
             local_hash = row_hash(local_row)
             if base_hash is None:
                 result.append(local_row)  # a new app event: keep its id on the server
-            elif local_hash == base_hash:
+            elif _matches_baseline(local_row, base_hash, local_hash):
                 pass  # deleted on the server, unchanged in the app
             else:
                 conflicts.append(local_row)  # changed in the app while deleted on the server
         elif server_row is not None:
             server_hash = row_hash(server_row)
-            if base_hash is not None and server_hash == base_hash:
+            if base_hash is not None and _matches_baseline(server_row, base_hash, server_hash):
                 pass  # deleted in the app, unchanged on the server
             else:
                 result.append(server_row)  # a new (or changed) server row
@@ -291,6 +368,8 @@ def merge_rows(local_rows: Sequence[Dict], server_rows: Sequence[Dict],
         copy["uuid"] = new_uuid()  # a separate event now
         next_id += 1
         result.append(copy)
+    if baseline_order is not None:
+        _apply_order(result, local, server, baseline_order)
     result.sort(key=lambda row: row["id"])
     return result
 
