@@ -159,10 +159,11 @@ export class MainView {
     this.callbacks.onOpenDetail(-1, { defaultDate: state.selectedDate });
   }
 
-  openSearch(initialQuery = "", collapsed = []) {
+  openSearch(initialQuery = "", collapsed = [], tags = null) {
     return openSearchView({
       initialQuery,
       collapsed,
+      tags,
       buildRow: (todo, list, options) => this._buildRow(todo, "search", list, options),
       onOpenDetail: (todoId, options = {}) => this.callbacks.onOpenDetail(todoId, options),
     });

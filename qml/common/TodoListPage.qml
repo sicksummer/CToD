@@ -842,6 +842,26 @@ Page {
         syncService: page.syncService
     }
 
+    // A tag of the search's filter: a rounded chip, blue while checked (on).
+    component SearchTag: AbstractButton {
+        id: searchTag
+        property bool on: false
+        implicitWidth: searchTagLabel.implicitWidth + 24
+        implicitHeight: 28
+        background: Rectangle {
+            radius: height / 2
+            color: searchTag.on ? "#007AFF" : "#E5E5EA"
+        }
+        contentItem: Label {
+            id: searchTagLabel
+            text: searchTag.text
+            color: searchTag.on ? "white" : "#3A3A3C"
+            font.pixelSize: 13
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+    }
+
     // Search titles and notes; matching events are listed below the input.
     Dialog {
         id: searchDialog
@@ -850,6 +870,49 @@ Page {
         readonly property var searchResults: {
             page.todoModel.revision
             return page.todoModel.search(searchDialog.query)
+        }
+        // Tag filter (see ctod/common/search.py SEARCH_TAGS): a match is listed when it has any of
+        // the checked tags; all are checked when the dialog opens (everything is listed).
+        readonly property var allTags: ["achievable", "unachievable", "today", "previous", "future",
+            "completed", "notCompleted", "location", "repeat", "alarm", "notes", "images"]
+        property var checkedTags: allTags.slice()
+        readonly property bool allChecked: checkedTags.length === allTags.length
+        readonly property var shownResults: {
+            const checked = checkedTags
+            return searchResults.filter(item => item.tags.some(tag => checked.indexOf(tag) >= 0))
+        }
+
+        function tagLabel(tag) {
+            switch (tag) {
+            case "achievable": return qsTr("Achievable")
+            case "unachievable": return qsTr("Unachievable")
+            case "today": return qsTr("Today")
+            case "previous": return qsTr("Previous")
+            case "future": return qsTr("Future")
+            case "completed": return qsTr("Completed")
+            case "notCompleted": return qsTr("Not completed")
+            case "location": return qsTr("Location")
+            case "repeat": return qsTr("Repeat")
+            case "alarm": return qsTr("Alarm")
+            case "notes": return qsTr("Notes")
+            case "images": return qsTr("Images")
+            }
+            return tag
+        }
+
+        function toggleTag(tag) {
+            const next = checkedTags.slice()
+            const at = next.indexOf(tag)
+            if (at >= 0)
+                next.splice(at, 1)
+            else
+                next.push(tag)
+            checkedTags = next
+        }
+
+        // "All": checks every tag, or unchecks them all when they already are.
+        function toggleAllTags() {
+            checkedTags = allChecked ? [] : allTags.slice()
         }
         // As large as the main window (it follows the window's size).
         parent: Overlay.overlay
@@ -880,6 +943,7 @@ Page {
             query = ""
             searchField.text = ""
             collapsed = {}
+            checkedTags = allTags.slice()
             open()
         }
 
@@ -901,6 +965,29 @@ Page {
                 Layout.fillWidth: true
                 onTextChanged: searchDialog.query = text
             }
+            // Tag chips: All, then each tag; checked ones are blue.
+            Flow {
+                objectName: "searchTags"
+                spacing: 6
+                Layout.fillWidth: true
+
+                SearchTag {
+                    objectName: "searchTag_all"
+                    text: qsTr("All")
+                    on: searchDialog.allChecked
+                    onClicked: searchDialog.toggleAllTags()
+                }
+                Repeater {
+                    model: searchDialog.allTags
+                    delegate: SearchTag {
+                        required property string modelData
+                        objectName: "searchTag_" + modelData
+                        text: searchDialog.tagLabel(modelData)
+                        on: searchDialog.checkedTags.indexOf(modelData) >= 0
+                        onClicked: searchDialog.toggleTag(modelData)
+                    }
+                }
+            }
             Label {
                 objectName: "searchHint"
                 visible: searchDialog.query.trim() === ""
@@ -911,7 +998,7 @@ Page {
             }
             Label {
                 objectName: "searchEmpty"
-                visible: searchDialog.query.trim() !== "" && searchDialog.searchResults.length === 0
+                visible: searchDialog.query.trim() !== "" && searchDialog.shownResults.length === 0
                 text: qsTr("No matching events")
                 color: "#8E8E93"
                 font.pixelSize: 13
@@ -920,7 +1007,7 @@ Page {
             // How many events match.
             Label {
                 objectName: "searchCount"
-                readonly property int count: searchDialog.searchResults.length
+                readonly property int count: searchDialog.shownResults.length
                 visible: count > 0
                 text: count === 1 ? qsTr("1 match") : qsTr("%1 matches").arg(count)
                 color: "#8E8E93"
@@ -930,8 +1017,8 @@ Page {
             ListView {
                 id: searchResultsList
                 objectName: "searchResultsList"
-                visible: searchDialog.searchResults.length > 0
-                model: searchDialog.searchResults
+                visible: searchDialog.shownResults.length > 0
+                model: searchDialog.shownResults
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 spacing: 2

@@ -18,6 +18,38 @@ def matches(query: str, title: str, notes: str) -> bool:
     return needle in str(title or "").lower() or needle in plain_notes(notes).lower()
 
 
+# The search's tag filter (an event is listed when it has any of the checked tags), in the order
+# the dialog shows them. The web frontend has the same list (web/js/search.js).
+SEARCH_TAGS = ("achievable", "unachievable", "today", "previous", "future", "completed",
+               "notCompleted", "location", "repeat", "alarm", "notes", "images")
+
+
+def event_tags(todo, today: str, last_day: str) -> list:
+    """The SEARCH_TAGS a todo has. today: "YYYY-MM-DD"; last_day: the last day it shows on (see
+    model.shown_until), so an uncompleted todo carried over to today is also "today". Repeat and
+    alarm count only for a todo that can be completed (one that cannot has neither)."""
+    tags = ["achievable" if todo.achievable else "unachievable"]
+    due = todo.due_date or ""
+    if due and due <= today <= (last_day or due):
+        tags.append("today")
+    if due and due < today:
+        tags.append("previous")
+    if due > today:
+        tags.append("future")
+    tags.append("completed" if todo.done else "notCompleted")
+    if todo.location:
+        tags.append("location")
+    if todo.achievable and todo.repeat:
+        tags.append("repeat")
+    if todo.achievable and due and todo.due_time:
+        tags.append("alarm")
+    if plain_notes(todo.notes).strip():
+        tags.append("notes")
+    if todo.images:
+        tags.append("images")
+    return tags
+
+
 def make_snippet(text: str, query: str, length: int = 80, context: int = 30) -> str:
     plain = " ".join(plain_notes(text).split())
     if not plain:

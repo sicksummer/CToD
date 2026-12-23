@@ -135,7 +135,8 @@ async function enterApp() {
         onClose: options.returnToSearchQuery !== undefined
           ? () => {
             if (store.state && mainView) {
-              mainView.openSearch(options.returnToSearchQuery, options.returnToSearchCollapsed || []);
+              mainView.openSearch(options.returnToSearchQuery, options.returnToSearchCollapsed || [],
+                options.returnToSearchTags || null);
             }
           }
           : null,

@@ -2108,6 +2108,29 @@ input, textarea {
   padding: 0 1px;
 }
 
+/* Search tag chips (All + each tag): blue while checked. */
+.search-tags {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.search-tag {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 14px;
+  background: #E5E5EA;
+  color: #3A3A3C;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.search-tag.on {
+  background: var(--blue);
+  color: white;
+}
+
 /* Read-only details: Edit / Copy to in the header. */
 .header-actions {
   display: flex;

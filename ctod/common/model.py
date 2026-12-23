@@ -26,7 +26,7 @@ from .notes import (
     drop_markers,
     segments,
 )
-from .search import make_snippet, matches, normalize_query, plain_notes
+from .search import event_tags, make_snippet, matches, normalize_query, plain_notes
 from .storage import REPEAT_LIMITS, Todo, TodoRepository
 
 # Keys used by QML for a todo's editable fields (see get()/save()).
@@ -340,6 +340,8 @@ class TodoListModel(QAbstractListModel):
                 "carried": bool(item.carried),
                 "reopenedAt": "" if item.done else (item.reopened_at or ""),
                 "conflict": item.uuid in self._conflict_uuids,
+                # The search dialog's tag filter (see search.SEARCH_TAGS).
+                "tags": event_tags(item, self._today.isoformat(), shown_until(item, self._today)),
             })
         return results
 

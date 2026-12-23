@@ -57,6 +57,29 @@ export function highlightMatches(root, query) {
   }
 }
 
+// The search's tag filter (an event is listed when it has any of the checked tags), in the order
+// the page shows them; the same list as SEARCH_TAGS in ctod/common/search.py.
+export const SEARCH_TAGS = ["achievable", "unachievable", "today", "previous", "future", "completed",
+  "notCompleted", "location", "repeat", "alarm", "notes", "images"];
+
+// The SEARCH_TAGS a todo has (see event_tags in ctod/common/search.py). today: "YYYY-MM-DD";
+// lastDay: the last day it shows on (store.lastDay), so an uncompleted todo carried over to today
+// is also "today".
+export function eventTags(todo, today, lastDay) {
+  const achievable = todo.achievable !== false;
+  const due = String(todo.dueDate || "");
+  const tags = [achievable ? "achievable" : "unachievable"];
+  if (due && due <= today && today <= (lastDay || due)) tags.push("today");
+  if (due && due < today) tags.push("previous");
+  if (due > today) tags.push("future");
+  tags.push(todo.done ? "completed" : "notCompleted");
+  if (todo.location) tags.push("location");
+  if (achievable && todo.repeat) tags.push("repeat");
+  if (achievable && due && todo.dueTime) tags.push("alarm");
+  if (plainNotes(todo.notes).trim()) tags.push("notes");
+  if (Array.isArray(todo.images) && todo.images.length) tags.push("images");
+  return tags;
+}
 export function searchTodos(todos, query) {
   const needle = String(query || "").trim().toLowerCase();
   if (!needle) return [];
