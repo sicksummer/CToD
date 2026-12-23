@@ -194,6 +194,8 @@ Page {
     property var appInfo: ({})
 
     signal openRequested(int todoId)
+    // A search result's "View": its details read-only, with Edit / Copy to buttons.
+    signal viewRequested(int todoId)
     // The red conflict icon of a row: open the compare/merge view for that event.
     signal conflictRequested(int todoId)
     // date: the due date for the new todo ("YYYY-MM-DD", or "" for none)
@@ -219,48 +221,6 @@ Page {
         return Qt.formatDate(d, "yyyy-MM-dd")
     }
 
-    // "yyyy/M/d HH:mm" of a "YYYY-MM-DD HH:MM" (or "YYYY-MM-DD") stamp, as in TodoDelegate.
-    function historyStampLabel(stamp) {
-        const day = new Date(stamp.substring(0, 10) + "T00:00:00")
-        const text = day.toLocaleDateString(Qt.locale(Qt.uiLanguage), "yyyy/M/d")
-        return stamp.length > 10 ? text + " " + stamp.substring(11, 16) : text
-    }
-
-    // The same history attributes as an expanded row, under each search result, followed by its
-    // uuid on the last line (the uuid is shown only, not searched).
-    function searchHistoryLabel(item) {
-        const parts = []
-        if (item.createdAt)
-            parts.push(qsTr("Created: %1").arg(historyStampLabel(item.createdAt)))
-        if (item.modifiedAt)
-            parts.push(qsTr("Modified: %1").arg(historyStampLabel(item.modifiedAt)))
-        if (item.done && item.doneAt)
-            parts.push(qsTr("Completed: %1").arg(historyStampLabel(item.doneAt)))
-        if (item.delayTimes > 0)
-            parts.push(qsTr("Delayed %1 times").arg(item.delayTimes))
-        if (item.uuid)
-            parts.push("UUID: " + item.uuid)
-        return parts.join("\n")
-    }
-
-    function searchDateLabel(item) {
-        if (!item.dueDate)
-            return qsTr("No date")
-        const day = new Date(item.dueDate + "T00:00:00")
-        return day.toLocaleDateString(Qt.locale(Qt.uiLanguage), "yyyy/M/d")
-    }
-
-    function searchRepeatLabel(item) {
-        if (!item.repeat)
-            return ""
-        const every = item.repeatUnit === "year" ? qsTr("Every year")
-            : item.repeatUnit === "hour" ? qsTr("Every %1 hours").arg(item.repeatEvery)
-            : item.repeatUnit === "minute" ? qsTr("Every %1 minutes").arg(item.repeatEvery)
-            : item.repeatEvery === 1 ? qsTr("Every day")
-            : qsTr("Every %1 days").arg(item.repeatEvery)
-        return qsTr("Repeat") + ": " + every
-    }
-
     property string pendingSearchQuery: ""
     property bool searchReturnPending: false
 
@@ -270,12 +230,16 @@ Page {
         searchDialog.openDialog()
     }
 
-    // Opens a result's details and remembers the query so closing details returns to the matches.
-    function openSearchResult(todoId) {
+    // Opens a result's details (to edit it, or read-only with viewOnly) and remembers the query so
+    // closing the details returns to the matches.
+    function openSearchResult(todoId, viewOnly) {
         pendingSearchQuery = searchDialog.query
         searchReturnPending = true
         searchDialog.close()
-        page.openRequested(todoId)
+        if (viewOnly)
+            page.viewRequested(todoId)
+        else
+            page.openRequested(todoId)
     }
 
     function resumeSearch() {
@@ -582,7 +546,7 @@ Page {
             onDoneToggled: function(done) { page.todoModel.setDone(row.todoId, done) }
             onExpandToggled: function(expanded) { page.todoModel.setExpanded(row.todoId, expanded) }
             onDeleteRequested: deleteDialog.ask(row)
-            onCopyRequested: copyDialog.openFor(row)
+            onCopyRequested: copyDialog.openFor(row.todoId)
             onLinkCopyRequested: function(content) { linkCopyDialog.openWith(content) }
         }
     }
@@ -858,74 +822,11 @@ Page {
         }
     }
 
-    // Opened from a locked (completed, earlier day) row: copy it to today or a later day.
-    Dialog {
+    // A locked row's "Copy" and a search result's "Copy to": copy it to today or a later day.
+    CopyDialog {
         id: copyDialog
-        objectName: "copyDialog"
-        property int todoId: -1
-        readonly property string today: page.isoDate(page.now)
-        readonly property string day: copyToday.checked ? today : page.isoDate(copyCalendar.selectedDate)
-        readonly property bool dayValid: day >= today
-
-        function openFor(row) {
-            todoId = row.todoId
-            copyToday.checked = true
-            copyCalendar.selectedDate = new Date(Date.now() + 86400000)
-            open()
-        }
-
-        anchors.centerIn: parent
-        width: Math.max(260, Math.min(page.width - 32, 380))
-        modal: true
-        title: qsTr("Copy to")
-        onAccepted: page.todoModel.copyTo(todoId, day)
-
-        ColumnLayout {
-            anchors.fill: parent
-            spacing: 4
-
-            RadioButton {
-                id: copyToday
-                objectName: "copyToday"
-                text: qsTr("Today")
-                checked: true
-            }
-            RadioButton {
-                id: copyOther
-                objectName: "copyOther"
-                text: qsTr("Another day")
-            }
-            CalendarPicker {
-                id: copyCalendar
-                objectName: "copyCalendar"
-                visible: copyOther.checked
-                Layout.fillWidth: true
-                onPicked: function(date) { selectedDate = date }
-            }
-            Label {
-                objectName: "copyPastLabel"
-                visible: !copyDialog.dayValid
-                text: qsTr("Choose today or a later day")
-                color: "#FF3B30"
-                font.pixelSize: 12
-                Layout.alignment: Qt.AlignHCenter
-            }
-        }
-
-        footer: DialogButtonBox {
-            Button {
-                text: qsTr("Cancel")
-                flat: true
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            }
-            Button {
-                objectName: "saveCopyButton"
-                text: qsTr("Copy")
-                flat: true
-                enabled: copyDialog.dayValid
-                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
-            }
-        }
+        todoModel: page.todoModel
+        now: page.now
     }
 
     LinkCopyDialog {
@@ -959,9 +860,22 @@ Page {
             searchField.cursorPosition = searchField.text.length
         }
 
+        // Results whose details were hidden (todo id -> true); kept when returning from details.
+        property var collapsed: ({})
+
+        function setCollapsed(todoId, hidden) {
+            const next = Object.assign({}, collapsed)
+            if (hidden)
+                next[todoId] = true
+            else
+                delete next[todoId]
+            collapsed = next
+        }
+
         function openDialog() {
             query = ""
             searchField.text = ""
+            collapsed = {}
             open()
         }
 
@@ -1010,105 +924,54 @@ Page {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
-                delegate: Rectangle {
-                    id: searchResultRow
-                    required property int index
+                // Rows like the date view's, with the matches highlighted: clicking the title shows
+                // or hides the details (all shown at first); swiping left offers Edit (not for a
+                // locked todo), Copy to, View (read-only details) and Delete.
+                delegate: TodoDelegate {
+                    id: searchRow
                     required property var modelData
-                    objectName: "searchResult_" + searchResultRow.index
+                    objectName: "searchResult_" + index
                     width: ListView.view.width
-                    height: searchResultColumn.implicitHeight + 20
-                    radius: 8
-                    color: searchResultMouse.pressed ? "#E5E5EA" : "transparent"
-
-                    // Every match is shown fully expanded, with the matched text highlighted.
-                    ColumnLayout {
-                        id: searchResultColumn
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 10
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 3
-
-                        Label {
-                            objectName: "searchResultTitle_" + searchResultRow.index
-                            textFormat: Text.RichText
-                            text: searchResultRow.modelData.titleHtml || searchResultRow.modelData.title
-                            font.pixelSize: 16
-                            font.bold: true
-                            wrapMode: Text.Wrap
-                            Layout.fillWidth: true
-                        }
-                        Label {
-                            objectName: "searchResultStatus_" + searchResultRow.index
-                            text: searchResultRow.modelData.done ? qsTr("Completed") : qsTr("Not completed")
-                            color: searchResultRow.modelData.done ? "#248A3D" : "#8E8E93"
-                            font.pixelSize: 12
-                            Layout.fillWidth: true
-                        }
-                        Label {
-                            objectName: "searchResultDate_" + searchResultRow.index
-                            text: qsTr("Date") + ": " + page.searchDateLabel(searchResultRow.modelData)
-                            color: "#636366"
-                            font.pixelSize: 12
-                            wrapMode: Text.Wrap
-                            Layout.fillWidth: true
-                        }
-                        Label {
-                            objectName: "searchResultTime_" + searchResultRow.index
-                            visible: searchResultRow.modelData.dueTime !== ""
-                            text: visible ? qsTr("Time") + ": " + searchResultRow.modelData.dueTime : ""
-                            color: "#636366"
-                            font.pixelSize: 12
-                            wrapMode: Text.Wrap
-                            Layout.fillWidth: true
-                        }
-                        Label {
-                            objectName: "searchResultLocation_" + searchResultRow.index
-                            visible: searchResultRow.modelData.location !== ""
-                            textFormat: Text.RichText
-                            text: visible ? qsTr("Location") + ": " + searchResultRow.modelData.locationHtml : ""
-                            color: "#636366"
-                            font.pixelSize: 12
-                            wrapMode: Text.Wrap
-                            Layout.fillWidth: true
-                        }
-                        Label {
-                            objectName: "searchResultRepeat_" + searchResultRow.index
-                            visible: searchResultRow.modelData.repeat
-                            text: visible ? page.searchRepeatLabel(searchResultRow.modelData) : ""
-                            color: "#636366"
-                            font.pixelSize: 12
-                            wrapMode: Text.Wrap
-                            Layout.fillWidth: true
-                        }
-                        Label {
-                            objectName: "searchResultNotes_" + searchResultRow.index
-                            visible: searchResultRow.modelData.hasNotes === true
-                            textFormat: Text.RichText
-                            text: searchResultRow.modelData.notesRich
-                            color: "#3A3A3C"
-                            font.pixelSize: 13
-                            wrapMode: Text.Wrap
-                            Layout.fillWidth: true
-                            Layout.topMargin: 2
-                        }
-                        Label {
-                            objectName: "searchResultHistory_" + searchResultRow.index
-                            visible: text !== ""
-                            text: page.searchHistoryLabel(searchResultRow.modelData)
-                            color: "#8E8E93"
-                            font.pixelSize: 12
-                            wrapMode: Text.Wrap
-                            Layout.fillWidth: true
-                            Layout.topMargin: 2
-                        }
-                    }
-                    MouseArea {
-                        id: searchResultMouse
-                        anchors.fill: parent
-                        onClicked: page.openSearchResult(searchResultRow.modelData.todoId)
-                    }
+                    searchMode: true
+                    todoId: modelData.todoId
+                    title: modelData.title
+                    titleHtml: modelData.titleHtml
+                    notes: modelData.notes
+                    done: modelData.done
+                    dueDate: modelData.dueDate
+                    dueTime: modelData.dueTime
+                    repeat: modelData.repeat
+                    repeatUnit: modelData.repeatUnit
+                    repeatEvery: modelData.repeatEvery
+                    repeatAt: modelData.repeatAt
+                    carried: modelData.carried
+                    achievable: modelData.achievable
+                    location: modelData.location
+                    notesRich: modelData.notesRich
+                    images: modelData.images
+                    doneAt: modelData.doneAt
+                    reopenedAt: modelData.reopenedAt
+                    createdAt: modelData.createdAt
+                    modifiedAt: modelData.modifiedAt
+                    hasModified: modelData.hasModified
+                    delayTimes: modelData.delayTimes
+                    conflict: modelData.conflict
+                    uuid: modelData.uuid
+                    expanded: !searchDialog.collapsed[modelData.todoId]
+                    now: page.now
+                    testMode: page.todoModel.testMode
+                    hideWhenDone: false
+                    todoModel: page.todoModel
+                    notesEditor: page.notesEditor
+                    onEditRequested: page.openSearchResult(searchRow.todoId, false)
+                    onViewRequested: page.openSearchResult(searchRow.todoId, true)
+                    onCopyRequested: copyDialog.openFor(searchRow.todoId)
+                    onDeleteRequested: deleteDialog.ask(searchRow)
+                    onConflictRequested: page.conflictRequested(searchRow.todoId)
+                    onImageRequested: function(url) { page.imageRequested(url) }
+                    onDoneToggled: function(done) { page.todoModel.setDone(searchRow.todoId, done) }
+                    onExpandToggled: function(expanded) { searchDialog.setCollapsed(searchRow.todoId, !expanded) }
+                    onLinkCopyRequested: function(content) { linkCopyDialog.openWith(content) }
                 }
             }
         }

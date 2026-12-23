@@ -102,7 +102,12 @@ function makeValueRow(labelSource, onClick) {
   return row;
 }
 
-export async function openDetailView({ todoId = -1, defaultDate = "", onClose = null } = {}) {
+// viewOnly: an existing todo read-only with Edit (not for a locked todo) and Copy to buttons (a
+// search result's "View"); a locked todo is always read-only with Copy to. onCopy(todo, onCopied)
+// opens the copy dialog.
+export async function openDetailView({
+  todoId = -1, defaultDate = "", onClose = null, viewOnly = false, onCopy = null,
+} = {}) {
   let todo = null;
   if (todoId >= 0) {
     try {
@@ -114,6 +119,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "", onClose = 
   }
   const state = {
     todoId,
+    locked: false,
     readOnly: false,
     titleText: "",
     notes: { notes: "", images: [], format: "" },
@@ -154,7 +160,8 @@ export async function openDetailView({ todoId = -1, defaultDate = "", onClose = 
     state.repeatUnit = todo.repeatUnit || "day";
     state.repeatEvery = todo.repeatEvery || 1;
     setRepeatStart(todo.repeatAt || "", todo.dueDate || "");
-    state.readOnly = Boolean(todo.locked);
+    state.locked = Boolean(todo.locked);
+    state.readOnly = state.locked || Boolean(viewOnly);
     state.lastAlarm = todo.lastAlarm || "";
     state.locationText = todo.location || "";
     state.hasLocation = todo.location !== "";
@@ -256,8 +263,12 @@ export async function openDetailView({ todoId = -1, defaultDate = "", onClose = 
 
   const cancelButton = h("button", { type: "button", class: "round-button", text: "✕", "aria-label": "Cancel" });
   const saveButton = h("button", { type: "button", class: "round-button primary", text: "✓", "aria-label": "Save" });
+  // Read-only details of an existing todo: Edit (not for a locked todo) and Copy to.
+  const editButton = h("button", { type: "button", class: "header-action edit", text: t("Edit") });
+  const copyButton = h("button", { type: "button", class: "header-action copy", text: t("Copy to") });
+  const viewActions = h("div", { class: "header-actions" }, editButton, copyButton);
   const header = h("div", { class: "overlay-header" },
-    saveButton, h("div", { class: "overlay-title", text: t("Details") }), cancelButton);
+    viewActions, saveButton, h("div", { class: "overlay-title", text: t("Details") }), cancelButton);
 
   const titleInput = h("input", {
     type: "text", class: "title-input", placeholder: t("Title"), value: "",
@@ -484,6 +495,8 @@ export async function openDetailView({ todoId = -1, defaultDate = "", onClose = 
     const v = validation();
     saveButton.style.display = state.readOnly ? "none" : "";
     saveButton.disabled = !v.canSave || saving;
+    viewActions.style.display = state.readOnly && todo ? "" : "none";
+    editButton.style.display = state.locked ? "none" : "";
     if (!plain()) {
       let hint = "";
       let error = false;
@@ -523,7 +536,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "", onClose = 
     titleInput.disabled = state.readOnly;
     titleToolbar.style.display = state.readOnly ? "none" : "";
     titleSeparator.style.display = state.readOnly ? "none" : "";
-    lockedHint.style.display = state.readOnly ? "" : "none";
+    lockedHint.style.display = state.locked ? "" : "none";
 
     // Achievable switch
     const isPlain = plain();
@@ -948,14 +961,15 @@ export async function openDetailView({ todoId = -1, defaultDate = "", onClose = 
     }
   }
 
-  function close() {
+  // notify: run onClose (not when the page is only replaced, see the Edit button).
+  function close(notify = true) {
     if (closed) return;
     closed = true;
     popEsc(escHandler);
     window.removeEventListener("pagehide", onPageHide);
     if (dateCalendar) { dateCalendar.destroy(); dateCalendar = null; }
     overlay.remove();
-    if (onClose) onClose();
+    if (notify && onClose) onClose();
   }
 
   function cancel() {
@@ -985,6 +999,15 @@ export async function openDetailView({ todoId = -1, defaultDate = "", onClose = 
   pushEsc(escHandler);
   cancelButton.addEventListener("click", cancel);
   saveButton.addEventListener("click", save);
+  // Edit: the same todo's details, editable (the notes editor is only made for editable details).
+  editButton.addEventListener("click", () => {
+    close(false);
+    openDetailView({ todoId, defaultDate, onClose, viewOnly: false, onCopy });
+  });
+  // Copy to: the copy dialog; the details close once the copy is made.
+  copyButton.addEventListener("click", () => {
+    if (onCopy && todo) onCopy(todo, () => close());
+  });
   window.addEventListener("pagehide", onPageHide);
 
   // Load initial state

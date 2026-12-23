@@ -70,6 +70,14 @@ SwipeDelegate {
     readonly property bool locked: carried || (done && doneDay !== "" && doneDay < Qt.formatDate(now, "yyyy-MM-dd")
                                                && !testMode)
 
+    // A search result (see TodoListPage's search dialog): the title with the matches highlighted
+    // (RichText, wrapped), the date first and the uuid last in the details, and the swipe actions
+    // Edit (not when locked), Copy to, View and Delete.
+    property bool searchMode: false
+    property string titleHtml: ""
+    property string uuid: ""
+    readonly property real actionWidth: searchMode ? 64 : 72
+
     function repeatText() {
         if (!repeat)
             return qsTr("Repeat")
@@ -109,6 +117,9 @@ SwipeDelegate {
     // own line. Completing or reopening also counts as a change (see TodoListModel.setDone).
     function historyLabel() {
         const parts = []
+        if (searchMode)
+            parts.push(qsTr("Date") + ": " + (dueDate !== "" ? stampLabel(dueDate) + (dueTime ? " " + dueTime : "")
+                                                              : qsTr("No date")))
         if (createdAt !== "")
             parts.push(qsTr("Created: %1").arg(stampLabel(createdAt)))
         if (hasModified && modifiedAt !== "")
@@ -117,10 +128,14 @@ SwipeDelegate {
             parts.push(qsTr("Completed: %1").arg(stampLabel(doneAt)))
         if (delayTimes > 0)
             parts.push(qsTr("Delayed %1 times").arg(delayTimes))
+        if (searchMode && uuid !== "")
+            parts.push("UUID: " + uuid)
         return parts.join("\n")
     }
 
     signal editRequested()
+    // Open the details read-only (a search result's "View").
+    signal viewRequested()
     // Copy a locked todo to today or a later day.
     signal copyRequested()
     signal doneToggled(bool done)
@@ -468,8 +483,11 @@ SwipeDelegate {
                 property bool swiping: false
                 // The pointer went further than a tap allows: releasing it is not a click.
                 property bool moved: false
-                // Once a row is picked up, the list (or the swipe) must not take the drag over.
-                preventStealing: delegate.dragging
+                // The pointer moved mostly sideways (a swipe): in the search dialog (a popup) the
+                // gesture would otherwise be taken away from the row on its first move.
+                property bool sideways: false
+                // Once a row is picked up or swiped, the list (or the swipe) must not take the drag over.
+                preventStealing: delegate.dragging || sideways
                 // Same long press on every platform (their defaults differ, e.g. 800 ms on Windows).
                 pressAndHoldInterval: 500
 
@@ -478,6 +496,7 @@ SwipeDelegate {
                     pressY = mouse.y
                     swiping = false
                     moved = false
+                    sideways = false
                 }
                 onPressAndHold: (mouse) => {
                     // Only when held still: not at the end of a swipe or another gesture.
@@ -492,6 +511,8 @@ SwipeDelegate {
                     const dx = mouse.x - pressX
                     const dy = mouse.y - pressY
                     const drift = Application.styleHints.startDragDistance
+                    if (!moved && delegate.swipe.enabled && Math.abs(dx) > Math.abs(dy) * 1.5)
+                        sideways = true
                     if (Math.abs(dx) > drift || Math.abs(dy) > drift)
                         moved = true
                     // The swipe actions: the press never reaches SwipeDelegate's own swipe (this
@@ -508,10 +529,12 @@ SwipeDelegate {
                 }
                 onReleased: {
                     swiping = false
+                    sideways = false
                     delegate.endDrag()
                 }
                 onCanceled: {
                     swiping = false
+                    sideways = false
                     delegate.endDrag()
                 }
                 onClicked: {
@@ -539,10 +562,14 @@ SwipeDelegate {
                     Layout.minimumHeight: 32
 
                     Label {
-                        text: delegate.title
+                        objectName: "titleLabel"
+                        text: delegate.titleHtml !== "" ? delegate.titleHtml : delegate.title
+                        textFormat: delegate.titleHtml !== "" ? Text.RichText : Text.PlainText
                         font.pixelSize: 16
                         color: delegate.shownDone || delegate.carried ? "#8E8E93" : Material.foreground
-                        elide: Text.ElideRight
+                        // A highlighted search title wraps (RichText cannot be elided).
+                        elide: delegate.titleHtml !== "" ? Text.ElideNone : Text.ElideRight
+                        wrapMode: delegate.titleHtml !== "" ? Text.Wrap : Text.NoWrap
                         Layout.fillWidth: true
                     }
 
@@ -732,13 +759,16 @@ SwipeDelegate {
                 spacing: 6
 
                 // A locked todo opens read-only ("View") and can be copied instead; a carried-over
-                // day only copied (or deleted).
+                // day only copied (or deleted). A search result has Edit (unless locked), Copy to,
+                // View and Delete.
                 SwipeAction {
                     labelName: "editAction"
-                    visible: !delegate.carried
-                    text: delegate.locked ? qsTr("View") : qsTr("Edit")
-                    baseColor: delegate.locked ? "#8E8E93" : "#007AFF"
-                    pressedColor: delegate.locked ? "#636366" : "#0062CC"
+                    width: delegate.actionWidth
+                    visible: delegate.searchMode ? !delegate.locked : !delegate.carried
+                    readonly property bool viewing: delegate.locked && !delegate.searchMode
+                    text: viewing ? qsTr("View") : qsTr("Edit")
+                    baseColor: viewing ? "#8E8E93" : "#007AFF"
+                    pressedColor: viewing ? "#636366" : "#0062CC"
                     onTriggered: {
                         delegate.swipe.close()
                         delegate.editRequested()
@@ -746,8 +776,9 @@ SwipeDelegate {
                 }
                 SwipeAction {
                     labelName: "copyAction"
-                    visible: delegate.locked
-                    text: qsTr("Copy")
+                    width: delegate.actionWidth
+                    visible: delegate.locked || delegate.searchMode
+                    text: delegate.searchMode ? qsTr("Copy to") : qsTr("Copy")
                     baseColor: "#34C759"
                     pressedColor: "#248A3D"
                     onTriggered: {
@@ -756,7 +787,20 @@ SwipeDelegate {
                     }
                 }
                 SwipeAction {
+                    labelName: "viewAction"
+                    width: delegate.actionWidth
+                    visible: delegate.searchMode
+                    text: qsTr("View")
+                    baseColor: "#8E8E93"
+                    pressedColor: "#636366"
+                    onTriggered: {
+                        delegate.swipe.close()
+                        delegate.viewRequested()
+                    }
+                }
+                SwipeAction {
                     labelName: "deleteAction"
+                    width: delegate.actionWidth
                     text: qsTr("Delete")
                     baseColor: "#FF3B30"
                     pressedColor: "#D70015"

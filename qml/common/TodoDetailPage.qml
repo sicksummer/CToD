@@ -110,8 +110,11 @@ Page {
     readonly property bool canSave: titleText.trim().length > 0 && !alarmInvalid && !dateInvalid
                                     && !(repeat && !repeatEditor.valid) && !readOnly
     readonly property bool dirty: JSON.stringify(currentData()) !== JSON.stringify(initialData)
-    // A todo completed on an earlier day can only be viewed (see TodoListModel._locked).
-    property bool readOnly: false
+    // A todo completed on an earlier day can only be viewed (see TodoListModel._locked), or copied.
+    property bool locked: false
+    // Opened with "View" (a search result): read-only until Edit is pressed (not for a locked todo).
+    property bool viewOnly: false
+    readonly property bool readOnly: locked || viewOnly
 
     function pad(n) {
         return (n < 10 ? "0" : "") + n
@@ -384,7 +387,7 @@ Page {
             repeatUnit = t.repeatUnit
             repeatEvery = t.repeatEvery
             repeatEditor.setStart(t.repeatAt, t.dueDate)
-            readOnly = t.locked
+            locked = t.locked
             lastAlarm = t.lastAlarm
             locationText = t.location
             hasLocation = t.location !== ""
@@ -830,6 +833,31 @@ Page {
             enabled: page.canSave
             onClicked: page.save()
         }
+        // Read-only details of an existing todo: Edit (not for a locked todo) and Copy to.
+        Row {
+            objectName: "viewActions"
+            visible: page.readOnly && page.todoId >= 0
+            anchors.left: parent.left
+            anchors.leftMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
+
+            Button {
+                objectName: "viewEditButton"
+                visible: !page.locked
+                text: qsTr("Edit")
+                Material.background: "#007AFF"
+                Material.foreground: "white"
+                onClicked: page.viewOnly = false
+            }
+            Button {
+                objectName: "viewCopyButton"
+                text: qsTr("Copy to")
+                Material.background: "#34C759"
+                Material.foreground: "white"
+                onClicked: copyDialog.openFor(page.todoId)
+            }
+        }
         Label {
             anchors.centerIn: parent
             text: qsTr("Details")
@@ -871,7 +899,7 @@ Page {
 
             Label {
                 objectName: "lockedHint"
-                visible: page.readOnly
+                visible: page.locked
                 text: qsTr("Completed on an earlier day: it can no longer be changed. Copy it to do it again.")
                 color: "#8E8E93"
                 font.pixelSize: 13
@@ -1556,6 +1584,14 @@ Page {
                 onClicked: linkDialog.close()
             }
         }
+    }
+
+    // "Copy to" of the read-only details: the copy is made and the details close.
+    CopyDialog {
+        id: copyDialog
+        todoModel: page.todoModel
+        now: page.now
+        onCopied: page.closeRequested()
     }
 
     LinkCopyDialog {

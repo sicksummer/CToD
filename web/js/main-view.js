@@ -1,7 +1,7 @@
 import { store } from "./store.js";
 import { t } from "./i18n.js";
 import {
-  h, clear, iconEl,
+  h, clear, iconEl, formatStamp,
   addDaysIso, parseIsoDate, copyRich, firstDayOfWeek,
 } from "./util.js";
 import { Calendar } from "./calendar.js";
@@ -9,7 +9,8 @@ import { renderNotes, plainText, notesToHtml, runsToJs, parseFormat } from "./no
 import { showImageViewer } from "./image-viewer.js";
 import { openDialog, confirmDialog, openPopover, showToast, openNoteLink } from "./dialog.js";
 import { openSearchView } from "./search-view.js";
-import { historyLabel } from "./history.js";
+import { appendHighlighted, highlightMatches } from "./search.js";
+import { historyLabel, historyLines } from "./history.js";
 
 function repeatEveryText(unit, every) {
   if (unit === "year") return t("Every year");
@@ -26,6 +27,16 @@ function selectedDateText(iso) {
   const [year, month, day] = String(iso || "").split("-");
   if (!year || !month || !day) return "";
   return `${year}/${month.padStart(2, "0")}/${day.padStart(2, "0")}`;
+}
+
+// A search result's details: its date first, then the history, then its uuid (shown, not searched).
+function searchHistoryLabel(todo) {
+  const date = todo.dueDate
+    ? formatStamp(todo.dueDate + (todo.dueTime ? " " + todo.dueTime : ""))
+    : t("No date");
+  const lines = [t("Date") + ": " + date, ...historyLines(todo)];
+  if (todo.uuid) lines.push("UUID: " + todo.uuid);
+  return lines.join("\n");
 }
 
 function dueLabel(todo) {
@@ -148,9 +159,11 @@ export class MainView {
     this.callbacks.onOpenDetail(-1, { defaultDate: state.selectedDate });
   }
 
-  openSearch(initialQuery = "") {
+  openSearch(initialQuery = "", collapsed = []) {
     return openSearchView({
       initialQuery,
+      collapsed,
+      buildRow: (todo, list, options) => this._buildRow(todo, "search", list, options),
       onOpenDetail: (todoId, options = {}) => this.callbacks.onOpenDetail(todoId, options),
     });
   }
@@ -251,7 +264,8 @@ export class MainView {
     });
   }
 
-  openCopyDialog(todo) {
+  // onCopied(copyId) runs after a successful copy (the details page closes then).
+  openCopyDialog(todo, onCopied = null) {
     const today = store.state.today;
     let selectedDay = addDaysIso(today, 1);
     const todayRadio = h("input", { type: "radio", name: "copy-day", checked: true });
@@ -281,8 +295,9 @@ export class MainView {
             const day = todayRadio.checked ? today : selectedDay;
             if (day < today) return false;
             try {
-              await store.copyTodo(todo.id, day);
+              const copyId = await store.copyTodo(todo.id, day);
               d.close();
+              if (onCopied) onCopied(copyId);
             } catch (err) {
               showToast(err.detail || err.code);
             }
@@ -422,13 +437,19 @@ export class MainView {
     return button;
   }
 
-  _buildRow(todo, viewKind, list) {
+  // options: a search result (see search-view.js), { search: true, query, expanded,
+  // onToggle(expanded), onEdit(), onView() }: the title and notes with the matches highlighted, the
+  // details shown or hidden by the search (all shown at first), the date first and the uuid last in
+  // them, and the actions Edit (not when locked), Copy to, View and Delete.
+  _buildRow(todo, viewKind, list, options = null) {
+    const search = Boolean(options && options.search);
     const locked = store.locked(todo);
-    const reorderable = true;
-    const hideWhenDone = !store.state.showCompleted;
+    const reorderable = !search;
+    const hideWhenDone = search ? false : !store.state.showCompleted;
+    const expanded = search ? Boolean(options.expanded) : todo.expanded;
 
     const rowWrap = h("div", {
-      class: "row-wrap" + (todo.expanded ? "" : " collapsed"),
+      class: "row-wrap" + (expanded ? "" : " collapsed") + (search ? " search-row" : ""),
       dataset: { todoId: String(todo.id) },
     });
 
@@ -450,10 +471,12 @@ export class MainView {
 
     const main = h("div", { class: "row-main" });
     const titleLine = h("div", { class: "row-title-line" });
-    titleLine.appendChild(h("span", {
-      class: "row-title" + (todo.done || todo.carried ? " muted" : ""),
-      text: todo.title,
-    }));
+    const titleEl = h("span", {
+      class: "row-title" + (todo.done || todo.carried ? " muted" : "") + (search ? " wrap" : ""),
+    });
+    if (search) appendHighlighted(titleEl, todo.title, options.query);
+    else titleEl.textContent = todo.title;
+    titleLine.appendChild(titleEl);
     // Status icons (location, repeat, alarm) on the right of the title, whether expanded or not.
     const hasAlarm = todo.dueDate !== "" && todo.dueTime !== "";
     const showLocationIcon = todo.location !== "";
@@ -470,7 +493,7 @@ export class MainView {
       }
       titleLine.appendChild(icons);
     }
-    if (!todo.expanded && todo.hasNotes) {
+    if (!expanded && todo.hasNotes) {
       titleLine.appendChild(h("span", { class: "notes-indicator" }, iconEl("notes", 18, "#8E8E93")));
     }
     let suppressTitleClick = 0;
@@ -485,16 +508,18 @@ export class MainView {
         this._closeSwipe();
         return;
       }
-      store.setExpanded(todo.id, !todo.expanded);
+      if (search) options.onToggle(!expanded);
+      else store.setExpanded(todo.id, !todo.expanded);
     });
     main.appendChild(titleLine);
 
-    if (todo.expanded && todo.hasNotes) {
+    if (expanded && todo.hasNotes) {
       const notesEl = h("div", { class: "notes-view" });
       notesEl.appendChild(renderNotes(todo.notes, todo.images, todo.notesFormat, {
         onImageClick: url => showImageViewer(url),
         onLinkClick: href => openNoteLink(href),
       }));
+      if (search) highlightMatches(notesEl, options.query);
       // Right-clicking notes shows no menu (the browser's default one included).
       notesEl.addEventListener("contextmenu", event => {
         event.preventDefault();
@@ -522,9 +547,12 @@ export class MainView {
       main.appendChild(notesEl);
     }
 
-    if (todo.expanded) {
+    if (expanded) {
       const details = h("div", { class: "row-details" });
-      details.appendChild(h("div", { class: "history-label", text: historyLabel(todo) }));
+      details.appendChild(h("div", {
+        class: "history-label",
+        text: search ? searchHistoryLabel(todo) : historyLabel(todo),
+      }));
       main.appendChild(details);
     }
     children.push(main);
@@ -532,7 +560,12 @@ export class MainView {
     const rowCard = h("div", { class: "row-card" }, children);
 
     const actions = [];
-    if (todo.carried) {
+    if (search) {
+      if (!locked) actions.push({ label: t("Edit"), cls: "edit", onClick: () => options.onEdit() });
+      actions.push({ label: t("Copy to"), cls: "copy", onClick: () => this.openCopyDialog(todo) });
+      actions.push({ label: t("View"), cls: "view", onClick: () => options.onView() });
+      actions.push({ label: t("Delete"), cls: "delete", onClick: () => this.openDeleteDialog(todo) });
+    } else if (todo.carried) {
       actions.push({ label: t("Copy"), cls: "copy", onClick: () => this.openCopyDialog(todo) });
       actions.push({ label: t("Delete"), cls: "delete", onClick: () => this.openDeleteDialog(todo) });
     } else if (locked) {
@@ -543,7 +576,8 @@ export class MainView {
       actions.push({ label: t("Edit"), cls: "edit", onClick: () => this.callbacks.onOpenDetail(todo.id, {}) });
       actions.push({ label: t("Delete"), cls: "delete", onClick: () => this.openDeleteDialog(todo) });
     }
-    const actionsWidth = actions.length * 72 + (actions.length - 1) * 6 + 8;
+    const actionWidth = search ? 64 : 72;
+    const actionsWidth = actions.length * actionWidth + (actions.length - 1) * 6 + 8;
     const actionsEl = h("div", { class: "row-actions" });
     actions.forEach(action => {
       const button = h("button", {

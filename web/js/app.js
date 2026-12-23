@@ -130,8 +130,14 @@ async function enterApp() {
       openDetailView({
         todoId,
         defaultDate: options.defaultDate || "",
+        viewOnly: Boolean(options.viewOnly),
+        onCopy: (todo, onCopied) => { if (mainView) mainView.openCopyDialog(todo, onCopied); },
         onClose: options.returnToSearchQuery !== undefined
-          ? () => { if (store.state && mainView) mainView.openSearch(options.returnToSearchQuery); }
+          ? () => {
+            if (store.state && mainView) {
+              mainView.openSearch(options.returnToSearchQuery, options.returnToSearchCollapsed || []);
+            }
+          }
           : null,
       });
     },

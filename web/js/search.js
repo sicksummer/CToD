@@ -41,6 +41,22 @@ export function appendHighlighted(parent, text, query) {
   if (pos < source.length) parent.appendChild(document.createTextNode(source.slice(pos)));
 }
 
+// Wraps every case-insensitive occurrence of query in the text under root (e.g. rendered notes,
+// whose links and images stay as they are) in <mark>.
+export function highlightMatches(root, query) {
+  const needle = String(query || "").trim();
+  if (!needle) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    if (!node.nodeValue.toLowerCase().includes(needle.toLowerCase())) continue;
+    const fragment = document.createDocumentFragment();
+    appendHighlighted(fragment, node.nodeValue, needle);
+    node.parentNode.replaceChild(fragment, node);
+  }
+}
+
 export function searchTodos(todos, query) {
   const needle = String(query || "").trim().toLowerCase();
   if (!needle) return [];

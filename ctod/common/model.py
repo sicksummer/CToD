@@ -334,6 +334,12 @@ class TodoListModel(QAbstractListModel):
                 "doneAt": (item.done_at or item.done_date or "") if item.done else "",
                 "delayTimes": delayed_days(item, self._today),
                 "uuid": item.uuid,
+                # The rest of the date view's row data (see data()), for the search rows.
+                "notes": align_notes(item.notes, len(item.images)),
+                "images": self._image_urls(item),
+                "carried": bool(item.carried),
+                "reopenedAt": "" if item.done else (item.reopened_at or ""),
+                "conflict": item.uuid in self._conflict_uuids,
             })
         return results
 

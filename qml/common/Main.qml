@@ -48,6 +48,11 @@ ApplicationWindow {
         stack.push(detailComponent, { todoId: todoId, defaultDate: defaultDate || "" })
     }
 
+    // An existing todo's details read-only, with Edit / Copy to buttons (a search result's "View").
+    function viewDetail(todoId) {
+        stack.push(detailComponent, { todoId: todoId, viewOnly: true })
+    }
+
     // Open the compare/merge view for a conflict uuid (red ! icon or right after a manual sync).
     function openConflictUuid(uuid) {
         if (!root.syncService || !uuid)
@@ -269,6 +274,7 @@ ApplicationWindow {
             notesEditor: root.notesEditor
             appInfo: root.appInfo
             onOpenRequested: function(todoId) { root.openDetail(todoId) }
+            onViewRequested: function(todoId) { root.viewDetail(todoId) }
             onConflictRequested: function(todoId) { root.openConflict(todoId) }
             onNewRequested: function(date) { root.openDetail(-1, date) }
             onImageRequested: function(url) { imageViewer.show(url) }
