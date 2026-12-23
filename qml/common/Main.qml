@@ -197,7 +197,7 @@ ApplicationWindow {
         onActivated: root.goBack()
     }
 
-    // Ctrl+T opens the trash; off while a todo is open (its edits are not left behind).
+    // Off while a todo is open (its edits are not left behind).
     readonly property bool viewShortcutsEnabled: (stack.currentItem as TodoDetailPage) === null
     // Date view only: Ctrl+Q / Ctrl+W toggle calendar / completed todos, Ctrl+F opens search,
     // Ctrl+N adds like the "+" button and Ctrl+D deletes the hovered row after confirmation.
@@ -227,12 +227,6 @@ ApplicationWindow {
         sequence: "Ctrl+E"
         enabled: root.dateViewShortcutsEnabled
         onActivated: listPage.editHovered()
-    }
-    Shortcut {
-        objectName: "trashShortcut"
-        sequence: "Ctrl+T"
-        enabled: root.viewShortcutsEnabled
-        onActivated: root.showView("trash")
     }
     // Ctrl+Q / Ctrl+W: show or hide the calendar / the day's completed todos, like the buttons
     // next to the day title.
