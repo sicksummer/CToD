@@ -849,6 +849,18 @@ export class MainView {
       t("%1 deleted locally and synced to server", summary.deletedLocalToServer));
     add("deletedServerToLocal", summary.deletedServerToLocal, "delete", "arrowDown", "#FF9500",
       t("%1 deleted on server and synced to local", summary.deletedServerToLocal));
+    add("trashToServer", summary.trashToServer, "delete", "arrowUp", "#FF9500",
+      t("%1 trash change synced to server", summary.trashToServer));
+    add("trashFromServer", summary.trashFromServer, "delete", "arrowDown", "#FF9500",
+      t("%1 trash change synced from server", summary.trashFromServer));
+    add("patternsToServer", summary.patternsToServer, "pattern", "arrowUp", "#5856D6",
+      t("%1 title pattern change synced to server", summary.patternsToServer));
+    add("patternsFromServer", summary.patternsFromServer, "pattern", "arrowDown", "#5856D6",
+      t("%1 title pattern change synced from server", summary.patternsFromServer));
+    add("amapToServer", summary.amapToServer, "map", "arrowUp", "#32ADE6",
+      t("%1 AMap key change synced to server", summary.amapToServer));
+    add("amapFromServer", summary.amapFromServer, "map", "arrowDown", "#32ADE6",
+      t("%1 AMap key change synced from server", summary.amapFromServer));
     if (summary.orderChanged === true) {
       tokens.push({ key: "orderChanged", text: t("Order changed"), icon: "swapVert", arrow: "", color: "#5856D6", label: t("Order changed") });
     }

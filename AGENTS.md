@@ -67,8 +67,9 @@
 
 - `python -m pytest` 全量，`pyside6-qmllint` 检查全部 QML，`python main.py` 启动检查。
 - UI 全功能测试脚本：桌面版 `tests/ui/ui_full_test.py`（独立脚本，不叫 `test_*.py`，不被 pytest 收集）用真实窗口（`QQmlApplicationEngine` + 临时数据库）模拟点击，逐项检查主要功能，打印 PASS/FAIL，有失败时退出码非 0，截图写到被 `.gitignore` 忽略的目录，运行方式 `python tests/ui/ui_full_test.py [zh_CN|en]`，中英文都要跑；Web 版 `tests/ui/web_full_test.py`（配合 `tests/ui/web_cdp.py`，用标准库实现 CDP）启动本地 `web_server.py` 后用真实 Edge/Chrome 无头浏览器检查主要功能，运行方式 `python tests/ui/web_full_test.py`，截图写到 `.pytest_cache/web_full_test`。之后每次改功能同步增删对应的检查项。
-- 测试基线写在这里，用例数变化时更新：目前 `249 passed, 2 skipped`（跳过的是当前环境剪贴板不可用的复制用例；剪贴板可用时为 `251 passed`，全部通过）。
+- 测试基线写在这里，用例数变化时更新：目前 `251 passed`（全部通过）。
 
 ## 5. 快速模式待补清单
 
 快速模式每次改动后在这里追加一条（功能、改动的文件、跳过了什么）；全流程模式补齐后删除对应条目（见第 1 节）。
+- 同步结果摘要增加垃圾箱、标题固定文字（Pattern）和高德 Key 的独立状态（`ctod/common/sync.py`、`qml/common/TodoListPage.qml`、`web/js/store.js`、`web/js/main-view.js`、`web/i18n-web.json`、`i18n/ctod_zh_CN.ts` / `.qm`、`ctod/common/translations_rc.py`、`README.md` / `ARCH.md` / `PLAT.md`）：跳过了单元测试（`syncDetails` 的垃圾箱/固定文字/高德 Key 双向计数、基线 `trash`、本地改动红色标记包含 patterns/amap、Web `_syncSummary` 的 trash/patterns/amap 变化与 settings 拉取）、`tests/ui/ui_full_test.py` 和 `tests/ui/web_full_test.py` 的三种新摘要图标与中文提示检查项；只验证了全量 `pytest`（251 passed）、全部 QML `qmllint`、本地服务器 + 真实 `SyncService` / `PatternStore` / `AmapService` 的桌面双向同步计数、Edge 无头移动视口里 Web 的三种摘要、现有两份 UI 脚本回归和树莓派 Web 部署。

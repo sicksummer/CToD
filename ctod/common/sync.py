@@ -78,6 +78,10 @@ class SyncService(QObject):
     # deleted locally and synced to server, deleted on server and synced to local, conflicts,
     # and whether the active rows' order changed.
     syncResult = Signal(int, int, int, int, int, int, int, bool)
+    # Counts of the other synced data moved by the same manual sync:
+    # trash changes to/from server, title pattern changes to/from server,
+    # and AMap credential changes to/from server.
+    syncDetails = Signal(int, int, int, int, int, int)
 
     def __init__(self, repo: TodoRepository, model: TodoListModel, data_dir: Path,
                  settings: QSettings, parent=None, pattern_store=None, amap_service=None):
@@ -111,6 +115,7 @@ class SyncService(QObject):
         self._last_changed: List[dict] = []
         self._has_local_changes = False
         self._pending_result: Optional[Tuple[int, ...]] = None
+        self._pending_details: Optional[Tuple[int, int, int, int, int, int]] = None
         self._conflicts: List[dict] = []
         self._forced_rows: List[dict] = []
         self._forced_deleted: List[str] = []
@@ -123,6 +128,10 @@ class SyncService(QObject):
         self._model.modelReset.connect(self._update_local_changes)
         self._model.layoutChanged.connect(self._update_local_changes)
         self._model.dragFinished.connect(self._update_local_changes)
+        if self._patterns is not None:
+            self._patterns.changed.connect(self._update_local_changes)
+        if self._amap is not None:
+            self._amap.credentialsChanged.connect(self._update_local_changes)
         if self._logged_in:
             self._load_saved_state()
         self._update_local_changes()
@@ -160,7 +169,7 @@ class SyncService(QObject):
         return self._has_local_changes
 
     def _compute_local_changes(self) -> bool:
-        """Whether local events or their manual order differ from the last synced baseline."""
+        """Whether local events, order, patterns or AMap credentials differ from the baseline."""
         if self._model.drag_active():
             # Intermediate drag moves are not a committed local change; check again on dragFinished.
             return self._has_local_changes
@@ -180,6 +189,24 @@ class SyncService(QObject):
                             key=lambda row: (int(row.get("sort_index") or 0),
                                              int(row["id"])))
             if [int(row["id"]) for row in active] != baseline_order:
+                return True
+        if self._patterns is not None:
+            try:
+                patterns = normalize_patterns(list(self._patterns.property("patterns") or []))
+            except ValueError:
+                return True
+            if patterns != self._load_pattern_baseline():
+                return True
+        if self._amap is not None:
+            local_hashes = (
+                self._credential_hash(str(self._amap.property("key") or "")),
+                self._credential_hash(str(self._amap.property("secret") or "")),
+            )
+            base = self._load_amap_baseline()
+            if base is None:
+                if local_hashes != (self._credential_hash(""), self._credential_hash("")):
+                    return True
+            elif local_hashes != base:
                 return True
         return False
 
@@ -349,6 +376,7 @@ class SyncService(QObject):
         changed = self._changed_events(rows, baseline)
         self._last_changed = changed
         self._pending_result = None
+        self._pending_details = (0, 0, 0, 0, 0, 0)
         body = {
             "sync": True,
             "changed": changed,
@@ -544,7 +572,14 @@ class SyncService(QObject):
         if not self._logged_in:
             return
         clean_conflicts = self._normalize_conflicts(conflicts or [])
-        self._pending_result = self._sync_result_counts(rows, clean_conflicts)
+        counts, trash_to_server, trash_from_server = self._sync_result_details(rows, clean_conflicts)
+        self._pending_result = counts
+        if self._pending_details is None:
+            self._pending_details = (0, 0, 0, 0, 0, 0)
+        details = list(self._pending_details)
+        details[0] = trash_to_server
+        details[1] = trash_from_server
+        self._pending_details = tuple(details)
         # Local changes made while the request was in flight (expanding / collapsing a row,
         # completing a todo, ...) are not in the server's answer. Keep the local rows instead of
         # replacing them with the older answer: the answer becomes the new baseline and the next
@@ -807,6 +842,10 @@ class SyncService(QObject):
     def _sync_result_counts(self, rows: List[dict],
                             conflicts: List[dict]) -> Tuple[int, int, int, int, int, int, int, bool]:
         """Counts of what this sync moved, for the brief summary beside the sync button."""
+        return self._sync_result_details(rows, conflicts)[0]
+
+    def _sync_result_details(self, rows: List[dict], conflicts: List[dict]):
+        """Event counts plus the trash-change counts to/from the server."""
         pre_by_uuid: Dict[str, dict] = {}
         for raw in self._sent_rows or []:
             try:
@@ -831,14 +870,20 @@ class SyncService(QObject):
             except (TypeError, ValueError):
                 pass
         baseline = self._load_baseline()
+        trash_baseline = self._load_trash_baseline()
         new_to_server = updated_to_server = deleted_local_to_server = 0
+        trash_to_server = trash_from_server = 0
         for item in self._last_changed or []:
             if item.get("deleted"):
                 try:
                     old_id = int(item.get("id"))
                 except (TypeError, ValueError):
                     continue
-                if old_id not in deleted_conflict_ids:
+                if old_id in deleted_conflict_ids:
+                    continue
+                if old_id in trash_baseline:
+                    trash_to_server += 1
+                else:
                     deleted_local_to_server += 1
                 continue
             uuid = str(item.get("uuid") or "")
@@ -848,6 +893,11 @@ class SyncService(QObject):
                 old_id = int(item.get("id"))
             except (TypeError, ValueError):
                 old_id = None
+            row = item.get("row") if isinstance(item.get("row"), dict) else {}
+            was_trash = old_id is not None and old_id in trash_baseline
+            if bool(row.get("deleted_at")) or was_trash:
+                trash_to_server += 1
+                continue
             if old_id is not None and str(old_id) in baseline:
                 updated_to_server += 1
             else:
@@ -858,21 +908,33 @@ class SyncService(QObject):
                 continue
             pre_row = pre_by_uuid.get(uuid)
             if pre_row is None:
-                new_from_server += 1
+                if final_row.get("deleted_at"):
+                    trash_from_server += 1
+                else:
+                    new_from_server += 1
             elif row_hash(pre_row) != row_hash(final_row):
-                updated_from_server += 1
-        for uuid in pre_by_uuid:
+                if pre_row.get("deleted_at") or final_row.get("deleted_at"):
+                    trash_from_server += 1
+                else:
+                    updated_from_server += 1
+        for uuid, pre_row in pre_by_uuid.items():
             if uuid in final_by_uuid or uuid in conflict_uuids:
                 continue
-            deleted_server_to_local += 1
+            if pre_row.get("deleted_at"):
+                trash_from_server += 1
+            else:
+                deleted_server_to_local += 1
         order_changed = self._order_has_changed(rows, self._load_order_baseline())
-        return (new_from_server, new_to_server, updated_from_server, updated_to_server,
-                deleted_local_to_server, deleted_server_to_local, len(conflict_uuids),
-                order_changed)
+        counts = (new_from_server, new_to_server, updated_from_server, updated_to_server,
+                  deleted_local_to_server, deleted_server_to_local, len(conflict_uuids),
+                  order_changed)
+        return counts, trash_to_server, trash_from_server
 
     def _finish_sync_ok(self) -> None:
         result = self._pending_result
+        details = self._pending_details
         self._pending_result = None
+        self._pending_details = None
         self._last_sync = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         if self._forced_rows or self._forced_deleted:
             self._forced_rows = []
@@ -881,6 +943,24 @@ class SyncService(QObject):
         self._finish_sync(True, "")
         if result is not None:
             self.syncResult.emit(*result)
+        if details is not None:
+            self.syncDetails.emit(*details)
+
+    def _set_pending_detail(self, index: int, value: int) -> None:
+        details = list(self._pending_details or (0, 0, 0, 0, 0, 0))
+        details[index] = int(value)
+        self._pending_details = tuple(details)
+
+    @staticmethod
+    def _pattern_change_count(before: List[str], after: List[str]) -> int:
+        if before == after:
+            return 0
+        from collections import Counter
+        old_counts = Counter(before)
+        new_counts = Counter(after)
+        removed = sum((old_counts - new_counts).values())
+        added = sum((new_counts - old_counts).values())
+        return max(1, removed, added)
 
     def _sync_patterns(self, rows: List[dict]) -> None:
         if not self._logged_in or self._patterns is None:
@@ -914,6 +994,8 @@ class SyncService(QObject):
         except ValueError:
             self._finish_sync(False, "server_error")
             return
+        self._set_pending_detail(2, self._pattern_change_count(server, merged) if upload else 0)
+        self._set_pending_detail(3, self._pattern_change_count(local, merged))
         if upload:
             self._request("PUT", "/api/v1/patterns", body={"patterns": merged},
                           handler=lambda s, d, e: self._on_patterns_put_reply(
@@ -1015,11 +1097,15 @@ class SyncService(QObject):
             else:
                 use = (local_key, local_secret)
         if upload:
+            self._set_pending_detail(4, 1)
+            self._set_pending_detail(5, 0)
             self._request("PATCH", "/api/v1/settings",
                           body={"amapKey": local_key, "amapSecret": local_secret},
                           handler=lambda s, d, e: self._on_settings_patch_reply(
                               rows, patterns, local_key, local_secret, s, d, e))
             return
+        self._set_pending_detail(4, 0)
+        self._set_pending_detail(5, 1 if (use[0], use[1]) != (local_key, local_secret) else 0)
         self._apply_amap(rows, patterns, use[0], use[1])
 
     def _on_settings_patch_reply(self, rows: List[dict], patterns: Optional[List[str]],
@@ -1063,6 +1149,7 @@ class SyncService(QObject):
         self._syncing = False
         self._sent_rows = None
         self._pending_result = None
+        self._pending_details = None
         self._last_error = code
         self._update_local_changes()
         self.stateChanged.emit()
@@ -1123,6 +1210,21 @@ class SyncService(QObject):
                 ids.append(row_id)
         return ids
 
+    def _load_trash_baseline(self) -> set:
+        """Ids of the rows that were in the trash at the last sync."""
+        raw = self._load_baseline_data().get("trash")
+        if not isinstance(raw, list):
+            return set()
+        ids = set()
+        for value in raw:
+            if isinstance(value, bool):
+                continue
+            try:
+                ids.add(int(value))
+            except (TypeError, ValueError):
+                continue
+        return ids
+
     def _load_pattern_baseline(self) -> List[str]:
         patterns = self._load_baseline_data().get("patterns")
         if not isinstance(patterns, list):
@@ -1176,10 +1278,16 @@ class SyncService(QObject):
             order = [int(row["id"]) for row in active]
         except (KeyError, TypeError, ValueError):
             order = []
+        trash_ids: List[int] = []
+        try:
+            trash_ids = sorted(int(row["id"]) for row in rows if row.get("deleted_at"))
+        except (KeyError, TypeError, ValueError):
+            trash_ids = []
         data = {
             "target": self._target_key(),
             "hashes": hashes,
             "order": order,
+            "trash": trash_ids,
             "patterns": dedupe_patterns(list(patterns)),
         }
         if amap is not None:

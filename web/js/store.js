@@ -15,6 +15,36 @@ function pad2(n) {
   return (n < 10 ? "0" : "") + n;
 }
 
+function patternChangeCount(before, after) {
+  const a = Array.isArray(before) ? before : [];
+  const b = Array.isArray(after) ? after : [];
+  if (a.length === b.length && a.every((item, index) => item === b[index])) return 0;
+  const counts = new Map();
+  for (const item of a) counts.set(item, (counts.get(item) || 0) + 1);
+  let removed = 0;
+  for (const item of b) {
+    const count = counts.get(item) || 0;
+    if (count > 0) counts.set(item, count - 1);
+  }
+  for (const count of counts.values()) removed += count;
+  const remaining = new Map();
+  for (const item of b) remaining.set(item, (remaining.get(item) || 0) + 1);
+  for (const item of a) {
+    const count = remaining.get(item) || 0;
+    if (count > 0) remaining.set(item, count - 1);
+  }
+  let added = 0;
+  for (const count of remaining.values()) added += count;
+  return Math.max(1, removed, added);
+}
+
+function amapCredentials(settings) {
+  return {
+    amapKey: String((settings && settings.amapKey) || ""),
+    amapSecret: String((settings && settings.amapSecret) || ""),
+  };
+}
+
 // localStorage key of this browser's notes expand / collapse choices (event uuid -> true / false).
 const EXPANDED_KEY = "ctod.expanded";
 
@@ -249,20 +279,49 @@ export class Store {
     return false;
   }
 
-  _syncSummary(oldTodos, newTodos, syncedOrder) {
+  _syncSummary(oldTodos, newTodos, syncedOrder, options = {}) {
+    const oldTrash = options.oldTrash || [];
+    const newTrash = options.newTrash || [];
+    const oldPatterns = options.oldPatterns || [];
+    const newPatterns = options.newPatterns || [];
+    const oldAmap = amapCredentials(options.oldAmap);
+    const newAmap = amapCredentials(options.newAmap);
     const oldByUuid = new Map(oldTodos.map(todo => [this._expandedKey(todo), todo]));
     const newByUuid = new Map(newTodos.map(todo => [this._expandedKey(todo), todo]));
+    const oldTrashByUuid = new Map(oldTrash.map(todo => [this._expandedKey(todo), todo]));
+    const newTrashByUuid = new Map(newTrash.map(todo => [this._expandedKey(todo), todo]));
     let newFromServer = 0;
     let updatedFromServer = 0;
     let deletedServerToLocal = 0;
+    let trashFromServer = 0;
+    const trashUuids = new Set([...oldTrashByUuid.keys(), ...newTrashByUuid.keys()]);
+    for (const uuid of trashUuids) {
+      const before = oldTrashByUuid.get(uuid);
+      const after = newTrashByUuid.get(uuid);
+      if (before && after) {
+        if (this._syncTodoSignature(before) !== this._syncTodoSignature(after)) trashFromServer += 1;
+      } else {
+        trashFromServer += 1;
+      }
+    }
     for (const [uuid, todo] of newByUuid) {
       const previous = oldByUuid.get(uuid);
-      if (!previous) newFromServer += 1;
-      else if (this._syncTodoSignature(previous) !== this._syncTodoSignature(todo)) updatedFromServer += 1;
+      if (!previous) {
+        if (oldTrashByUuid.has(uuid)) continue;
+        newFromServer += 1;
+      } else if (this._syncTodoSignature(previous) !== this._syncTodoSignature(todo)) {
+        updatedFromServer += 1;
+      }
     }
     for (const uuid of oldByUuid.keys()) {
-      if (!newByUuid.has(uuid)) deletedServerToLocal += 1;
+      if (!newByUuid.has(uuid)) {
+        if (newTrashByUuid.has(uuid)) continue;
+        deletedServerToLocal += 1;
+      }
     }
+    const patternsFromServer = patternChangeCount(oldPatterns, newPatterns);
+    const amapFromServer = oldAmap.amapKey !== newAmap.amapKey
+      || oldAmap.amapSecret !== newAmap.amapSecret ? 1 : 0;
     const baselineOrder = Array.isArray(syncedOrder)
       ? syncedOrder
       : oldTodos.map(todo => todo.id);
@@ -270,6 +329,9 @@ export class Store {
       newFromServer, newToServer: 0, updatedFromServer, updatedToServer: 0,
       deletedLocalToServer: 0, deletedServerToLocal, conflicts: 0,
       orderChanged: this._orderChanged(baselineOrder, newTodos.map(todo => todo.id)),
+      trashToServer: 0, trashFromServer,
+      patternsToServer: 0, patternsFromServer,
+      amapToServer: 0, amapFromServer,
     };
   }
 
@@ -278,19 +340,29 @@ export class Store {
     if (this.refreshing) return this.refreshing;
     this.refreshing = (async () => {
       const oldTodos = (this.state.todos || []).map(todo => ({ ...todo }));
+      const oldTrash = (this.state.trash || []).map(todo => ({ ...todo }));
+      const oldPatterns = Array.isArray(this.state.patterns) ? [...this.state.patterns] : [];
+      const oldAmap = amapCredentials(this.state.settings);
       const syncedOrder = this._syncedOrder;
-      const [todosData, trashData, patternsData] = await Promise.all([
+      const [todosData, trashData, patternsData, settingsData] = await Promise.all([
         apiGet("/api/v1/todos"),
         apiGet("/api/v1/trash"),
         apiGet("/api/v1/patterns"),
+        apiGet("/api/v1/settings"),
       ]);
       if (!this.state) return;
       const fetchedTodos = todosData.todos || [];
+      const fetchedTrash = trashData.trash || [];
+      const fetchedPatterns = patternsData && Array.isArray(patternsData.patterns)
+        ? patternsData.patterns
+        : oldPatterns;
+      const fetchedSettings = settingsData && settingsData.settings ? settingsData.settings : null;
+      const newAmap = fetchedSettings ? amapCredentials(fetchedSettings) : oldAmap;
       this.state.todos = fetchedTodos;
       this.state.revision = todosData.revision;
       this._rowHashes = {};
       this._rememberHashes(fetchedTodos);
-      this._rememberHashes(trashData.trash || []);
+      this._rememberHashes(fetchedTrash);
       for (const conflict of this.conflicts) {
         const server = fetchedTodos.find(todo =>
           this._expandedKey(todo) === conflict.uuid) || null;
@@ -300,14 +372,27 @@ export class Store {
       if (this.conflicts.length) this._persistConflicts();
       this._applyConflictsToState();
       this._applyExpanded();
-      this.state.trash = trashData.trash || [];
-      if (patternsData && Array.isArray(patternsData.patterns)) {
-        this.state.patterns = patternsData.patterns;
+      this.state.trash = fetchedTrash;
+      this.state.patterns = fetchedPatterns;
+      if (fetchedSettings) {
+        this.state.settings = {
+          ...(this.state.settings || {}),
+          amapKey: newAmap.amapKey,
+          amapSecret: newAmap.amapSecret,
+        };
       }
-      if (typeof todosData.amapEnabled === "boolean") this.state.amapEnabled = todosData.amapEnabled;
+      if (settingsData && typeof settingsData.amapEnabled === "boolean") {
+        this.state.amapEnabled = settingsData.amapEnabled;
+      } else if (typeof todosData.amapEnabled === "boolean") {
+        this.state.amapEnabled = todosData.amapEnabled;
+      }
       if (todosData.today) this.state.today = todosData.today;
       this.syncClock(todosData.serverNow, todosData.today);
-      this.lastSyncResult = this._syncSummary(oldTodos, this.state.todos, syncedOrder);
+      this.lastSyncResult = this._syncSummary(oldTodos, this.state.todos, syncedOrder, {
+        oldTrash, newTrash: fetchedTrash,
+        oldPatterns, newPatterns: fetchedPatterns,
+        oldAmap, newAmap,
+      });
       this._syncedOrder = fetchedTodos.map(todo => todo.id);
       this.hasLocalChanges = this.conflicts.length > 0;
       this.emit({ kind: "refresh" });

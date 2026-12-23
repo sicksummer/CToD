@@ -63,6 +63,36 @@ Page {
                          text: String(r.deletedServerToLocal), color: "#FF9500",
                          label: qsTr("%1 deleted on server and synced to local").arg(r.deletedServerToLocal) })
         }
+        if (r.trashToServer > 0) {
+            items.push({ key: "trashToServer", icon: "delete", arrow: "arrowUp",
+                         text: String(r.trashToServer), color: "#FF9500",
+                         label: qsTr("%1 trash change synced to server").arg(r.trashToServer) })
+        }
+        if (r.trashFromServer > 0) {
+            items.push({ key: "trashFromServer", icon: "delete", arrow: "arrowDown",
+                         text: String(r.trashFromServer), color: "#FF9500",
+                         label: qsTr("%1 trash change synced from server").arg(r.trashFromServer) })
+        }
+        if (r.patternsToServer > 0) {
+            items.push({ key: "patternsToServer", icon: "pattern", arrow: "arrowUp",
+                         text: String(r.patternsToServer), color: "#5856D6",
+                         label: qsTr("%1 title pattern change synced to server").arg(r.patternsToServer) })
+        }
+        if (r.patternsFromServer > 0) {
+            items.push({ key: "patternsFromServer", icon: "pattern", arrow: "arrowDown",
+                         text: String(r.patternsFromServer), color: "#5856D6",
+                         label: qsTr("%1 title pattern change synced from server").arg(r.patternsFromServer) })
+        }
+        if (r.amapToServer > 0) {
+            items.push({ key: "amapToServer", icon: "map", arrow: "arrowUp",
+                         text: String(r.amapToServer), color: "#32ADE6",
+                         label: qsTr("%1 AMap key change synced to server").arg(r.amapToServer) })
+        }
+        if (r.amapFromServer > 0) {
+            items.push({ key: "amapFromServer", icon: "map", arrow: "arrowDown",
+                         text: String(r.amapFromServer), color: "#32ADE6",
+                         label: qsTr("%1 AMap key change synced from server").arg(r.amapFromServer) })
+        }
         if (r.orderChanged === true) {
             items.push({ key: "orderChanged", icon: "swapVert", arrow: "",
                          text: qsTr("Order changed"), color: "#5856D6",
@@ -104,6 +134,19 @@ Page {
             page.syncResultVisible = true
             syncResultTimer.restart()
         }
+        function onSyncDetails(trashToServer, trashFromServer, patternsToServer,
+                               patternsFromServer, amapToServer, amapFromServer) {
+            page.syncResult = Object.assign({}, page.syncResult, {
+                "trashToServer": trashToServer,
+                "trashFromServer": trashFromServer,
+                "patternsToServer": patternsToServer,
+                "patternsFromServer": patternsFromServer,
+                "amapToServer": amapToServer,
+                "amapFromServer": amapFromServer
+            })
+            page.syncResultVisible = true
+            syncResultTimer.restart()
+        }
         function onStateChanged() {
             if (page.syncService && page.syncService.syncing && page.syncResultVisible) {
                 syncResultTimer.stop()
@@ -123,7 +166,7 @@ Page {
             return qsTr("Syncing…")
         return qsTr("Sync")
     }
-    // Blue normally; red when local events/order have unsynced changes or the last sync failed.
+    // Blue normally; red when local events/order/patterns/AMap key have unsynced changes or the last sync failed.
     readonly property color serverStatusColor: {
         const s = page.syncService
         if (!s)
