@@ -88,6 +88,7 @@ class FakeSync(QObject):
     conflictsDetected = Signal(int)
     localChangesChanged = Signal()
     syncResult = Signal(int, int, int, int, int, int, int, bool)
+    syncDetails = Signal(int, int, int, int, int, int)
 
     def __init__(self):
         super().__init__()
@@ -315,6 +316,57 @@ class UiTest:
             self.keep.append(item)
         return item
 
+    def find_visual(self, name, root=None):
+        """Finds an item by objectName through QQuickItem's visual tree (Repeater delegates
+        are visual children, not QObject children found by QObject.findChild)."""
+        target = self.window.property("contentItem") if root is None else root
+        stack = [target]
+        while stack:
+            item = stack.pop()
+            if item is None:
+                continue
+            try:
+                if item.objectName() == name:
+                    self.keep.append(item)
+                    return item
+                stack.extend(item.childItems())
+            except Exception:
+                continue
+        return None
+
+    @staticmethod
+    def variant(value):
+        """Unwraps a QJSValue property into Python values (lists, dicts, strings)."""
+        return value.toVariant() if hasattr(value, "toVariant") else value
+
+    def find_descendant(self, root, name):
+        """Finds an objectName in a QQuickItem visual subtree (e.g. swipe action labels)."""
+        stack = [root]
+        while stack:
+            item = stack.pop()
+            if item is None:
+                continue
+            try:
+                if item.objectName() == name:
+                    self.keep.append(item)
+                    return item
+                stack.extend(item.childItems())
+            except Exception:
+                continue
+        return None
+
+    def open_swipe(self, row):
+        """Swipes a list row left with real pointer events, revealing its action strip."""
+        title_row = row.findChild(QObject, "titleRow")
+        point = self.center(title_row)
+        QTest.mousePress(self.window, Qt.LeftButton, Qt.NoModifier, point.toPoint())
+        self.wait(40)
+        QTest.mouseMove(self.window, QPoint(int(point.x() - 80), int(point.y())), 60)
+        self.wait(220)
+        QTest.mouseRelease(self.window, Qt.LeftButton, Qt.NoModifier,
+                           QPoint(int(point.x() - 80), int(point.y())))
+        self.wait(300)
+
     def screenshot(self, name):
         try:
             self.window.grabWindow().save(str(self.out / (name + ".png")))
@@ -474,6 +526,7 @@ class UiTest:
             self.phase_trash()
             self.phase_conflict()
             self.phase_menus_search_and_language()
+            self.phase_search_details()
             self.phase_calendar_and_amap_end()
         finally:
             self.screenshot("final")
@@ -532,6 +585,82 @@ class UiTest:
             self.check("no motto in header", self.find("motto") is None)
             self.screenshot("01-date-view")
         self.run_step("startup basics", basic)
+
+        def date_navigation():
+            label = self.find("selectedDateLabel")
+            previous = self.find_visual("previousDayButton")
+            today_button = self.find_visual("todayDayButton")
+            following = self.find_visual("nextDayButton")
+            cal = self.find("dayCalendar")
+            today_text = self.today.strftime("%Y/%m/%d")
+            yesterday_text = self.yesterday.strftime("%Y/%m/%d")
+            self.check("selected date label starts on today in yyyy/MM/dd",
+                       label.property("text") == today_text,
+                       label.property("text"))
+            self.check("day navigation buttons are present and localized",
+                       previous is not None and today_button is not None and following is not None
+                       and self.expect_localized("Previous day", previous.property("text"))
+                       and self.expect_localized("Today", today_button.property("text"))
+                       and self.expect_localized("Next day", following.property("text")))
+            self.check("today button is disabled while today is selected",
+                       today_button.property("enabled") is False
+                       and previous.property("enabled") is True
+                       and following.property("enabled") is True)
+            self.click(previous)
+            self.wait(300)
+            self.check("previous day button shows yesterday",
+                       label.property("text") == yesterday_text
+                       and self.day_filter.property("date") == self.yesterday.isoformat()
+                       and today_button.property("enabled") is True,
+                       (label.property("text"), self.day_filter.property("date")))
+            self.click(following)
+            self.wait(300)
+            self.check("next day button returns to today and disables today button",
+                       label.property("text") == today_text
+                       and self.day_filter.property("date") == self.today.isoformat()
+                       and today_button.property("enabled") is False)
+
+            cal.setProperty("selectedDate", QDate(2026, 12, 31))
+            self.wait(250)
+            self.click(following)
+            self.wait(300)
+            self.check("next day crosses the year with zero padded label",
+                       label.property("text") == "2027/01/01"
+                       and self.day_filter.property("date") == "2027-01-01"
+                       and today_button.property("enabled") is True,
+                       (label.property("text"), self.day_filter.property("date")))
+            self.click(previous)
+            self.wait(250)
+            self.check("previous day crosses back to New Year's Eve",
+                       label.property("text") == "2026/12/31"
+                       and self.day_filter.property("date") == "2026-12-31")
+
+            toggle = self.find("calendarToggle")
+            self.click(toggle)
+            self.wait(300)
+            self.check("calendar hidden before hidden-calendar navigation",
+                       cal.property("visible") is False)
+            self.click(previous)
+            self.wait(250)
+            self.check("hidden calendar still switches days",
+                       label.property("text") == "2026/12/30"
+                       and self.day_filter.property("date") == "2026-12-30")
+            self.click(following)
+            self.wait(250)
+            self.check("hidden calendar follows the next day",
+                       label.property("text") == "2026/12/31"
+                       and self.day_filter.property("date") == "2026-12-31")
+            self.click(today_button)
+            self.wait(300)
+            self.check("today button returns to today while the calendar is hidden",
+                       label.property("text") == today_text
+                       and self.day_filter.property("date") == self.today.isoformat()
+                       and today_button.property("enabled") is False)
+            self.click(toggle)
+            self.wait(300)
+            self.check("calendar shown again after date navigation checks",
+                       cal.property("visible") is True)
+        self.run_step("selected date and day navigation", date_navigation)
 
         def calendar():
             cal = self.find("dayCalendar")
@@ -742,13 +871,20 @@ class UiTest:
                        page.property("subList") is None
                        and self.find("addressList") is None
                        and self.find("diaryList") is None)
+            # The drag test leaves the pointer over a row: move it off the rows first, so Ctrl+D
+            # has no hovered target here (it is tested with a hovered row below).
+            QTest.mouseMove(self.window, QPoint(5, 5))
+            self.wait(300)
+            self.check("moving the mouse off rows clears the hovered row",
+                       page.property("hoveredRow") is None)
             QTest.keyClick(self.window, Qt.Key_A, Qt.ControlModifier)
             self.wait(150)
             QTest.keyClick(self.window, Qt.Key_D, Qt.ControlModifier)
-            self.wait(150)
-            self.check("Ctrl+A and Ctrl+D do nothing",
+            self.wait(200)
+            self.check("Ctrl+A and Ctrl+D without hover do nothing",
                        self.find("dateView").property("visible") is True
-                       and self.stack().property("depth") == 1)
+                       and self.stack().property("depth") == 1
+                       and self.find("deleteDialog").property("visible") is False)
             cal = self.find("dayCalendar")
             was_cal = cal.property("visible")
             QTest.keyClick(self.window, Qt.Key_Q, Qt.ControlModifier)
@@ -770,16 +906,82 @@ class UiTest:
             self.wait(300)
             self.check("Ctrl+W shows completed todos again",
                        self.day_filter.property("showCompleted") is was_completed)
+
+            # Ctrl+T and Ctrl+M are no longer trash shortcuts.
             QTest.keyClick(self.window, Qt.Key_T, Qt.ControlModifier)
-            self.wait(300)
-            self.check("Ctrl+T opens trash", self.stack().property("depth") == 2)
+            self.wait(250)
+            self.check("Ctrl+T no longer opens trash",
+                       self.stack().property("depth") == 1
+                       and self.find("trashPage") is None)
+            self.qml(self.window, "showView", "trash")
+            self.wait(350)
+            self.check("trash can still be opened by showView",
+                       self.stack().property("depth") == 2 and self.find("trashPage") is not None)
+            QTest.keyClick(self.window, Qt.Key_M, Qt.ControlModifier)
+            self.wait(250)
+            self.check("Ctrl+M no longer leaves the trash",
+                       self.stack().property("depth") == 2 and self.find("trashPage") is not None)
+            # Date-view shortcuts do nothing while another page is open.
+            search_dialog = self.find("searchDialog")
+            delete_dialog = self.find("deleteDialog")
+            QTest.keyClick(self.window, Qt.Key_F, Qt.ControlModifier)
+            QTest.keyClick(self.window, Qt.Key_N, Qt.ControlModifier)
+            QTest.keyClick(self.window, Qt.Key_D, Qt.ControlModifier)
+            QTest.keyClick(self.window, Qt.Key_E, Qt.ControlModifier)
+            self.wait(250)
+            self.check("date-view shortcuts do nothing in the trash",
+                       search_dialog.property("visible") is False
+                       and delete_dialog.property("visible") is False
+                       and self.stack().property("depth") == 2
+                       and self.detail() is None)
             QTest.keyClick(self.window, Qt.Key_Escape)
             self.wait(300)
             self.check("Esc closes trash", self.stack().property("depth") == 1)
-            QTest.keyClick(self.window, Qt.Key_M, Qt.ControlModifier)
+
+            # Ctrl+F opens the empty search dialog; Esc closes it.
+            QTest.keyClick(self.window, Qt.Key_F, Qt.ControlModifier)
+            self.wait(300)
+            self.check("Ctrl+F opens search",
+                       search_dialog.property("visible") is True
+                       and self.find("searchField").property("text") == "")
+            QTest.keyClick(self.window, Qt.Key_Escape)
             self.wait(250)
-            self.check("Ctrl+M returns to date view",
-                       self.stack().property("depth") == 1)
+            self.check("Esc closes search opened with Ctrl+F",
+                       search_dialog.property("visible") is False)
+
+            # Ctrl+N opens the new-todo page for the selected day, same as the "+" button.
+            before_count = len(self.model.todos())
+            QTest.keyClick(self.window, Qt.Key_N, Qt.ControlModifier)
+            self.wait(450)
+            detail = self.detail()
+            self.check("Ctrl+N opens a new todo for the selected day",
+                       detail is not None
+                       and detail.property("todoId") == -1
+                       and detail.property("defaultDate") == self.tomorrow.isoformat()
+                       and detail.property("readOnly") is False,
+                       None if detail is None else (detail.property("todoId"),
+                                                    detail.property("defaultDate")))
+            if detail is not None:
+                # Shortcuts stay off while the details page is open.
+                QTest.keyClick(self.window, Qt.Key_F, Qt.ControlModifier)
+                QTest.keyClick(self.window, Qt.Key_N, Qt.ControlModifier)
+                QTest.keyClick(self.window, Qt.Key_D, Qt.ControlModifier)
+                cal_was = cal.property("visible")
+                completed_was = self.day_filter.property("showCompleted")
+                QTest.keyClick(self.window, Qt.Key_Q, Qt.ControlModifier)
+                QTest.keyClick(self.window, Qt.Key_W, Qt.ControlModifier)
+                self.wait(250)
+                self.check("shortcuts do nothing while the details page is open",
+                           search_dialog.property("visible") is False
+                           and delete_dialog.property("visible") is False
+                           and self.stack().property("depth") == 2
+                           and cal.property("visible") is cal_was
+                           and self.day_filter.property("showCompleted") is completed_was)
+                QTest.keyClick(self.window, Qt.Key_Escape)
+                self.wait(350)
+            self.check("Esc closes the new todo page without adding anything",
+                       self.detail() is None and len(self.model.todos()) == before_count)
+
             view = self.find("dayList")
             row = self.delegate(view, "T2")
             self.check("row for Ctrl+E found", row is not None)
@@ -798,6 +1000,40 @@ class UiTest:
                 QTest.keyClick(self.window, Qt.Key_Escape)
                 self.wait(300)
                 self.check("Esc closes details page", self.detail() is None)
+
+            # Ctrl+D deletes the hovered row after confirmation: cancel keeps it, confirm trashes
+            # it (and it stays deleted from the date list).
+            if row is not None:
+                t2_id = row.property("todoId")
+                point = self.center(row.findChild(QObject, "titleRow"))
+                QTest.mouseMove(self.window, point.toPoint())
+                self.wait(350)
+                self.window.requestActivate()
+                QTest.keyClick(self.window, Qt.Key_D, Qt.ControlModifier)
+                self.wait(300)
+                self.check("Ctrl+D on hovered row opens delete confirmation",
+                           delete_dialog.property("visible") is True
+                           and delete_dialog.property("todoId") == t2_id)
+                QTest.keyClick(self.window, Qt.Key_Escape)
+                self.wait(300)
+                self.check("cancelling Ctrl+D keeps the row",
+                           delete_dialog.property("visible") is False
+                           and any(t.id == t2_id for t in self.model.todos()))
+                QTest.mouseMove(self.window, point.toPoint())
+                self.wait(350)
+                QTest.keyClick(self.window, Qt.Key_D, Qt.ControlModifier)
+                self.wait(300)
+                if delete_dialog.property("visible") is True:
+                    self.click(self.find("confirmDeleteButton"))
+                    self.wait(400)
+                self.check("confirming Ctrl+D moves the hovered row to the trash",
+                           any(t.id == t2_id for t in self.repo.list_deleted())
+                           and not any(t.id == t2_id for t in self.model.todos()))
+                # Put T2 back so the later checks still find the seeded rows.
+                self.model.restore(t2_id, False)
+                self.wait(350)
+                self.check("Ctrl+D target restored for later checks",
+                           any(t.id == t2_id for t in self.model.todos()))
         self.run_step("shortcuts and hover", shortcuts_and_hover)
 
         def back_to_today():
@@ -1498,6 +1734,65 @@ class UiTest:
             self.wait(200)
         self.run_step("menu and search", menu_and_search)
 
+        def sync_summary():
+            page = self.page()
+            self.sync.syncResult.emit(1, 2, 0, 0, 0, 0, 0, False)
+            self.wait(200)
+            self.sync.syncDetails.emit(1, 1, 2, 2, 3, 4)
+            self.wait(350)
+            items = {item["key"]: item
+                     for item in self.variant(page.property("syncResultItems"))}
+            expected = {
+                "trashToServer": ("delete", "arrowUp", "1", "1 trash change synced to server"),
+                "trashFromServer": ("delete", "arrowDown", "1", "1 trash change synced from server"),
+                "patternsToServer": ("pattern", "arrowUp", "2",
+                                     "2 title pattern change synced to server"),
+                "patternsFromServer": ("pattern", "arrowDown", "2",
+                                       "2 title pattern change synced from server"),
+                "amapToServer": ("map", "arrowUp", "3", "3 AMap key change synced to server"),
+                "amapFromServer": ("map", "arrowDown", "4", "4 AMap key change synced from server"),
+            }
+            self.check("sync summary row is visible for details-only tokens",
+                       self.find("syncResult").property("visible") is True)
+            self.check("sync summary has all six trash/pattern/AMap detail tokens",
+                       set(expected) <= set(items), sorted(items))
+            for key, (icon, arrow, count, source_label) in expected.items():
+                item = items.get(key, {})
+                self.check("sync summary %s icon, arrow and count" % key,
+                           item.get("icon") == icon and item.get("arrow") == arrow
+                           and item.get("text") == count,
+                           item)
+                token_row = self.find_visual("syncResult-" + key)
+                token_label = self.find_visual("syncResultLabel-" + key)
+                self.check("sync summary %s row shown with label" % key,
+                           token_row is not None and token_row.property("visible") is True
+                           and token_label is not None and token_label.property("text") == count)
+                label = item.get("label", "")
+                self.check("sync summary %s label localized" % key,
+                           bool(label) and self.expect_localized(source_label, label),
+                           (source_label, label))
+            self.check("sync summary detail icons keep their colors",
+                       items["trashToServer"]["color"] == "#FF9500"
+                       and items["patternsToServer"]["color"] == "#5856D6"
+                       and items["amapToServer"]["color"] == "#32ADE6")
+            self.screenshot("sync-summary")
+
+            # Everything zero shows the up-to-date token instead.
+            self.sync.syncResult.emit(0, 0, 0, 0, 0, 0, 0, False)
+            self.wait(200)
+            self.sync.syncDetails.emit(0, 0, 0, 0, 0, 0)
+            self.wait(300)
+            up_items = {item["key"]: item
+                        for item in self.variant(page.property("syncResultItems"))}
+            self.check("sync summary up to date token localized",
+                       set(up_items) == {"upToDate"}
+                       and up_items["upToDate"].get("icon") == "check"
+                       and self.expect_localized("Up to date", up_items["upToDate"].get("label", "")),
+                       up_items)
+            page.setProperty("syncResultVisible", False)
+            self.wait(150)
+        self.run_step("sync summary details", sync_summary)
+
         def language_and_test_mode():
             self.click(self.find("moreButton"))
             self.wait(200)
@@ -1547,6 +1842,515 @@ class UiTest:
                        "../platform/windows/TrayIcon.qml" in main_qml and tray_qml.is_file())
         self.run_step("language and test mode", language_and_test_mode)
 
+    def phase_search_details(self):
+        highlight = "#FFE066"
+        needle = self.model.add(
+            "Needle Title", "first line\nNeedle in notes", due_date=self.today.isoformat(),
+            due_time="10:15", location="Needle Street 12", repeat=True, repeat_unit="day",
+            repeat_every=1)
+        delete_target = self.model.add(
+            "Search Delete target", "search delete note", due_date=self.today.isoformat())
+        self.wait(300)
+        needle_id, delete_id = needle.id, delete_target.id
+
+        def search_dialog_opened():
+            dialog = self.find("searchDialog")
+            return dialog is not None and dialog.property("visible") is True
+
+        def set_query(query):
+            self.find("searchField").setProperty("text", query)
+            self.wait(350)
+
+        def search_rows():
+            return self.delegates(self.find("searchResultsList"))
+
+        def row_for(todo_id):
+            for row in search_rows():
+                if row.property("todoId") == todo_id:
+                    return row
+            return None
+
+        def result_fields():
+            results = self.variant(self.find("searchDialog").property("searchResults"))
+            return {item["todoId"]: item for item in results}
+
+        def checked_tags():
+            return self.variant(self.find("searchDialog").property("checkedTags"))
+
+        def open_search():
+            self.qml(self.page(), "openSearch")
+            self.wait(350)
+
+        def close_search():
+            button = self.find("searchCloseButton")
+            self.click(button)
+            self.wait(250)
+
+        def search_details_and_layout():
+            self.window.requestActivate()
+            dialog = self.find("searchDialog")
+            content = self.window.property("contentItem")
+            original_size = (self.window.width(), self.window.height())
+            open_search()
+            self.check("search dialog opens from page.openSearch", search_dialog_opened())
+            self.check("search dialog is as large as the main window",
+                       abs(dialog.property("width") - self.window.width()) <= 1
+                       and abs(dialog.property("height") - self.window.height()) <= 1,
+                       (dialog.property("width"), dialog.property("height"),
+                        self.window.width(), self.window.height()))
+            close_button = self.find("searchCloseButton")
+            top_left = close_button.mapToItem(content, QPointF(0, 0))
+            self.check("search close button is a top-right X",
+                       close_button.property("text") == "✕"
+                       and top_left.x() > self.window.width() * 0.75
+                       and top_left.y() < 90,
+                       (top_left.x(), top_left.y()))
+            self.check("search dialog has no old bottom Close button",
+                       all(child.property("text") != "Close"
+                           for child in dialog.findChildren(QObject)
+                           if child.metaObject().className().startswith("QQuickButton")))
+
+            tags_box = self.find("searchTags")
+            tag_children = [child for child in tags_box.childItems()
+                            if child.objectName().startswith("searchTag_")]
+            by_tag_name = {child.objectName(): child for child in tag_children}
+            tags = [by_tag_name.get("searchTag_" + tag)
+                    for tag in ("title", "notes", "address")]
+            self.check("search has only the three field tags, all checked by default",
+                       all(tag is not None for tag in tags)
+                       and self.variant(self.find("searchDialog").property("allTags")) == [
+                           "title", "notes", "address"]
+                       and len(tag_children) == 3
+                       and all(tag.property("on") is True for tag in tags),
+                       [None if tag is None else tag.property("text") for tag in tags])
+            fields = self.find("searchField")
+            tags_box = self.find("searchTags")
+            field_top = fields.mapToItem(content, QPointF(0, 0)).y()
+            tags_top = tags_box.mapToItem(content, QPointF(0, 0)).y()
+            self.check("search input and tags are near the top",
+                       field_top < 150 and tags_top < 220,
+                       (field_top, tags_top))
+            self.check("search tags are localized and selected",
+                       all(tag.property("on") is True for tag in tags)
+                       and self.expect_localized("In title", tags[0].property("text"))
+                       and self.expect_localized("In notes", tags[1].property("text"))
+                       and self.expect_localized("In address", tags[2].property("text")),
+                       [tag.property("text") for tag in tags])
+
+            set_query("note")
+            note_results = self.find("searchDialog").property("searchResults")
+            count_label = self.find("searchCount")
+            expected_count_text = ("1 match" if len(note_results) == 1
+                                   else "%d matches" % len(note_results))
+            self.check("search shows the number of matching events",
+                       len(note_results) > 1
+                       and count_label.property("visible") is True
+                       and count_label.property("count") == len(note_results)
+                       and self.expect_localized(expected_count_text,
+                                                 count_label.property("text")),
+                       (len(note_results), count_label.property("text")))
+            self.check("search input and tags stay at the top after results appear",
+                       abs(fields.mapToItem(content, QPointF(0, 0)).y() - field_top) <= 1
+                       and abs(tags_box.mapToItem(content, QPointF(0, 0)).y() - tags_top) <= 1)
+
+            set_query("needle")
+            results = result_fields()
+            self.check("search finds the matching event once",
+                       len(results) == 1 and needle_id in results, list(results))
+            result = results.get(needle_id, {})
+            self.check("search result has full event fields",
+                       result.get("dueTime") == "10:15"
+                       and result.get("location") == "Needle Street 12"
+                       and result.get("repeat") is True
+                       and result.get("repeatUnit") == "day"
+                       and result.get("hasNotes") is True
+                       and result.get("uuid") == needle.uuid
+                       and bool(result.get("createdAt"))
+                       and "notes" in result and "images" in result
+                       and "carried" in result and "reopenedAt" in result
+                       and "conflict" in result,
+                       {key: result.get(key) for key in (
+                           "dueTime", "location", "repeat", "hasNotes", "uuid")})
+            self.check("search highlights title, notes and address matches",
+                       highlight in result.get("titleHtml", "")
+                       and result.get("notesRich", "").count(highlight) == 1
+                       and highlight in result.get("locationHtml", ""),
+                       (result.get("titleHtml"), result.get("locationHtml")))
+            row = row_for(needle_id)
+            self.check("search result is a search-mode row, expanded by default",
+                       row is not None and row.property("searchMode") is True
+                       and row.property("expanded") is True)
+            if row is not None:
+                title_label = row.findChild(QObject, "titleLabel")
+                notes_text = row.findChild(QObject, "notesText")
+                location_label = row.findChild(QObject, "searchLocationLabel")
+                history = row.findChild(QObject, "historyLabel").property("text")
+                lines = history.split("\n")
+                notes_html = notes_text.property("text").lower()
+                self.check("search row shows highlighted title, notes and location",
+                           highlight in row.property("titleHtml")
+                           and highlight in title_label.property("text")
+                           and "#ffe066" in notes_html
+                           and "first line" in notes_html and "in notes" in notes_html
+                           and location_label.property("visible") is True
+                           and highlight in location_label.property("text")
+                           and self.expect_localized("Location",
+                                                     location_label.property("text").split(":")[0]),
+                           (title_label.property("text"), notes_text.property("text")[:120],
+                            location_label.property("text")))
+                self.check("search row history starts with the date and ends with UUID",
+                           self.expect_localized("Date", lines[0].split(":")[0])
+                           and lines[-1] == "UUID: " + needle.uuid
+                           and any(self.expect_localized("Created", line.split(":")[0])
+                                   for line in lines[1:-1])
+                           and highlight not in history,
+                           lines)
+                self.open_swipe(row)
+                actions = {name: self.find_descendant(row, name) for name in (
+                    "editAction", "copyAction", "viewAction", "deleteAction")}
+                self.check("search row has Edit, Copy to, View and Delete actions",
+                           all(actions[name] is not None
+                               and actions[name].parentItem().property("visible") is True
+                               for name in actions)
+                           and self.expect_localized("Edit", actions["editAction"].property("text"))
+                           and self.expect_localized("Copy to", actions["copyAction"].property("text"))
+                           and self.expect_localized("View", actions["viewAction"].property("text"))
+                           and self.expect_localized("Delete", actions["deleteAction"].property("text")),
+                           {name: None if action is None else action.property("text")
+                            for name, action in actions.items()})
+
+            set_query(needle.uuid)
+            self.check("UUID text does not match in search",
+                       self.find("searchDialog").property("searchResults") == []
+                       and self.find("searchEmpty").property("visible") is True
+                       and self.find("searchCount").property("visible") is False)
+
+            # Where to look: unchecking a tag removes it from matching and highlighting.
+            set_query("needle")
+            self.click(tags[0])  # title off
+            self.wait(200)
+            title_off = result_fields().get(needle_id, {})
+            self.check("unchecking In title keeps matches via other fields without title highlight",
+                       title_off.get("todoId") == needle_id
+                       and highlight not in title_off.get("titleHtml", "")
+                       and highlight in title_off.get("notesRich", "")
+                       and highlight in title_off.get("locationHtml", ""),
+                       title_off.get("titleHtml"))
+            self.click(tags[1])  # notes off
+            self.wait(200)
+            notes_off = result_fields().get(needle_id, {})
+            self.check("unchecking In notes leaves only address matching and highlight",
+                       notes_off.get("todoId") == needle_id
+                       and highlight not in notes_off.get("notesRich", "")
+                       and highlight in notes_off.get("locationHtml", ""),
+                       notes_off.get("locationHtml"))
+            self.click(tags[2])  # address off: none checked
+            self.wait(200)
+            self.check("unchecking all search tags shows no matches",
+                       self.find("searchDialog").property("searchResults") == []
+                       and self.find("searchEmpty").property("visible") is True)
+            self.click(tags[2])  # only address checked
+            self.wait(200)
+            self.check("address-only tag finds the address match and highlights it",
+                       len(self.find("searchDialog").property("searchResults")) == 1
+                       and checked_tags() == ["address"])
+
+            # Clicking the title collapses/expands the result without opening its details.
+            row = row_for(needle_id)
+            self.check("search row exists before collapse checks", row is not None)
+            if row is not None:
+                title_row = row.findChild(QObject, "titleRow")
+                self.mouse_click(title_row)
+                self.wait(250)
+                self.check("clicking a search title collapses its details",
+                           row.property("expanded") is False and self.detail() is None
+                           and search_dialog_opened())
+                self.mouse_click(title_row)
+                self.wait(250)
+                self.check("clicking the search title again expands it",
+                           row.property("expanded") is True and self.detail() is None)
+
+                # View opens read-only details with Edit / Copy to; Edit makes it editable and
+                # closing returns to search with the same query and tags.
+                self.emit(row, "viewRequested")
+                self.wait(450)
+                detail = self.detail()
+                self.check("View opens read-only details with Edit and Copy to",
+                           detail is not None and detail.property("readOnly") is True
+                           and detail.property("viewOnly") is True
+                           and self.find("viewActions", detail).property("visible") is True
+                           and self.find("viewEditButton", detail).property("visible") is True
+                           and self.find("viewCopyButton", detail).property("visible") is True
+                           and detail.property("locked") is False
+                           and self.find("lockedHint", detail).property("visible") is False)
+                if detail is not None:
+                    self.click(self.find("viewCopyButton", detail))
+                    self.wait(300)
+                    detail_copy = self.find("copyDialog", detail)
+                    self.check("View's Copy to opens the copy dialog for that event",
+                               detail_copy is not None and detail_copy.property("visible") is True
+                               and detail_copy.property("todoId") == needle_id)
+                    if detail_copy is not None:
+                        self.qml(detail_copy, "reject")
+                        self.wait(200)
+                    self.click(self.find("viewEditButton", detail))
+                    self.wait(250)
+                    self.check("View's Edit switches the details page to editable",
+                               detail.property("readOnly") is False
+                               and detail.property("viewOnly") is False
+                               and self.find("saveButton", detail).property("visible") is True
+                               and self.find("viewActions", detail).property("visible") is False)
+                    self.click(self.find("cancelButton", detail))
+                    self.wait(450)
+                self.check("closing details returns to search with query and tags preserved",
+                           self.detail() is None and search_dialog_opened()
+                           and self.find("searchField").property("text") == "needle"
+                           and checked_tags() == ["address"]
+                           and len(self.find("searchDialog").property("searchResults")) == 1)
+            # Check all tags again for the remaining result checks.
+            for tag in tags:
+                if tag.property("on") is False:
+                    self.click(tag)
+                    self.wait(150)
+            fields = self.find("searchField")
+
+            # Past completed event: locked, no Edit; View shows only Copy to and the lock hint.
+            set_query("Old done")
+            old_result = result_fields()
+            self.check("search finds the old completed event",
+                       self.ids["old_done"] in old_result
+                       and old_result[self.ids["old_done"]].get("locked") is True,
+                       [(key, item.get("title")) for key, item in old_result.items()])
+            old_row = row_for(self.ids["old_done"])
+            self.check("old completed search row is locked",
+                       old_row is not None and old_row.property("locked") is True
+                       and old_row.property("done") is True)
+            if old_row is not None:
+                self.open_swipe(old_row)
+                old_actions = {name: self.find_descendant(old_row, name) for name in (
+                    "editAction", "copyAction", "viewAction", "deleteAction")}
+                self.check("locked search row actions are Copy to, View and Delete",
+                           all(action is not None for action in old_actions.values())
+                           and old_actions["editAction"].parentItem().property("visible") is False
+                           and old_actions["copyAction"].parentItem().property("visible") is True
+                           and self.expect_localized("Copy to",
+                                                     old_actions["copyAction"].property("text"))
+                           and old_actions["viewAction"].parentItem().property("visible") is True
+                           and self.expect_localized("View",
+                                                     old_actions["viewAction"].property("text"))
+                           and old_actions["deleteAction"].parentItem().property("visible") is True,
+                           {name: None if action is None
+                            else (action.parentItem().property("visible"), action.property("text"))
+                            for name, action in old_actions.items()})
+                self.emit(old_row, "viewRequested")
+                self.wait(450)
+                old_detail = self.detail()
+                self.check("locked View opens read-only details with only Copy to",
+                           old_detail is not None and old_detail.property("readOnly") is True
+                           and old_detail.property("locked") is True
+                           and self.find("viewEditButton", old_detail).property("visible") is False
+                           and self.find("viewCopyButton", old_detail).property("visible") is True
+                           and self.find("lockedHint", old_detail).property("visible") is True)
+                if old_detail is not None:
+                    self.click(self.find("cancelButton", old_detail))
+                    self.wait(450)
+                returned_old = result_fields()
+                self.check("closing locked View returns to the old-done search",
+                           self.detail() is None and search_dialog_opened()
+                           and self.find("searchField").property("text") == "Old done"
+                           and self.ids["old_done"] in returned_old,
+                           (self.detail(), search_dialog_opened(),
+                            self.find("searchField").property("text"), list(returned_old)))
+
+            # Current/future event: Edit opens the editable details and closing returns to search.
+            set_query("Reminder")
+            reminder_result = result_fields()
+            self.check("search finds the future reminder event", len(reminder_result) == 1)
+            reminder_row = next(iter(search_rows()), None)
+            if reminder_row is not None:
+                self.emit(reminder_row, "editRequested")
+                self.wait(450)
+                reminder_detail = self.detail()
+                self.check("search Edit opens editable details",
+                           reminder_detail is not None
+                           and reminder_detail.property("readOnly") is False
+                           and reminder_detail.property("viewOnly") is False
+                           and self.find("titleField", reminder_detail).property("text")
+                           == "Reminder task")
+                if reminder_detail is not None:
+                    self.click(self.find("cancelButton", reminder_detail))
+                    self.wait(450)
+                self.check("closing Edit returns to the reminder search",
+                           self.detail() is None and search_dialog_opened()
+                           and self.find("searchField").property("text") == "Reminder"
+                           and len(self.find("searchDialog").property("searchResults")) == 1)
+
+            # Copy to from a search result stays in search; the copied event also matches.
+            set_query("Needle")
+            row = row_for(needle_id)
+            if row is not None:
+                self.emit(row, "copyRequested")
+                self.wait(300)
+                list_copy = self.find("copyDialog")
+                self.check("search Copy to opens the copy dialog for that event",
+                           list_copy.property("visible") is True
+                           and list_copy.property("todoId") == needle_id)
+                self.click(self.find("saveCopyButton"))
+                self.wait(450)
+                copies = [t for t in self.model.todos() if t.title == "Needle Title"]
+                self.check("search Copy to creates a copy and keeps search open",
+                           len(copies) == 2 and search_dialog_opened()
+                           and self.find("searchField").property("text") == "Needle")
+                copy_id = next((t.id for t in copies if t.id != needle_id), -1)
+                self.wait(200)
+                self.check("search results update with the copied matching event",
+                           len(self.find("searchDialog").property("searchResults")) == 2)
+                if copy_id >= 0:
+                    copy_row = row_for(copy_id)
+                    self.check("copied event appears as a search row", copy_row is not None)
+                    if copy_row is not None:
+                        self.emit(copy_row, "deleteRequested")
+                        self.wait(300)
+                        delete_dialog = self.find("deleteDialog")
+                        self.check("search Delete opens confirmation for the result",
+                                   delete_dialog.property("visible") is True
+                                   and delete_dialog.property("todoId") == copy_id)
+                        self.click(self.find("confirmDeleteButton"))
+                        self.wait(400)
+                        self.check("confirming search Delete removes the result and keeps search open",
+                                   not any(t.id == copy_id for t in self.model.todos())
+                                   and len(self.find("searchDialog").property("searchResults")) == 1
+                                   and search_dialog_opened())
+
+            # Search Ctrl+D deletes only a hovered result, after confirmation, and search stays.
+            set_query("Search Delete")
+            target_row = row_for(delete_id)
+            self.check("search row for Ctrl+D found", target_row is not None)
+            if target_row is not None:
+                QTest.mouseMove(self.window, QPoint(5, 5))
+                self.wait(300)
+                QTest.keyClick(self.window, Qt.Key_D, Qt.ControlModifier)
+                self.wait(250)
+                self.check("search Ctrl+D without a hovered result does nothing",
+                           self.find("deleteDialog").property("visible") is False)
+                title_row = target_row.findChild(QObject, "titleRow")
+                QTest.mouseMove(self.window, self.center(title_row).toPoint())
+                self.wait(350)
+                self.window.requestActivate()
+                QTest.keyClick(self.window, Qt.Key_D, Qt.ControlModifier)
+                self.wait(300)
+                delete_dialog = self.find("deleteDialog")
+                self.check("search Ctrl+D on a hovered result opens delete confirmation",
+                           delete_dialog.property("visible") is True
+                           and delete_dialog.property("todoId") == delete_id)
+                QTest.keyClick(self.window, Qt.Key_Escape)
+                self.wait(300)
+                self.check("cancelling search Ctrl+D keeps the result and search",
+                           delete_dialog.property("visible") is False
+                           and any(t.id == delete_id for t in self.model.todos())
+                           and search_dialog_opened())
+                QTest.mouseMove(self.window, self.center(title_row).toPoint())
+                self.wait(350)
+                QTest.keyClick(self.window, Qt.Key_D, Qt.ControlModifier)
+                self.wait(300)
+                if delete_dialog.property("visible") is True:
+                    self.click(self.find("confirmDeleteButton"))
+                    self.wait(400)
+                self.check("confirming search Ctrl+D deletes the result and keeps search open",
+                           any(t.id == delete_id for t in self.repo.list_deleted())
+                           and not any(t.id == delete_id for t in self.model.todos())
+                           and search_dialog_opened()
+                           and self.find("searchDialog").property("searchResults") == [])
+
+            # Esc closes an upper dialog first and then the search; X also closes search.
+            set_query("Needle")
+            row = row_for(needle_id)
+            self.emit(row, "deleteRequested")
+            self.wait(300)
+            self.check("delete confirmation opens above search", self.find("deleteDialog").property("visible") is True)
+            self.window.requestActivate()
+            QTest.keyClick(self.window, Qt.Key_Escape)
+            self.wait(300)
+            self.check("Esc closes the upper dialog first and keeps search open",
+                       self.find("deleteDialog").property("visible") is False
+                       and search_dialog_opened())
+            QTest.keyClick(self.window, Qt.Key_Escape)
+            self.wait(300)
+            self.check("Esc then closes search", search_dialog_opened() is False)
+
+            self.qml(self.page(), "openSearch")
+            self.wait(300)
+            self.check("search reopened for close button check", search_dialog_opened())
+            self.click(self.find("searchCloseButton"))
+            self.wait(250)
+            self.check("top-right X closes search", search_dialog_opened() is False)
+
+            # Date view Ctrl+D still works after closing search.
+            view = self.find("dayList")
+            date_row = self.delegate(view, "Task with notes")
+            self.check("date view row for Ctrl+D after search found", date_row is not None)
+            if date_row is not None:
+                self.window.requestActivate()
+                self.wait(250)
+                content = self.window.property("contentItem")
+                if content is not None:
+                    content.forceActiveFocus()
+                self.wait(150)
+                QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, QPoint(5, 5))
+                self.wait(200)
+                QTest.mouseMove(self.window, QPoint(5, 5))
+                self.wait(300)
+                point = self.center(date_row.findChild(QObject, "titleRow"))
+                QTest.mouseMove(self.window, point.toPoint())
+                self.wait(400)
+                hovered = self.page().property("hoveredRow")
+                hit = content.childAt(point.x(), point.y()) if content is not None else None
+                hit_chain = []
+                while hit is not None:
+                    hit_chain.append((hit.metaObject().className(), hit.objectName()))
+                    hit = hit.parentItem()
+                self.check("date view hover is active after closing search",
+                           hovered is not None and hovered.property("todoId") == date_row.property("todoId"),
+                           (point.x(), point.y(), None if hovered is None else hovered.property("todoId"),
+                            date_row.property("todoId"), self.window.isActive(),
+                            self.stack().property("depth"), self.find("dateView").property("visible"),
+                            date_row.property("visible"), date_row.property("y"),
+                            self.find("dayList").property("contentY"), hit_chain[:6]))
+                QTest.keyClick(self.window, Qt.Key_D, Qt.ControlModifier)
+                self.wait(300)
+                self.check("date view Ctrl+D still works after closing search",
+                           self.find("deleteDialog").property("visible") is True,
+                           self.find("deleteDialog").property("visible"))
+                QTest.keyClick(self.window, Qt.Key_Escape)
+                self.wait(250)
+
+            # Wide window: the search dialog still fills the main window and shows the count.
+            self.window.setWidth(1600)
+            self.window.setHeight(900)
+            self.wait(500)
+            open_search()
+            self.check("wide search dialog matches the main window size",
+                       abs(dialog.property("width") - self.window.width()) <= 1
+                       and abs(dialog.property("height") - self.window.height()) <= 1,
+                       (dialog.property("width"), dialog.property("height"),
+                        self.window.width(), self.window.height()))
+            set_query("Needle")
+            wide_count = self.find("searchCount")
+            self.check("wide search still shows the match count",
+                       wide_count.property("visible") is True
+                       and wide_count.property("count") == 1
+                       and self.expect_localized("1 match", wide_count.property("text")))
+            self.click(self.find("searchCloseButton"))
+            self.wait(250)
+            self.window.setWidth(original_size[0])
+            self.window.setHeight(original_size[1])
+            self.wait(450)
+
+            # Clean the trash produced by the search-delete checks for later phases.
+            self.model.emptyTrash()
+            self.wait(250)
+        self.run_step("search details, rows and return to search", search_details_and_layout)
+
     def expect_localized_for(self, lang, source, actual):
         if lang == "zh_CN":
             return actual != source and any("\u4e00" <= ch <= "\u9fff" for ch in actual)
@@ -1563,6 +2367,28 @@ class UiTest:
                 self.wait(300)
             self.check("calendar can be shown again at end",
                        self.find("dayCalendar").property("visible") is True)
+            original_size = (self.window.width(), self.window.height())
+            page = self.page()
+            portrait_height = self.find("dayCalendar").property("height")
+            portrait_ratio = portrait_height / max(1, page.property("height"))
+            self.window.setWidth(1600)
+            self.window.setHeight(980)
+            self.wait(600)
+            wide_calendar = self.find("dayCalendar")
+            wide_height = wide_calendar.property("height")
+            wide_page_height = page.property("height")
+            self.check("wide maximized window calendar takes about 40% of the height",
+                       wide_calendar.property("visible") is True
+                       and wide_page_height > 0
+                       and wide_height <= wide_page_height * 0.45
+                       and wide_height < portrait_height,
+                       (wide_height, wide_page_height, portrait_height, portrait_ratio))
+            self.window.setWidth(original_size[0])
+            self.window.setHeight(original_size[1])
+            self.wait(500)
+            self.check("window restored after wide calendar check",
+                       self.window.width() == original_size[0]
+                       and self.window.height() == original_size[1])
             self.click(self.find("moreButton"))
             self.wait(250)
             amap = self.find("amapKeyItem")

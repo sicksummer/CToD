@@ -1,10 +1,11 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from PySide6.QtCore import QSettings
 
-from ctod.common.model import TodoListModel
-from ctod.common.notes import text_index
+from ctod.common.images import ImageStore
+from ctod.common.model import TodoListModel, _highlight_escaped, notes_rich_text
+from ctod.common.notes import OBJECT, text_index
 from ctod.common.patterns import (
     MAX_PATTERN_LENGTH,
     PatternStore,
@@ -12,7 +13,7 @@ from ctod.common.patterns import (
     merge_synced_patterns,
     normalize_pattern,
 )
-from ctod.common.search import make_snippet, matches, normalize_query
+from ctod.common.search import SEARCH_FIELDS, make_snippet, matches, normalize_query
 from ctod.common.storage import TodoRepository
 from ctod.common.sync import SyncService
 
@@ -63,6 +64,162 @@ def test_search_matches_title_and_notes_with_snippet_and_history_fields(qapp):
     model.setDone(todo_id, True)
     assert model.search("coffee")[0]["done"] is True
     repo.close()
+
+
+HIGHLIGHT_OPEN = '<span style="background-color:#FFE066;color:#1C1C1E;">'
+
+
+def test_highlight_escaped_escapes_html_and_highlights_every_occurrence():
+    assert _highlight_escaped("<A & needle NEEDLE>", "needle") == (
+        f"&lt;A &amp; {HIGHLIGHT_OPEN}needle</span> "
+        f"{HIGHLIGHT_OPEN}NEEDLE</span>&gt;")
+    assert _highlight_escaped("<a>", "x") == "&lt;a&gt;"
+    assert _highlight_escaped("<a>", "") == "&lt;a&gt;"
+    assert _highlight_escaped("plain", "  miss  ") == "plain"
+    assert _highlight_escaped("a<a>&b", "a") == (
+        f"{HIGHLIGHT_OPEN}a</span>&lt;{HIGHLIGHT_OPEN}a</span>&gt;&amp;b")
+    assert _highlight_escaped("", "needle") == ""
+
+
+def test_notes_rich_text_highlights_escaped_text_links_and_keeps_images():
+    rich = notes_rich_text("see <tag> Needle\nneedle", highlight="needle")
+    assert "see &lt;tag&gt;" in rich
+    assert "<tag>" not in rich
+    assert rich.count(HIGHLIGHT_OPEN) == 2
+    assert f"{HIGHLIGHT_OPEN}Needle</span>" in rich
+    assert f"{HIGHLIGHT_OPEN}needle</span>" in rich
+    assert "white-space:pre-wrap" in rich
+
+    linked = notes_rich_text("go https://example.com/needle and needle", highlight="needle")
+    assert 'href="https://example.com/needle"' in linked
+    assert linked.count(HIGHLIGHT_OPEN) == 2
+    assert f'{HIGHLIGHT_OPEN}needle</span></a>' in linked
+
+    images = [("file:///a.png", 120, 60)]
+    with_image = notes_rich_text("needle " + OBJECT, images, highlight="needle")
+    assert f"{HIGHLIGHT_OPEN}needle</span>" in with_image
+    assert '<a href="ctod-image:0"><img src="file:///a.png" width="120" height="60"></a>' in with_image
+
+
+def test_search_fields_select_where_to_look_and_highlight_only_those_fields(qapp):
+    assert SEARCH_FIELDS == ("title", "notes", "address")
+    assert matches("key", "key title", "", "") is True
+    assert matches("key", "", "key note", "") is True
+    assert matches("key", "", "", "key street") is True
+    assert matches("key", "title", "note", "street") is False
+    assert matches("key", "", "", "Key Street", ["address"]) is True
+    assert matches("key", "", "", "Key Street", ["title", "notes"]) is False
+    assert matches("key", "title", "key", "street", []) is False
+    assert matches("needle", "x", "nee" + OBJECT + "dle") is True
+    assert matches("  ", "a", "b", "c") is False
+
+    repo = TodoRepository()
+    today = date.today().isoformat()
+    title_only = repo.add("keyword alpha", due_date=today).id
+    notes_only = repo.add("Beta", notes="keyword in notes", due_date=today).id
+    address_only = repo.add("Gamma", location="keyword street", due_date=today).id
+    all_fields = repo.add("keyword title", notes="keyword note", location="keyword place",
+                          due_date=today).id
+    model = TodoListModel(repo)
+    try:
+        def search(fields=SEARCH_FIELDS):
+            return {item["todoId"]: item for item in model.search("keyword", fields)}
+
+        everything = search()
+        assert set(everything) == {title_only, notes_only, address_only, all_fields}
+        assert HIGHLIGHT_OPEN in everything[title_only]["titleHtml"]
+        assert HIGHLIGHT_OPEN not in everything[title_only]["notesRich"]
+        assert HIGHLIGHT_OPEN not in everything[title_only]["locationHtml"]
+        assert HIGHLIGHT_OPEN in everything[notes_only]["notesRich"]
+        assert HIGHLIGHT_OPEN not in everything[notes_only]["titleHtml"]
+        assert HIGHLIGHT_OPEN not in everything[notes_only]["locationHtml"]
+        assert HIGHLIGHT_OPEN in everything[address_only]["locationHtml"]
+        assert HIGHLIGHT_OPEN not in everything[address_only]["titleHtml"]
+        assert HIGHLIGHT_OPEN not in everything[address_only]["notesRich"]
+        for key in ("titleHtml", "notesRich", "locationHtml"):
+            assert HIGHLIGHT_OPEN in everything[all_fields][key], key
+
+        titles = search(["title"])
+        assert set(titles) == {title_only, all_fields}
+        assert HIGHLIGHT_OPEN in titles[title_only]["titleHtml"]
+        assert HIGHLIGHT_OPEN not in titles[all_fields]["notesRich"]
+        assert HIGHLIGHT_OPEN not in titles[all_fields]["locationHtml"]
+        assert HIGHLIGHT_OPEN not in titles[title_only]["locationHtml"]
+
+        notes = search(["notes"])
+        assert set(notes) == {notes_only, all_fields}
+        assert HIGHLIGHT_OPEN in notes[notes_only]["notesRich"]
+        assert HIGHLIGHT_OPEN not in notes[notes_only]["titleHtml"]
+        assert HIGHLIGHT_OPEN not in notes[all_fields]["titleHtml"]
+        assert HIGHLIGHT_OPEN not in notes[all_fields]["locationHtml"]
+
+        addresses = search(["address"])
+        assert set(addresses) == {address_only, all_fields}
+        assert HIGHLIGHT_OPEN in addresses[address_only]["locationHtml"]
+        assert HIGHLIGHT_OPEN not in addresses[address_only]["titleHtml"]
+        assert HIGHLIGHT_OPEN not in addresses[all_fields]["titleHtml"]
+        assert HIGHLIGHT_OPEN not in addresses[all_fields]["notesRich"]
+
+        assert model.search("keyword", []) == []
+    finally:
+        repo.close()
+
+
+def test_model_search_returns_full_event_data_and_uuid_is_not_searchable(qapp, tmp_path):
+    repo = TodoRepository()
+    images_dir = tmp_path / "images"
+    images_dir.mkdir()
+    (images_dir / "a.png").write_bytes(b"png")
+    store = ImageStore(images_dir)
+    today = date.today().isoformat()
+    rich = repo.add(
+        "Needle Title", "first line\nneedle in notes" + OBJECT, due_date=today,
+        due_time="10:15", location="Needle Street 12", repeat=True, repeat_unit="day",
+        repeat_every=2, images=["a.png"])
+    repo.set_modified(rich.id, today + " 09:30")
+    carried = repo.add("Carried needle", due_date=today, carried=True)
+    conflict = repo.add("Conflict needle", due_date=today)
+    reopened = repo.add("Reopened needle", due_date=today)
+    repo.set_done(reopened.id, True)
+    repo.set_done(reopened.id, False, reopened=True)
+    done = repo.add("Done needle", due_date=today)
+    repo.set_done(done.id, True, today=date.today() - timedelta(days=1),
+                  done_at=(date.today() - timedelta(days=1)).isoformat() + " 08:00")
+    model = TodoListModel(repo, store)
+    model.set_conflict_uuids([conflict.uuid])
+    try:
+        results = {item["todoId"]: item for item in model.search("needle")}
+        assert set(results) == {rich.id, carried.id, conflict.id, reopened.id, done.id}
+        item = results[rich.id]
+        for key in ("titleHtml", "notesSnippet", "notesText", "hasNotes", "notesRich",
+                    "dueTime", "location", "locationHtml", "repeat", "repeatUnit",
+                    "repeatEvery", "repeatAt", "achievable", "plain", "locked", "done",
+                    "createdAt", "modifiedAt", "hasModified", "doneAt", "delayTimes",
+                    "uuid", "notes", "images", "carried", "reopenedAt", "conflict"):
+            assert key in item, key
+        assert item["uuid"] == rich.uuid
+        assert item["dueTime"] == "10:15" and item["location"] == "Needle Street 12"
+        assert item["repeat"] is True and item["repeatUnit"] == "day" and item["repeatEvery"] == 2
+        assert item["hasModified"] is True and item["modifiedAt"].endswith("09:30")
+        assert item["hasNotes"] is True and item["notesText"].startswith("first line")
+        assert item["notes"].count(OBJECT) == 1
+        assert item["images"] and item["images"][0].endswith("/a.png")
+        assert "<img " in item["notesRich"] and "file://" in item["notesRich"]
+        assert item["notesRich"].count(HIGHLIGHT_OPEN) == 1
+        assert item["titleHtml"].count(HIGHLIGHT_OPEN) == 1
+        assert item["locationHtml"].count(HIGHLIGHT_OPEN) == 1
+        assert item["carried"] is False and item["conflict"] is False
+        assert item["reopenedAt"] == "" and item["doneAt"] == ""
+        assert results[carried.id]["carried"] is True
+        assert results[conflict.id]["conflict"] is True
+        assert results[reopened.id]["reopenedAt"]
+        assert results[done.id]["done"] is True
+        assert results[done.id]["locked"] is True
+        assert results[done.id]["doneAt"]
+        assert model.search(rich.uuid) == []
+        assert model.search(rich.uuid[:8]) == []
+    finally:
+        repo.close()
 
 
 def test_text_index_maps_utf16_positions_and_handles_surrogates():

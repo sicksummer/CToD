@@ -112,6 +112,11 @@ def test_web_translations_have_english_and_chinese_web_strings():
     import json
     data = json.loads((WEB / "i18n-web.json").read_text(encoding="utf-8"))
     assert set(data) >= {"en", "zh_CN"}
-    for key in ("Log in", "Wrong username or password", "Enter the username and password"):
+    for key in ("Log in", "Wrong username or password", "Enter the username and password",
+                "Search", "Type to search", "No matching events",
+                "%1 trash change synced to server", "%1 trash change synced from server",
+                "%1 title pattern change synced to server",
+                "%1 title pattern change synced from server",
+                "%1 AMap key change synced to server", "%1 AMap key change synced from server"):
         assert data["en"][key] == key
         assert data["zh_CN"][key] != key

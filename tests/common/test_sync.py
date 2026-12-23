@@ -3,7 +3,9 @@ import json
 import pytest
 from PySide6.QtCore import QObject, QSettings, Signal
 
+from ctod.common.amap import AmapService
 from ctod.common.model import TodoListModel
+from ctod.common.patterns import PatternStore
 from ctod.common.storage import TodoRepository
 from ctod.common.sync import (
     HOST_SETTING,
@@ -305,6 +307,275 @@ def test_sync_logout_keeps_host_port_user_and_clears_token(qapp, tmp_path):
     assert len(network.requests) == 1
     service.shutdown()
     repo.close()
+
+
+def test_sync_result_details_counts_trash_both_directions_and_trash_baseline(qapp, tmp_path):
+    repo, service, settings = make_sync(tmp_path)
+    try:
+        service._host, service._port, service._username = "example.com", "8080", "alice"
+        active1, active2 = row(1, title="one"), row(2, title="two")
+        trashed = row(3, title="three", deleted_at="2026-12-23 10:00:00")
+        service._save_baseline([active1, active2, trashed])
+        saved = json.loads((tmp_path / "sync_baseline.json").read_text(encoding="utf-8"))
+        assert saved["trash"] == [3]
+        assert service._load_trash_baseline() == {3}
+
+        # Broken / foreign baselines simply have no trash entries.
+        saved["trash"] = [3, True, "x", 3, None]
+        (tmp_path / "sync_baseline.json").write_text(json.dumps(saved), encoding="utf-8")
+        assert service._load_trash_baseline() == {3}
+        saved["trash"] = "not-a-list"
+        (tmp_path / "sync_baseline.json").write_text(json.dumps(saved), encoding="utf-8")
+        assert service._load_trash_baseline() == set()
+        service._save_baseline([active1, active2, trashed])
+
+        # Local move to trash: only the trash direction is counted, not an event change.
+        trashed1 = row(1, title="one", deleted_at="2026-12-23 10:05:00")
+        service._sent_rows = [trashed1, active2, trashed]
+        service._last_changed = [{
+            "uuid": trashed1["uuid"], "id": 1, "hash": row_hash(trashed1), "row": trashed1,
+        }]
+        counts, trash_to_server, trash_from_server = service._sync_result_details(
+            [trashed1, active2, trashed], [])
+        assert counts == (0, 0, 0, 0, 0, 0, 0, False)
+        assert (trash_to_server, trash_from_server) == (1, 0)
+
+        # Server moved an active event to the trash: a trash change from the server.
+        service._save_baseline([active1, active2, trashed])
+        trashed2 = row(2, title="two", deleted_at="2026-12-23 10:06:00")
+        service._sent_rows = [active1, active2, trashed]
+        service._last_changed = []
+        counts, trash_to_server, trash_from_server = service._sync_result_details(
+            [active1, trashed2, trashed], [])
+        assert counts == (0, 0, 0, 0, 0, 0, 0, False)
+        assert (trash_to_server, trash_from_server) == (0, 1)
+
+        # An event changed while in the trash on the server.
+        trashed_changed = row(3, title="changed in trash", deleted_at="2026-12-23 10:00:00")
+        service._sent_rows = [active1, active2, trashed]
+        service._last_changed = []
+        counts, trash_to_server, trash_from_server = service._sync_result_details(
+            [active1, active2, trashed_changed], [])
+        assert counts == (0, 0, 0, 0, 0, 0, 0, False)
+        assert (trash_to_server, trash_from_server) == (0, 1)
+
+        # Permanently deleting a trashed event is a trash change to the server (the deleted row
+        # is already gone from the local rows sent with the request).
+        service._save_baseline([active1, active2, trashed])
+        service._sent_rows = [active1, active2]
+        service._last_changed = [{"id": 3, "deleted": True}]
+        counts, trash_to_server, trash_from_server = service._sync_result_details(
+            [active1, active2], [])
+        assert counts == (0, 0, 0, 0, 0, 0, 0, False)
+        assert (trash_to_server, trash_from_server) == (1, 0)
+    finally:
+        service.shutdown()
+        repo.close()
+
+
+def make_detail_sync(tmp_path, patterns=None, amap_key="", amap_secret=""):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat)
+    repo = TodoRepository(str(tmp_path / "todos.db"))
+    model = TodoListModel(repo)
+    pattern_store = PatternStore(settings)
+    if patterns:
+        pattern_store.replace_patterns(patterns)
+    amap = AmapService(settings, open_url=lambda url: None)
+    if amap_key or amap_secret:
+        amap.setCredentials(amap_key, amap_secret)
+    service = SyncService(repo, model, tmp_path, settings,
+                          pattern_store=pattern_store, amap_service=amap)
+    service._host, service._port, service._username = "example.com", "8080", "alice"
+    service._token = "tok"
+    service._base_url = "http://example.com:8080"
+    service._logged_in = True
+    return repo, service, pattern_store, amap
+
+
+def install_detail_requests(service, server_patterns, server_settings):
+    requests = []
+
+    def fake_request(method, path, body=None, raw=None, token=None, content_type="",
+                     handler=None):
+        requests.append((method, path, body))
+        if path == "/api/v1/patterns":
+            if method == "PUT":
+                server_patterns[:] = list(body["patterns"])
+            payload = {"patterns": list(server_patterns)}
+        elif path == "/api/v1/settings":
+            if method == "PATCH":
+                server_settings.update(body)
+            payload = {"settings": dict(server_settings)}
+        else:
+            raise AssertionError(path)
+        if handler is not None:
+            handler(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "")
+
+    service._request = fake_request
+    return requests
+
+
+def run_detail_sync(service, rows, pattern_store, amap,
+                    baseline_patterns=None, baseline_amap=None):
+    details = []
+    service.syncDetails.connect(lambda *args: details.append(args))
+    service._pending_details = (0, 0, 0, 0, 0, 0)
+    service._pending_result = (0, 0, 0, 0, 0, 0, 0, False)
+    if baseline_patterns is None:
+        baseline_patterns = pattern_store.patterns
+    if baseline_amap is None:
+        baseline_amap = (service._credential_hash(amap.key),
+                         service._credential_hash(amap.secret))
+    service._save_baseline(rows, patterns=baseline_patterns, amap=baseline_amap)
+    service._sync_patterns(rows)
+    return details
+
+
+def test_sync_details_counts_pattern_changes_both_directions(qapp, tmp_path):
+    assert SyncService._pattern_change_count(["a", "b"], ["a", "b"]) == 0
+    assert SyncService._pattern_change_count([], ["a", "b"]) == 2
+    assert SyncService._pattern_change_count(["a", "b"], []) == 2
+    assert SyncService._pattern_change_count(["a"], ["b"]) == 1
+    assert SyncService._pattern_change_count(["a", "b"], ["b", "a"]) == 1
+
+    # Server patterns changed: merged in from the server, no upload.
+    repo, service, patterns, amap = make_detail_sync(tmp_path / "from", patterns=["base"])
+    try:
+        server_patterns = ["base", "server"]
+        server_settings = {"amapKey": "", "amapSecret": ""}
+        requests = install_detail_requests(service, server_patterns, server_settings)
+        details = run_detail_sync(service, repo.export_rows(), patterns, amap)
+        assert details == [(0, 0, 0, 1, 0, 0)]
+        assert patterns.patterns == ["base", "server"]
+        assert [item[:2] for item in requests] == [
+            ("GET", "/api/v1/patterns"), ("GET", "/api/v1/settings")]
+    finally:
+        service.shutdown()
+        repo.close()
+
+    # Local patterns changed: uploaded to the server.
+    repo, service, patterns, amap = make_detail_sync(tmp_path / "to", patterns=["base"])
+    try:
+        patterns.addPattern("local")
+        server_patterns = ["base"]
+        server_settings = {"amapKey": "", "amapSecret": ""}
+        requests = install_detail_requests(service, server_patterns, server_settings)
+        details = run_detail_sync(service, repo.export_rows(), patterns, amap,
+                                  baseline_patterns=["base"])
+        assert details == [(0, 0, 1, 0, 0, 0)]
+        assert server_patterns == ["base", "local"]
+        assert [item[:2] for item in requests] == [
+            ("GET", "/api/v1/patterns"), ("PUT", "/api/v1/patterns"),
+            ("GET", "/api/v1/settings")]
+    finally:
+        service.shutdown()
+        repo.close()
+
+    # Both sides changed: the merge uploads what was added locally and counts what came from
+    # the server (the local list already has its own additions before the upload).
+    repo, service, patterns, amap = make_detail_sync(tmp_path / "both", patterns=["base"])
+    try:
+        patterns.addPattern("local")
+        server_patterns = ["base", "server"]
+        server_settings = {"amapKey": "", "amapSecret": ""}
+        requests = install_detail_requests(service, server_patterns, server_settings)
+        details = run_detail_sync(service, repo.export_rows(), patterns, amap,
+                                  baseline_patterns=["base"])
+        assert details == [(0, 0, 1, 1, 0, 0)]
+        assert server_patterns == ["base", "local", "server"]
+        assert patterns.patterns == ["base", "local", "server"]
+    finally:
+        service.shutdown()
+        repo.close()
+
+
+def test_sync_details_counts_amap_credentials_both_directions(qapp, tmp_path, monkeypatch):
+    monkeypatch.delenv("CTOD_AMAP_KEY", raising=False)
+    monkeypatch.delenv("CTOD_AMAP_SECRET", raising=False)
+
+    # Local AMap key changed: uploaded with PATCH.
+    repo, service, patterns, amap = make_detail_sync(tmp_path / "to")
+    try:
+        amap.setCredentials("local-key", "local-secret")
+        server_settings = {"amapKey": "", "amapSecret": ""}
+        requests = install_detail_requests(service, [], server_settings)
+        details = run_detail_sync(service, repo.export_rows(), patterns, amap,
+                                  baseline_amap=(service._credential_hash(""),
+                                                 service._credential_hash("")))
+        assert details == [(0, 0, 0, 0, 1, 0)]
+        assert server_settings == {"amapKey": "local-key", "amapSecret": "local-secret"}
+        assert [item[:2] for item in requests] == [
+            ("GET", "/api/v1/patterns"), ("GET", "/api/v1/settings"),
+            ("PATCH", "/api/v1/settings")]
+        assert (amap.key, amap.secret) == ("local-key", "local-secret")
+    finally:
+        service.shutdown()
+        repo.close()
+
+    # Server AMap key changed: applied locally, no upload.
+    repo, service, patterns, amap = make_detail_sync(tmp_path / "from")
+    try:
+        server_settings = {"amapKey": "server-key", "amapSecret": "server-secret"}
+        requests = install_detail_requests(service, [], server_settings)
+        details = run_detail_sync(service, repo.export_rows(), patterns, amap)
+        assert details == [(0, 0, 0, 0, 0, 1)]
+        assert [item[:2] for item in requests] == [
+            ("GET", "/api/v1/patterns"), ("GET", "/api/v1/settings")]
+        assert (amap.key, amap.secret) == ("server-key", "server-secret")
+    finally:
+        service.shutdown()
+        repo.close()
+
+    # Both pattern and AMap key changed on the server in one sync.
+    repo, service, patterns, amap = make_detail_sync(tmp_path / "combo", patterns=["base"])
+    try:
+        server_patterns = ["base", "extra"]
+        server_settings = {"amapKey": "combo-key", "amapSecret": ""}
+        install_detail_requests(service, server_patterns, server_settings)
+        details = run_detail_sync(service, repo.export_rows(), patterns, amap)
+        assert details == [(0, 0, 0, 1, 0, 1)]
+        assert patterns.patterns == ["base", "extra"] and amap.key == "combo-key"
+    finally:
+        service.shutdown()
+        repo.close()
+
+
+def test_sync_local_changes_include_patterns_and_amap(qapp, tmp_path, monkeypatch):
+    monkeypatch.delenv("CTOD_AMAP_KEY", raising=False)
+    monkeypatch.delenv("CTOD_AMAP_SECRET", raising=False)
+    repo, service, patterns, amap = make_detail_sync(tmp_path, patterns=["base"])
+    try:
+        service._save_baseline(repo.export_rows(), patterns=patterns.patterns,
+                               amap=(service._credential_hash(""), service._credential_hash("")))
+        service._update_local_changes()
+        assert service.hasLocalChanges is False
+        changes = []
+        service.localChangesChanged.connect(lambda: changes.append(service.hasLocalChanges))
+
+        assert patterns.addPattern("new") is True
+        assert service.hasLocalChanges is True
+        assert patterns.removePattern(1) is True
+        assert service.hasLocalChanges is False
+
+        amap.setCredentials("key", "secret")
+        assert service.hasLocalChanges is True
+        amap.setCredentials("", "")
+        assert service.hasLocalChanges is False
+        assert changes == [True, False, True, False]
+
+        # An old baseline without AMap hashes compares the credentials with empty ones.
+        data = json.loads((tmp_path / "sync_baseline.json").read_text(encoding="utf-8"))
+        data.pop("amapKeyHash", None)
+        data.pop("amapSecretHash", None)
+        (tmp_path / "sync_baseline.json").write_text(json.dumps(data), encoding="utf-8")
+        amap.setCredentials("key", "")
+        assert service.hasLocalChanges is True
+        amap.setCredentials("", "")
+        assert service.hasLocalChanges is False
+    finally:
+        service.shutdown()
+        repo.close()
 
 
 def test_baseline_is_kept_per_target(qapp, tmp_path):

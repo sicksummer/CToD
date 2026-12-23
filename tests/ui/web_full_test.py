@@ -400,6 +400,144 @@ class WebUiTest:
             self.screenshot("02-calendar")
         self.run_step("calendar", calendar)
 
+        def selected_date_navigation():
+            today = self.today
+            yesterday = self.yesterday
+            today_iso = today.isoformat()
+            yesterday_iso = yesterday.isoformat()
+            today_label = "%04d/%02d/%02d" % (today.year, today.month, today.day)
+            yesterday_label = "%04d/%02d/%02d" % (
+                yesterday.year, yesterday.month, yesterday.day)
+            next_year = today.year + 1
+            jan1_iso = "%04d-01-01" % next_year
+            jan1_label = "%04d/01/01" % next_year
+            dec31_label = "%04d/12/31" % today.year
+
+            state = self.js("""(() => ({
+              label: document.querySelector('.selected-date')?.textContent || '',
+              todayDisabled: document.querySelector('.today-day')?.disabled,
+              previousDisabled: document.querySelector('.previous-day')?.disabled,
+              nextDisabled: document.querySelector('.next-day')?.disabled,
+              selected: document.querySelector('.cal-cell.selected')?.dataset.date || '',
+            }))()""")
+            self.check("selected date label starts on today in yyyy/MM/dd",
+                       state["label"] == today_label and state["selected"] == today_iso,
+                       state)
+            self.check("today button disabled on today and previous/next enabled",
+                       state["todayDisabled"] is True
+                       and state["previousDisabled"] is False
+                       and state["nextDisabled"] is False, state)
+
+            self.click(".previous-day")
+            self.wait("document.querySelector('.selected-date').textContent === %s"
+                      % json.dumps(yesterday_label))
+            prev_state = self.js("""(() => ({
+              label: document.querySelector('.selected-date').textContent,
+              todayDisabled: document.querySelector('.today-day').disabled,
+              selected: document.querySelector('.cal-cell.selected')?.dataset.date || '',
+            }))()""")
+            self.check("Web previous day button shows yesterday and enables today",
+                       prev_state["label"] == yesterday_label
+                       and prev_state["selected"] == yesterday_iso
+                       and prev_state["todayDisabled"] is False, prev_state)
+            self.click(".next-day")
+            self.wait("document.querySelector('.selected-date').textContent === %s"
+                      % json.dumps(today_label))
+            self.check("Web next day button returns to today and disables today",
+                       self.js("document.querySelector('.today-day').disabled") is True
+                       and self.js("document.querySelector('.cal-cell.selected')?.dataset.date")
+                       == today_iso)
+
+            # Move the calendar to January of next year and pick Jan 1, then cross the year
+            # boundary with previous/next day.
+            for _ in range(12):
+                month = self.js("document.querySelector('.cal-month').textContent")
+                if month == "January %d" % next_year:
+                    break
+                self.click(".cal-arrow[aria-label='Next month']")
+            self.check("calendar can page to next January",
+                       self.js("document.querySelector('.cal-month').textContent")
+                       == "January %d" % next_year)
+            self.pick_date(jan1_iso)
+            self.wait("document.querySelector('.selected-date').textContent === %s"
+                      % json.dumps(jan1_label))
+            cross = self.js("""(() => ({
+              label: document.querySelector('.selected-date').textContent,
+              selected: document.querySelector('.cal-cell.selected')?.dataset.date || '',
+              todayDisabled: document.querySelector('.today-day').disabled,
+            }))()""")
+            self.check("picking Jan 1 shows zero padded new-year label",
+                       cross["label"] == jan1_label and cross["selected"] == jan1_iso
+                       and cross["todayDisabled"] is False, cross)
+            self.click(".previous-day")
+            self.wait("document.querySelector('.selected-date').textContent === %s"
+                      % json.dumps(dec31_label))
+            back = self.js("""(() => ({
+              label: document.querySelector('.selected-date').textContent,
+              selected: document.querySelector('.cal-cell.selected')?.dataset.date || '',
+              todayDisabled: document.querySelector('.today-day').disabled,
+            }))()""")
+            self.check("previous day crosses back to New Year's Eve with zero padding",
+                       back["label"] == dec31_label
+                       and back["selected"] == "%04d-12-31" % today.year
+                       and back["todayDisabled"] is False, back)
+            self.click(".next-day")
+            self.wait("document.querySelector('.selected-date').textContent === %s"
+                      % json.dumps(jan1_label))
+            self.check("next day crosses forward to Jan 1 again",
+                       self.js("document.querySelector('.cal-cell.selected')?.dataset.date")
+                       == jan1_iso)
+            self.click(".today-day")
+            self.wait("document.querySelector('.selected-date').textContent === %s"
+                      % json.dumps(today_label))
+            self.check("today button returns to today and is disabled again",
+                       self.js("document.querySelector('.today-day').disabled") is True
+                       and self.js("document.querySelector('.cal-cell.selected')?.dataset.date")
+                       == today_iso)
+
+            # Hidden calendar: the selected date and the day buttons still work.
+            self.click("button.calendar-toggle")
+            self.wait("getComputedStyle(document.querySelector('.calendar-host')).display === 'none'")
+            self.click(".previous-day")
+            self.wait("document.querySelector('.selected-date').textContent === %s"
+                      % json.dumps(yesterday_label))
+            self.check("hidden calendar still switches to the previous day",
+                       self.js("document.querySelector('.selected-date').textContent") == yesterday_label
+                       and self.js("document.querySelector('.today-day').disabled") is False)
+            self.click(".next-day")
+            self.wait("document.querySelector('.selected-date').textContent === %s"
+                      % json.dumps(today_label))
+            self.check("hidden calendar switches back and today is disabled",
+                       self.js("document.querySelector('.today-day').disabled") is True)
+            self.click("button.calendar-toggle")
+            self.wait("getComputedStyle(document.querySelector('.calendar-host')).display !== 'none'")
+            self.wait("document.querySelector('.cal-cell.selected')?.dataset.date === %s"
+                      % json.dumps(today_iso))
+
+            # 360px: all date controls stay inside the viewport without horizontal overflow.
+            self.cdp.set_viewport(360, 640, mobile=True, scale=2)
+            self.wait("window.innerWidth === 360", 5)
+            self.wait("document.documentElement.scrollWidth <= window.innerWidth + 1", 5)
+            controls = self.js("""(() => {
+              const selectors = ['.selected-date', '.previous-day', '.today-day', '.next-day',
+                                 '.completed-toggle', '.calendar-toggle'];
+              return selectors.map(sel => {
+                const el = document.querySelector(sel);
+                if (!el) return {sel, missing: true};
+                const r = el.getBoundingClientRect();
+                return {sel, left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+                        innerWidth: window.innerWidth};
+              });
+            })()""")
+            self.check("360px date controls all fit in the viewport",
+                       all(not c.get("missing") and c["left"] >= 0 and c["right"] <= c["innerWidth"] + 1
+                           and c["top"] >= 0 and c["bottom"] <= 640 + 1 for c in controls),
+                       controls)
+            self.cdp.set_viewport(420, 760, mobile=True, scale=2)
+            self.wait("window.innerWidth === 420", 5)
+            self.wait("document.documentElement.scrollWidth <= window.innerWidth + 1", 5)
+        self.run_step("selected date and day navigation", selected_date_navigation)
+
         def hide_calendar_and_completed():
             self.click("button.calendar-toggle")
             self.wait("getComputedStyle(document.querySelector('.calendar-host')).display === 'none'")
@@ -895,35 +1033,400 @@ class WebUiTest:
         self.run_step("create task", create_task)
 
         def search():
-            self.click("button.more-button")
-            self.wait("document.querySelector('.popover') !== null")
-            self.js("window.__clickText('.popover .popover-item', 'Search\u2026'); 1")
-            self.wait("document.querySelector('.search-page') !== null")
-            self.check("search view opens from the main menu",
-                       self.js("document.querySelector('.search-page .overlay-title').textContent") == "Search")
-            self.set_value(".search-input", "record note")
-            self.wait("document.querySelectorAll('.search-list .search-result').length === 1")
-            result = self.js("""(() => {
-              const row = document.querySelector('.search-list .search-result');
-              return {title: row.querySelector('.search-result-title')?.textContent || '',
-                      snippet: row.querySelector('.search-result-snippet')?.textContent || '',
-                      history: row.querySelector('.search-result-history')?.textContent || ''};
+            today = self.today.isoformat()
+            created = self.fetch_api("POST", "/api/v1/todos", {
+                "title": "Needle Title", "notes": "first line\nNeedle in notes",
+                "location": "Needle Street 12", "dueDate": today, "dueTime": "10:15",
+                "repeat": True, "repeatUnit": "day", "repeatEvery": 1,
+            })
+            assert created["status"] == 200, created
+            needle_id = created["data"]["id"]
+            needle = self.get_todo(needle_id)
+            self.ids["Needle"] = needle_id
+            self.reload_app()
+            self.wait("!!window.__rowForTitle('Needle Title')")
+
+            def open_search():
+                self.click("button.more-button")
+                self.wait("document.querySelector('.popover') !== null")
+                self.js("window.__clickText('.popover .popover-item', 'Search\\u2026'); 1")
+                self.wait("document.querySelector('.search-page') !== null")
+
+            def close_search():
+                self.click(".search-page .overlay-header .round-button")
+                self.wait("document.querySelector('.search-page') === null")
+
+            def set_query(query):
+                self.set_value(".search-input", query)
+
+            def row_ids():
+                return self.js("""[...document.querySelectorAll(
+                    '.search-list .row-wrap.search-row')].map(row => Number(row.dataset.todoId))""")
+
+            def row_selector(todo_id, extra=""):
+                return (".search-list .row-wrap.search-row[data-todo-id=\"%d\"]%s"
+                        % (todo_id, extra))
+
+            def row_html(todo_id):
+                return self.js("""(() => {
+                  const row = document.querySelector(%s);
+                  if (!row) return null;
+                  const title = row.querySelector('.row-title');
+                  const notes = row.querySelector('.notes-view');
+                  const loc = row.querySelector('.search-location');
+                  const history = row.querySelector('.history-label');
+                  return {
+                    titleText: title?.textContent || '',
+                    titleHtml: title?.innerHTML || '',
+                    titleMarks: title ? title.querySelectorAll('mark.search-match').length : 0,
+                    notesText: notes?.textContent || '',
+                    notesHtml: notes?.innerHTML || '',
+                    notesWhiteSpace: notes ? getComputedStyle(notes).whiteSpace : '',
+                    notesMarks: notes ? notes.querySelectorAll('mark.search-match').length : 0,
+                    locationText: loc?.textContent || '',
+                    locationHtml: loc?.innerHTML || '',
+                    locationMarks: loc ? loc.querySelectorAll('mark.search-match').length : 0,
+                    historyText: history?.textContent || '',
+                    historyMarks: history ? history.querySelectorAll('mark').length : 0,
+                    repeatTitle: row.querySelector('.status-icons .repeat-indicator')?.title || '',
+                    actions: [...row.querySelectorAll('.row-actions .swipe-action')]
+                      .map(b => b.textContent.trim()),
+                    doneDisabled: !!row.querySelector('.row-done')?.disabled,
+                    collapsed: row.classList.contains('collapsed'),
+                  };
+                })()""" % json.dumps(row_selector(todo_id)))
+
+            def detail_state():
+                return self.js("""(() => {
+                  const d = document.querySelector('.detail-page');
+                  if (!d) return null;
+                  const input = d.querySelector('.title-input');
+                  const actions = d.querySelector('.header-actions');
+                  const edit = d.querySelector('.header-action.edit');
+                  const copy = d.querySelector('.header-action.copy');
+                  const hint = d.querySelector('.locked-hint');
+                  return {
+                    title: input?.value || '',
+                    disabled: !!input?.disabled,
+                    actionsDisplay: actions ? getComputedStyle(actions).display : '',
+                    editDisplay: edit ? getComputedStyle(edit).display : '',
+                    editText: edit?.textContent.trim() || '',
+                    copyDisplay: copy ? getComputedStyle(copy).display : '',
+                    copyText: copy?.textContent.trim() || '',
+                    hintDisplay: hint ? getComputedStyle(hint).display : '',
+                  };
+                })()""")
+
+            def search_geometry():
+                return self.js("""(() => {
+                  const page = document.querySelector('.search-page').getBoundingClientRect();
+                  const field = document.querySelector('.search-field-wrap').getBoundingClientRect();
+                  const tags = document.querySelector('.search-tags').getBoundingClientRect();
+                  const input = document.querySelector('.search-input').getBoundingClientRect();
+                  return {
+                    pageWidth: page.width, pageHeight: page.height,
+                    innerWidth: window.innerWidth, innerHeight: window.innerHeight,
+                    fieldTop: field.top, tagsTop: tags.top, inputTop: input.top,
+                  };
+                })()""")
+
+            def count_state():
+                return self.js("""(() => {
+                  const el = document.querySelector('.search-count');
+                  return {display: getComputedStyle(el).display, text: el.textContent};
+                })()""")
+
+            open_search()
+            self.wait("document.querySelector('.search-page .overlay-title')?.textContent === 'Search'")
+            geometry_empty = search_geometry()
+            self.check("search view opens full-window from the main menu",
+                       geometry_empty["pageWidth"] == geometry_empty["innerWidth"]
+                       and geometry_empty["pageHeight"] == geometry_empty["innerHeight"],
+                       geometry_empty)
+            self.check("search input and tags stay near the top with no query",
+                       geometry_empty["fieldTop"] < 130
+                       and geometry_empty["tagsTop"] < 190
+                       and geometry_empty["inputTop"] < 140,
+                       geometry_empty)
+            close_rect = self.js("""(() => {
+              const button = document.querySelector('.search-page .overlay-header .round-button');
+              const rect = button.getBoundingClientRect();
+              return {text: button.textContent.trim(), left: rect.left, right: rect.right,
+                      top: rect.top, innerWidth: window.innerWidth};
             })()""")
-            self.check("search matches notes and shows a snippet and history",
-                       result["title"] == "Record" and "record note" in result["snippet"]
-                       and result["history"].startswith("Created:"), result)
-            self.set_value(".search-input", "no-such-event-xyz")
-            self.wait("document.querySelector('.search-empty').style.display !== 'none'")
-            self.check("search shows no matching events message",
-                       self.js("document.querySelector('.search-empty').textContent") == "No matching events")
-            self.set_value(".search-input", "Beta")
-            self.wait("document.querySelector('.search-result-title')?.textContent === 'Beta'")
-            self.click(".search-list .search-result")
-            self.wait("document.querySelector('.search-page') === null && document.querySelector('.detail-page') !== null")
-            self.check("clicking a search result opens its details",
-                       self.js("document.querySelector('.detail-page .title-input').value") == "Beta")
+            self.check("search close button is a top-right X",
+                       close_rect["text"] == "\u2715"
+                       and close_rect["left"] > close_rect["innerWidth"] * 0.8
+                       and close_rect["right"] <= close_rect["innerWidth"] + 1
+                       and close_rect["top"] < 40, close_rect)
+
+            tags = self.js("""[...document.querySelectorAll('.search-tag')].map(button => ({
+              tag: button.dataset.tag, text: button.textContent.trim(),
+              on: button.classList.contains('on'),
+            }))""")
+            self.check("search has only the three field tags, all selected by default",
+                       tags == [{"tag": "title", "text": "In title", "on": True},
+                                {"tag": "notes", "text": "In notes", "on": True},
+                                {"tag": "address", "text": "In address", "on": True}], tags)
+
+            # Full event details, highlighting, date first and UUID last.
+            set_query("record note")
+            self.wait("document.querySelectorAll('.search-list .row-wrap.search-row').length === 1")
+            record = row_html(self.ids["Record"])
+            self.check("search matches notes and shows full notes text",
+                       record is not None and record["titleText"] == "Record"
+                       and "record note" in record["notesText"]
+                       and record["notesWhiteSpace"] == "pre-wrap"
+                       and record["notesMarks"] == 1
+                       and record["titleMarks"] == 0, record)
+            record_history = record["historyText"].split("\n") if record else []
+            self.check("search result history starts with Date and ends with UUID",
+                       bool(record_history)
+                       and record_history[0].startswith("Date: ")
+                       and record_history[-1] == "UUID: " + self.get_todo(self.ids["Record"])["uuid"]
+                       and any(line.startswith("Created: ") for line in record_history[1:-1])
+                       and (record is None or record["historyMarks"] == 0),
+                       record_history)
+            self.check("search shows one match count",
+                       count_state()["display"] != "none"
+                       and count_state()["text"] == "1 match", count_state())
+
+            set_query("no-such-event-xyz")
+            self.wait("getComputedStyle(document.querySelector('.search-empty')).display !== 'none'")
+            self.check("search shows no matching events message and hides the count",
+                       self.js("document.querySelector('.search-empty').textContent")
+                       == "No matching events"
+                       and count_state()["display"] == "none"
+                       and row_ids() == [], (count_state(), row_ids()))
+            set_query("note")
+            self.wait("document.querySelectorAll('.search-list .row-wrap.search-row').length > 1")
+            note_count = len(row_ids())
+            self.check("search shows plural match count",
+                       count_state()["display"] != "none"
+                       and count_state()["text"] == "%d matches" % note_count,
+                       (note_count, count_state()))
+
+            set_query("needle")
+            self.wait("document.querySelectorAll('.search-list .row-wrap.search-row').length === 1")
+            rich = row_html(needle_id)
+            self.check("search result is an expanded date-view row by default",
+                       rich is not None and rich["collapsed"] is False
+                       and row_ids() == [needle_id], rich)
+            if rich is not None:
+                self.check("search highlights title, notes and location matches",
+                           rich["titleMarks"] == 1 and "Needle" in rich["titleText"]
+                           and rich["notesMarks"] == 1 and "first line" in rich["notesText"]
+                           and rich["locationText"].startswith("Location: ")
+                           and rich["locationMarks"] == 1, rich)
+                self.check("search result shows location and repeat information",
+                           "Needle Street 12" in rich["locationText"]
+                           and "Every day" in rich["repeatTitle"], rich)
+                history_lines = rich["historyText"].split("\n")
+                self.check("search result history shows Date and ends with UUID",
+                           history_lines[0].startswith("Date: ")
+                           and "10:15" in history_lines[0]
+                           and history_lines[-1] == "UUID: " + needle["uuid"]
+                           and any(line.startswith("Created: ") for line in history_lines[1:-1])
+                           and rich["historyMarks"] == 0, history_lines)
+                self.check("search result actions are Edit, Copy to, View and Delete",
+                           rich["actions"] == ["Edit", "Copy to", "View", "Delete"], rich["actions"])
+            geometry_result = search_geometry()
+            self.check("search input and tags stay top aligned when results appear",
+                       abs(geometry_result["fieldTop"] - geometry_empty["fieldTop"]) <= 1
+                       and abs(geometry_result["tagsTop"] - geometry_empty["tagsTop"]) <= 1
+                       and geometry_result["fieldTop"] < 130
+                       and geometry_result["tagsTop"] < 190, geometry_result)
+            set_query(needle["uuid"])
+            self.wait("getComputedStyle(document.querySelector('.search-empty')).display !== 'none'")
+            self.check("UUID text does not match in Web search",
+                       row_ids() == [] and count_state()["display"] == "none")
+
+            # Tag chips choose where to look and what is highlighted.
+            set_query("needle")
+            self.wait("document.querySelectorAll('.search-list .row-wrap.search-row').length === 1")
+            self.click(".search-tag[data-tag=title]")
+            self.wait("!document.querySelector('.search-tag[data-tag=title]').classList.contains('on')")
+            no_title = row_html(needle_id)
+            self.check("unchecking In title keeps the row without title highlight",
+                       no_title is not None and no_title["titleMarks"] == 0
+                       and no_title["notesMarks"] == 1 and no_title["locationMarks"] == 1,
+                       no_title)
+            self.click(".search-tag[data-tag=notes]")
+            self.wait("!document.querySelector('.search-tag[data-tag=notes]').classList.contains('on')")
+            no_notes = row_html(needle_id)
+            self.check("unchecking In notes removes notes highlight and keeps address match",
+                       no_notes is not None and no_notes["titleMarks"] == 0
+                       and no_notes["notesMarks"] == 0 and no_notes["locationMarks"] == 1,
+                       no_notes)
+            self.click(".search-tag[data-tag=address]")
+            self.wait("document.querySelector('.search-tag.on') === null")
+            self.wait("getComputedStyle(document.querySelector('.search-empty')).display !== 'none'")
+            self.check("unchecking all search tags shows no matches", row_ids() == [])
+            self.click(".search-tag[data-tag=address]")
+            self.wait("document.querySelectorAll('.search-list .row-wrap.search-row').length === 1")
+            address_only = row_html(needle_id)
+            self.check("address-only tag matches and highlights only the address",
+                       address_only is not None and address_only["titleMarks"] == 0
+                       and address_only["notesMarks"] == 0 and address_only["locationMarks"] == 1,
+                       address_only)
+
+            # Clicking the title collapses/expands the row without opening the details.
+            self.click(row_selector(needle_id, " .row-title-line"))
+            self.wait("document.querySelector(%s)?.classList.contains('collapsed')"
+                      % json.dumps(row_selector(needle_id)))
+            collapsed = row_html(needle_id)
+            self.check("clicking a search title collapses the details without opening them",
+                       collapsed is not None and collapsed["collapsed"] is True
+                       and collapsed["notesText"] == "" and collapsed["locationText"] == ""
+                       and self.js("document.querySelector('.detail-page') === null"), collapsed)
+            self.click(row_selector(needle_id, " .row-title-line"))
+            self.wait("!document.querySelector(%s).classList.contains('collapsed')"
+                      % json.dumps(row_selector(needle_id)))
+            self.check("clicking the search title again expands the row",
+                       row_html(needle_id)["notesText"].startswith("first line"))
+
+            # View opens read-only details with Edit / Copy to; Edit switches to editable and
+            # closing returns to search with the same query and selected tags.
+            self.click(row_selector(needle_id, " .swipe-action.view"))
+            self.wait("document.querySelector('.detail-page') !== null")
+            view_state = detail_state()
+            self.check("View opens read-only details with Edit and Copy to",
+                       view_state is not None and view_state["title"] == "Needle Title"
+                       and view_state["disabled"] is True
+                       and view_state["actionsDisplay"] != "none"
+                       and view_state["editDisplay"] != "none"
+                       and view_state["editText"] == "Edit"
+                       and view_state["copyDisplay"] != "none"
+                       and view_state["copyText"] == "Copy to"
+                       and view_state["hintDisplay"] == "none", view_state)
+            self.click(".detail-page .header-action.copy")
+            self.wait("document.querySelector('.copy-dialog') !== null")
+            self.check("View's Copy to opens the copy dialog", True)
+            self.press_escape()
+            self.wait("document.querySelector('.copy-dialog') === null")
+            self.check("closing the copy dialog keeps the read-only details", self.js(
+                "document.querySelector('.detail-page .title-input')?.disabled === true"))
+            self.click(".detail-page .header-action.edit")
+            self.wait("document.querySelector('.detail-page .title-input') && "
+                      "!document.querySelector('.detail-page .title-input').disabled")
+            edited_state = detail_state()
+            self.check("View's Edit switches to editable details",
+                       edited_state is not None and edited_state["disabled"] is False
+                       and edited_state["actionsDisplay"] == "none", edited_state)
             self.click(".detail-page .overlay-header .round-button:not(.primary)")
-            self.wait("document.querySelector('.detail-page') === null")
+            self.wait("document.querySelector('.detail-page') === null && "
+                      "document.querySelector('.search-page') !== null")
+            restored_tags = self.js("""[...document.querySelectorAll('.search-tag.on')]
+                .map(button => button.dataset.tag)""")
+            self.check("closing details returns to search with query and tags preserved",
+                       self.js("document.querySelector('.search-input').value") == "needle"
+                       and restored_tags == ["address"]
+                       and row_ids() == [needle_id]
+                       and row_html(needle_id)["locationMarks"] == 1,
+                       (restored_tags, row_ids()))
+            # Restore all tags for the remaining checks.
+            self.click(".search-tag[data-tag=title]")
+            self.click(".search-tag[data-tag=notes]")
+            self.wait("document.querySelectorAll('.search-tag.on').length === 3")
+
+            # Past completed event: locked, no Edit; View shows only Copy to and the lock hint.
+            set_query("Old Done")
+            self.wait("document.querySelectorAll('.search-list .row-wrap.search-row').length === 1")
+            locked = row_html(self.locked_id)
+            self.check("old completed search row is locked with Copy to, View and Delete",
+                       locked is not None and locked["doneDisabled"] is True
+                       and locked["actions"] == ["Copy to", "View", "Delete"]
+                       and locked["collapsed"] is False, locked)
+            self.click(row_selector(self.locked_id, " .swipe-action.view"))
+            self.wait("document.querySelector('.detail-page') !== null")
+            locked_view = detail_state()
+            self.check("locked View shows read-only details with only Copy to and the lock hint",
+                       locked_view is not None and locked_view["title"] == "Old Done"
+                       and locked_view["disabled"] is True
+                       and locked_view["actionsDisplay"] != "none"
+                       and locked_view["editDisplay"] == "none"
+                       and locked_view["copyDisplay"] != "none"
+                       and locked_view["copyText"] == "Copy to"
+                       and locked_view["hintDisplay"] != "none", locked_view)
+            self.click(".detail-page .overlay-header .round-button:not(.primary)")
+            self.wait("document.querySelector('.detail-page') === null && "
+                      "document.querySelector('.search-page') !== null")
+            self.check("closing locked View returns to the old-done search",
+                       self.js("document.querySelector('.search-input').value") == "Old Done"
+                       and row_ids() == [self.locked_id], row_ids())
+
+            # Edit from a search result opens editable details and returns to search.
+            set_query("Needle")
+            self.wait("document.querySelectorAll('.search-list .row-wrap.search-row').length === 1")
+            self.click(row_selector(needle_id, " .swipe-action.edit"))
+            self.wait("document.querySelector('.detail-page .title-input') && "
+                      "!document.querySelector('.detail-page .title-input').disabled")
+            edit_state = detail_state()
+            self.check("search Edit opens editable details for the event",
+                       edit_state is not None and edit_state["title"] == "Needle Title"
+                       and edit_state["disabled"] is False
+                       and edit_state["actionsDisplay"] == "none", edit_state)
+            self.click(".detail-page .overlay-header .round-button:not(.primary)")
+            self.wait("document.querySelector('.detail-page') === null && "
+                      "document.querySelector('.search-page') !== null")
+            self.check("closing Edit returns to the original search",
+                       self.js("document.querySelector('.search-input').value") == "Needle"
+                       and row_ids() == [needle_id], row_ids())
+
+            # Copy to from a search result stays in search; the copy also matches and can be
+            # deleted from search directly.
+            self.click(row_selector(needle_id, " .swipe-action.copy"))
+            self.wait("document.querySelector('.copy-dialog') !== null")
+            self.check("search Copy to opens the copy dialog",
+                       self.js("document.querySelector('.copy-dialog .dialog-title')?.textContent")
+                       == "Copy to")
+            self.click(".copy-dialog [data-action=copy]")
+            self.wait("document.querySelector('.copy-dialog') === null")
+            self.wait("document.querySelectorAll('.search-list .row-wrap.search-row').length === 2")
+            self.check("search Copy to creates a copy and keeps search open",
+                       self.js("document.querySelector('.search-page') !== null")
+                       and self.js("document.querySelector('.search-input').value") == "Needle")
+            todos = self.fetch_api("GET", "/api/v1/todos")["data"]["todos"]
+            copy_id = next(todo["id"] for todo in todos
+                           if todo["title"] == "Needle Title" and todo["id"] != needle_id)
+            self.wait("!!document.querySelector(%s)" % json.dumps(row_selector(copy_id)))
+            self.click(row_selector(copy_id, " .swipe-action.delete"))
+            self.wait("document.querySelector('.modal-backdrop') !== null")
+            self.click_button(".modal-backdrop", "Delete")
+            self.wait("document.querySelector(%s) === null"
+                      % json.dumps(row_selector(copy_id)))
+            self.wait("document.querySelectorAll('.search-list .row-wrap.search-row').length === 1")
+            self.check("confirming search Delete removes only that result and keeps search open",
+                       row_ids() == [needle_id]
+                       and self.js("document.querySelector('.search-page') !== null")
+                       and self.js("document.querySelector('.search-input').value") == "Needle",
+                       row_ids())
+
+            # Esc closes an upper dialog first and then search; the X also closes search.
+            self.press_escape()
+            self.wait("document.querySelector('.search-page') === null")
+            self.check("Esc closes search", True)
+            open_search()
+            set_query("Needle")
+            self.wait("document.querySelectorAll('.search-list .row-wrap.search-row').length === 1")
+            self.click(row_selector(needle_id, " .swipe-action.delete"))
+            self.wait("document.querySelector('.modal-backdrop') !== null")
+            self.press_escape()
+            self.wait("document.querySelector('.modal-backdrop') === null")
+            self.check("Esc closes the confirmation first and keeps search open",
+                       self.js("document.querySelector('.search-page') !== null"))
+            self.press_escape()
+            self.wait("document.querySelector('.search-page') === null")
+            self.check("Esc then closes search", True)
+            open_search()
+            close_search()
+            self.check("top-right X closes search", self.js(
+                "document.querySelector('.search-page') === null"))
+
+            # Empty the search-deleted copy from the trash so the later trash checks start clean.
+            emptied = self.fetch_api("POST", "/api/v1/trash/empty", {})
+            self.check("search test trash cleaned", emptied["status"] == 200, emptied)
+            self.reload_app()
         self.run_step("search", search)
 
     def phase_locked_copy_trash(self):
@@ -1051,11 +1554,67 @@ class WebUiTest:
                 "title": "Synced", "dueDate": self.today.isoformat(),
             })
             self.check("external server change created", response["status"] == 200, response)
+            # Server-side trash, title-pattern and AMap-key changes are fetched by Sync too.
+            trash_task = self.fetch_api("POST", "/api/v1/todos", {
+                "title": "Trash Sync", "dueDate": self.today.isoformat(),
+            })
+            self.check("external trash task created", trash_task["status"] == 200, trash_task)
+            deleted = self.fetch_api("DELETE", "/api/v1/todos/%d" % trash_task["data"]["id"])
+            self.check("external trash task deleted on server", deleted["status"] == 200, deleted)
+            patterns = self.fetch_api("PUT", "/api/v1/patterns",
+                                      {"patterns": ["Server One", "Server Two"]})
+            self.check("server title patterns changed", patterns["status"] == 200, patterns)
+            settings = self.fetch_api("PATCH", "/api/v1/settings", {
+                "amapKey": "server-key", "amapSecret": "server-secret",
+            })
+            self.check("server AMap key changed", settings["status"] == 200, settings)
+
             self.click(".topbar-status")
             self.wait("!!window.__rowForTitle('Synced')", 10)
             self.check("Sync button pulls changes made on the server", True)
             self.wait("document.querySelector('.sync-result [data-key=newFromServer] .sync-result-count')?.textContent === '1'", 5)
             self.check("sync result shows one new event from server", True)
+            self.wait("document.querySelector('.sync-result [data-key=trashFromServer] .sync-result-count')?.textContent === '1'", 5)
+            self.wait("document.querySelector('.sync-result [data-key=patternsFromServer] .sync-result-count')?.textContent === '2'", 5)
+            self.wait("document.querySelector('.sync-result [data-key=amapFromServer] .sync-result-count')?.textContent === '1'", 5)
+            summary = self.js("""(() => {
+              const out = {};
+              for (const item of document.querySelectorAll('.sync-result .sync-result-item')) {
+                out[item.dataset.key] = {
+                  text: item.textContent.trim(), title: item.title,
+                  aria: item.getAttribute('aria-label'),
+                  icons: item.querySelectorAll('svg').length,
+                };
+              }
+              return out;
+            })()""")
+            self.check("sync result summary shows trash, pattern and AMap changes from server",
+                       {"newFromServer", "trashFromServer", "patternsFromServer",
+                        "amapFromServer"} <= set(summary)
+                       and "deletedServerToLocal" not in summary
+                       and summary["newFromServer"]["title"] == "1 new from server"
+                       and summary["trashFromServer"]["title"] == "1 trash change synced from server"
+                       and summary["patternsFromServer"]["title"]
+                       == "2 title pattern change synced from server"
+                       and summary["amapFromServer"]["title"] == "1 AMap key change synced from server"
+                       and all(summary[key]["aria"] == summary[key]["title"] for key in summary)
+                       and all(summary[key]["icons"] == 2 for key in (
+                           "trashFromServer", "patternsFromServer", "amapFromServer")),
+                       summary)
+            state = self.js("""(async () => {
+              const mod = await import('/static/js/store.js');
+              return {
+                trash: mod.store.state.trash.map(item => item.title),
+                patterns: mod.store.state.patterns,
+                amapKey: mod.store.state.settings.amapKey,
+                amapSecret: mod.store.state.settings.amapSecret,
+              };
+            })()""")
+            self.check("Sync refresh fetches settings and updates trash, patterns and AMap key",
+                       state["trash"] == ["Trash Sync"]
+                       and state["patterns"] == ["Server One", "Server Two"]
+                       and state["amapKey"] == "server-key"
+                       and state["amapSecret"] == "server-secret", state)
         self.run_step("manual sync from server", sync_from_server)
 
         def removed_shortcuts():
@@ -1086,7 +1645,12 @@ class WebUiTest:
 
         def layout():
             self.cdp.set_viewport(1024, 800, mobile=False, scale=1)
-            time.sleep(0.6)
+            self.wait("window.innerWidth === 1024", 5)
+            self.wait("document.documentElement.scrollWidth <= window.innerWidth + 1", 5)
+            self.wait("!!document.querySelector('.calendar') && "
+                      "document.querySelector('.calendar').getBoundingClientRect().right "
+                      "<= window.innerWidth + 1", 5)
+            time.sleep(0.3)
             desktop = self.js("""(() => ({
               width: document.documentElement.scrollWidth, inner: window.innerWidth,
               calendar: !!document.querySelector('.calendar'),
@@ -1099,7 +1663,11 @@ class WebUiTest:
                        desktop)
             self.screenshot("03-desktop-layout")
             self.cdp.set_viewport(360, 640, mobile=True, scale=2)
-            time.sleep(0.6)
+            self.wait("window.innerWidth === 360", 5)
+            self.wait("document.documentElement.scrollWidth <= window.innerWidth + 1", 5)
+            self.wait("document.querySelector('.calendar').getBoundingClientRect().right "
+                      "<= window.innerWidth + 1", 5)
+            time.sleep(0.3)
             narrow = self.js("""(() => ({
               width: document.documentElement.scrollWidth, inner: window.innerWidth,
               fab: !!document.querySelector('.fab') &&
@@ -1109,6 +1677,7 @@ class WebUiTest:
                        narrow["width"] <= narrow["inner"] + 1 and narrow["fab"], narrow)
             self.screenshot("04-narrow-layout")
             self.cdp.set_viewport(420, 760, mobile=True, scale=2)
+            self.wait("window.innerWidth === 420", 5)
             time.sleep(0.4)
         self.run_step("desktop and narrow layout", layout)
 

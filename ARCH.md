@@ -82,8 +82,9 @@ CToD/
 │   └── js/                       # 原生 ES 模块：api / store / app / main-view / detail-view / trash-view / search-view / search / calendar / map / notes / notes-editor / image-viewer / dialog / i18n / icons / lunar / maplink / geo / util
 ├── res/                          # 应用图标：wawaj.png（原图）、wawaj.ico（Windows）、make_icons.py
 ├── tests/                        # pytest 单元测试，与源码对应
-│   ├── common/                   # ctod/common 和 main.py 的测试
+│   ├── common/                   # ctod/common、main.py 和桌面 QML 真实窗口（test_qml_desktop.py）的测试
 │   └── platform/                 # test_platform.py（提醒实现的选择）
+│       ├── web/                  # Web 账号/CLI、API、同步、序列化、地图、翻译、前端静态检查及浏览器内 JS 模块测试（test_web_js.py）
 │       └── windows/              # test_windows_app_id.py
 ├── deploy.sh                     # 打包与部署脚本：Windows（默认）打包，web（Linux / 树莓派）部署
 ├── .deploy.local                 # 可选的本机配置（WEB_HOST、WEB_USER 等），gitignore，不提交
@@ -194,7 +195,7 @@ Web 版（依赖与 App 相同，不需要 Node.js）：
 ..\.venv\Scripts\pyside6-qmllint.exe (Get-ChildItem qml -Recurse -Filter *.qml).FullName
 ```
 
-测试覆盖：`tests/common/`（模型、存储、备注/链接、图片、剪贴板、提醒、同步、视图状态、高德地图）、`tests/platform/windows/`（窗口大小、AppUserModelID）、`tests/platform/web/`（账号与 CLI、API、同步、序列化、地图客户端、翻译、前端静态检查）；`python -m pytest` 全部通过（基线见 AGENTS.md 第 4 节）。
+测试覆盖：`tests/common/`（模型、搜索匹配/高亮/UUID 不参与匹配、存储、备注/链接、图片、剪贴板、提醒、同步事件计数/trash 基线/patterns/AMap 本地改动、视图状态、高德地图、QML 快捷键与返回搜索）、`tests/platform/windows/`（窗口大小、AppUserModelID）、`tests/platform/web/`（账号与 CLI、API、同步、序列化、地图客户端、翻译、前端静态检查，以及 Edge/Chrome 中 `Store._syncSummary`/`refresh`、搜索高亮与字段过滤、`MainView._shiftDay`/日期标签/隐藏日历切换的 JS 模块测试）；`python -m pytest` 全部通过（基线见 AGENTS.md 第 4 节）。
 
 自动化 UI 脚本（独立脚本，不被 pytest 收集）：
 
@@ -204,6 +205,6 @@ Web 版（依赖与 App 相同，不需要 Node.js）：
 ..\.venv\Scripts\python.exe tests\ui\web_full_test.py
 ```
 
-- 桌面版脚本用真实 `QQmlApplicationEngine` 窗口和临时数据库/设置，覆盖启动与日历、隐藏日历/已完成、行展开折叠与排序、快捷键、图片查看器、详细信息页与标题/备注工具栏（含自动蓝色地址、Ctrl+左键 Go、Edit link 的 Copy / Save / Cancel、备注工具栏无 Pattern）、记录/重复/锁定行、垃圾箱、冲突弹窗布局与处理、菜单/搜索/语言切换/测试模式、高德 Key 设置等；截图写到 `.pytest_cache/ui_full_test/<lang>/`（已忽略）。
-- Web 版脚本用本地 `web_server.py`、真实 Edge/Chrome 无头模式和 `tests/ui/web_cdp.py`（标准库 WebSocket 实现 CDP，不需要第三方包），覆盖固定英文界面、登录/退出、日历蓝色选中与农历、隐藏日历/已完成记忆、行展开折叠、详细信息页校验、标题/备注工具栏（自动蓝色地址、Ctrl+点击 Go、Edit link 的 Copy / Save / Cancel、备注工具栏无 Pattern）、数字/图标/图片上传、展开备注链接弹窗 Copy / Go / Cancel、图片查看器、记录/锁定复制、左滑删除/复制、垃圾箱恢复与清空、搜索、长按拖动与服务器同步、已移除快捷键与接口、桌面与窄屏布局等；截图写到 `.pytest_cache/web_full_test/`（已忽略）。需要安装 Edge 或 Chrome。
+- 桌面版脚本用真实 `QQmlApplicationEngine` 窗口和临时数据库/设置，覆盖启动与日历、选中日期标签与前一天/今天/后一天切换（含跨年和隐藏日历）、隐藏日历/已完成、行展开折叠与排序、快捷键（Ctrl+F/N/D/E/Q/W，Ctrl+T/M 已移除，详情页/垃圾箱中不触发）、图片查看器、详细信息页与标题/备注工具栏（含自动蓝色地址、Ctrl+左键 Go、Edit link 的 Copy / Save / Cancel、备注工具栏无 Pattern）、记录/重复/锁定行、垃圾箱、冲突弹窗布局与处理、同步摘要（含垃圾箱/固定文字/高德 Key 图标、箭头、颜色、计数与本地化提示）、搜索（完整信息/高亮/UUID 不参与匹配/三个查找范围标签/上对齐/匹配数量/行展开折叠/左滑 Edit、Copy to、View、Delete/只读与可编辑详情/返回搜索保留查询与标签/悬停 Ctrl+D/✕ 与 Esc 关闭）、横宽窗口月历高度与搜索窗口大小、菜单/语言切换/测试模式、高德 Key 设置等；截图写到 `.pytest_cache/ui_full_test/<lang>/`（已忽略）。
+- Web 版脚本用本地 `web_server.py`、真实 Edge/Chrome 无头模式和 `tests/ui/web_cdp.py`（标准库 WebSocket 实现 CDP，不需要第三方包），覆盖固定英文界面、登录/退出、日历蓝色选中与农历、选中日期标签与日期切换（跨年/隐藏日历/360px 控件）、隐藏日历/已完成记忆、行展开折叠、详细信息页校验、标题/备注工具栏（自动蓝色地址、Ctrl+点击 Go、Edit link 的 Copy / Save / Cancel、备注工具栏无 Pattern）、数字/图标/图片上传、展开备注链接弹窗 Copy / Go / Cancel、图片查看器、记录/锁定复制、左滑删除/复制、垃圾箱恢复与清空、搜索（完整信息/高亮/UUID 不参与匹配/查找范围标签/上对齐/匹配数量/行操作/只读与可编辑详情/返回搜索）、长按拖动与服务器同步（含垃圾箱/固定文字/高德 Key 摘要）、已移除快捷键与接口、桌面与窄屏布局等；截图写到 `.pytest_cache/web_full_test/`（已忽略）。需要安装 Edge 或 Chrome。
 - 手工验证记录见 PLAT.md「验证状态」。
