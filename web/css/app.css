@@ -2075,7 +2075,8 @@ input, textarea {
 }
 
 .search-hint,
-.search-empty {
+.search-empty,
+.search-count {
   color: var(--gray);
   font-size: 13px;
   padding: 4px 2px;

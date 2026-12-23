@@ -615,9 +615,10 @@ Page {
             markers: page.todoModel.dueDays
             lunar: page.lunarCalendar
             // The days grow with the window (readable when maximized) but take at most about half
-            // of the height, so the day's tasks stay visible.
+            // of the height, so the day's tasks stay visible; a wide (e.g. maximized) window gives
+            // them less, so the tasks start around the middle instead of far below.
             responsive: true
-            heightBudget: page.height * 0.55
+            heightBudget: page.height * (page.width > page.height ? 0.4 : 0.55)
             Layout.fillWidth: true
             onPicked: function(date) { selectedDate = date }
             // Holding a day adds a todo from that day, like "+": today or an earlier day creates
@@ -850,9 +851,12 @@ Page {
             page.todoModel.revision
             return page.todoModel.search(searchDialog.query)
         }
-        anchors.centerIn: parent
-        width: Math.max(280, Math.min(page.width - 32, 420))
-        height: Math.min(page.height - 80, 640)
+        // As large as the main window (it follows the window's size).
+        parent: Overlay.overlay
+        x: 0
+        y: 0
+        width: parent ? parent.width : page.width
+        height: parent ? parent.height : page.height
         modal: true
         title: qsTr("Search")
         onOpened: {
@@ -909,6 +913,16 @@ Page {
                 objectName: "searchEmpty"
                 visible: searchDialog.query.trim() !== "" && searchDialog.searchResults.length === 0
                 text: qsTr("No matching events")
+                color: "#8E8E93"
+                font.pixelSize: 13
+                Layout.fillWidth: true
+            }
+            // How many events match.
+            Label {
+                objectName: "searchCount"
+                readonly property int count: searchDialog.searchResults.length
+                visible: count > 0
+                text: count === 1 ? qsTr("1 match") : qsTr("%1 matches").arg(count)
                 color: "#8E8E93"
                 font.pixelSize: 13
                 Layout.fillWidth: true

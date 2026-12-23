@@ -24,10 +24,12 @@ export function openSearchView({ onOpenDetail, buildRow, initialQuery = "", coll
   input.value = String(initialQuery || "");
   const hint = h("div", { class: "search-hint", text: t("Type to search") });
   const empty = h("div", { class: "search-empty", text: t("No matching events") });
+  // How many events match.
+  const count = h("div", { class: "search-count" });
   const list = h("div", { class: "list search-list" });
   const body = h("div", { class: "search-body" },
     h("div", { class: "search-field-wrap" }, input),
-    hint, empty, list);
+    hint, empty, count, list);
   const overlay = h("div", { class: "overlay-page search-page" }, header, body);
   document.body.appendChild(overlay);
 
@@ -66,6 +68,8 @@ export function openSearchView({ onOpenDetail, buildRow, initialQuery = "", coll
     const trimmed = query.trim();
     hint.style.display = trimmed === "" ? "" : "none";
     empty.style.display = trimmed !== "" && results.length === 0 ? "" : "none";
+    count.textContent = results.length === 1 ? t("1 match") : t("%1 matches", results.length);
+    count.style.display = results.length > 0 ? "" : "none";
     const scrollTop = list.scrollTop;
     clear(list);
     for (const result of results) {
