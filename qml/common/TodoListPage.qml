@@ -237,7 +237,7 @@ Page {
         return parts.join("\n")
     }
 
-    // The row under the mouse (null when none), for Ctrl+E.
+    // The row under the mouse (null when none), for Ctrl+E and Ctrl+D.
     property var hoveredRow: null
 
     // Opens the row under the mouse on the details page, like its swipe action "Edit" (read-only
@@ -249,6 +249,24 @@ Page {
             return false
         openRequested(row.todoId)
         return true
+    }
+
+    // Asks to delete the row under the mouse (same confirmation as its swipe action "Delete").
+    function deleteHovered() {
+        const row = hoveredRow as TodoDelegate
+        if (!row || !row.pointerOver || !row.ListView.view || !row.ListView.view.visible)
+            return false
+        deleteDialog.ask(row)
+        return true
+    }
+
+    function openSearch() {
+        searchDialog.openDialog()
+    }
+
+    // Same action as the "+" button in the bottom-right corner.
+    function addNew() {
+        page.newRequested(page.isoDate(dayCalendar.selectedDate))
     }
 
     // The calendar and the day's completed todos: remembered for the next start (viewState).
@@ -482,7 +500,7 @@ Page {
                 MenuItem {
                     objectName: "searchItem"
                     text: qsTr("Search…")
-                    onTriggered: searchDialog.openDialog()
+                    onTriggered: page.openSearch()
                 }
                 MenuItem {
                     objectName: "aboutItem"
@@ -1145,7 +1163,7 @@ Page {
         text: "+"
         font.pixelSize: 30
         highlighted: true
-        onClicked: page.newRequested(page.isoDate(dayCalendar.selectedDate))
+        onClicked: page.addNew()
     }
     // AMap "Web服务" key (and the digital signature secret, if enabled for the key).
     Dialog {

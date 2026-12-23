@@ -197,23 +197,35 @@ ApplicationWindow {
         onActivated: root.goBack()
     }
 
-    // Ctrl+M / Ctrl+T show the date view or the trash. Off while a todo is open (its edits are not
-    // left behind).
+    // Ctrl+T opens the trash; off while a todo is open (its edits are not left behind).
     readonly property bool viewShortcutsEnabled: (stack.currentItem as TodoDetailPage) === null
-    // Ctrl+Q / Ctrl+W toggle the date view's calendar and completed todos (only on the date view).
+    // Date view only: Ctrl+Q / Ctrl+W toggle calendar / completed todos, Ctrl+F opens search,
+    // Ctrl+N adds like the "+" button and Ctrl+D deletes the hovered row after confirmation.
     readonly property bool dateViewShortcutsEnabled: root.viewShortcutsEnabled && stack.depth === 1
     Shortcut {
-        objectName: "mainViewShortcut"
-        sequence: "Ctrl+M"
-        enabled: root.viewShortcutsEnabled
-        onActivated: root.showView("")
+        objectName: "searchShortcut"
+        sequence: "Ctrl+F"
+        enabled: root.dateViewShortcutsEnabled
+        onActivated: listPage.openSearch()
+    }
+    Shortcut {
+        objectName: "newShortcut"
+        sequence: "Ctrl+N"
+        enabled: root.dateViewShortcutsEnabled
+        onActivated: listPage.addNew()
+    }
+    Shortcut {
+        objectName: "deleteShortcut"
+        sequence: "Ctrl+D"
+        enabled: root.dateViewShortcutsEnabled
+        onActivated: listPage.deleteHovered()
     }
     // Windows: Ctrl+E edits the todo under the mouse (its title or notes) in the date view (not
     // over the trash).
     Shortcut {
         objectName: "editShortcut"
         sequence: "Ctrl+E"
-        enabled: root.viewShortcutsEnabled && stack.depth === 1
+        enabled: root.dateViewShortcutsEnabled
         onActivated: listPage.editHovered()
     }
     Shortcut {
