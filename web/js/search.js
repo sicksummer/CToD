@@ -58,9 +58,17 @@ export function highlightMatches(root, query) {
 }
 
 // The search's tag filter (an event is listed when it has any of the checked tags), in the order
-// the page shows them; the same list as SEARCH_TAGS in ctod/common/search.py.
-export const SEARCH_TAGS = ["achievable", "unachievable", "today", "previous", "future", "completed",
+// the page shows them; the same list as SEARCH_TAGS in ctod/common/search.py. "inTitle" depends on
+// the query (see titleMatches); the others on the todo only (see eventTags).
+export const SEARCH_TAGS = ["inTitle", "achievable", "unachievable", "today", "previous", "future", "completed",
   "notCompleted", "location", "repeat", "alarm", "notes", "images"];
+
+// Whether the query is in the title itself (the "inTitle" tag: checked alone, only title matches
+// are listed).
+export function titleMatches(query, title) {
+  const needle = String(query || "").trim().toLowerCase();
+  return Boolean(needle) && String(title || "").toLowerCase().includes(needle);
+}
 
 // The SEARCH_TAGS a todo has (see event_tags in ctod/common/search.py). today: "YYYY-MM-DD";
 // lastDay: the last day it shows on (store.lastDay), so an uncompleted todo carried over to today

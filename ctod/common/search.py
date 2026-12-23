@@ -19,9 +19,17 @@ def matches(query: str, title: str, notes: str) -> bool:
 
 
 # The search's tag filter (an event is listed when it has any of the checked tags), in the order
-# the dialog shows them. The web frontend has the same list (web/js/search.js).
-SEARCH_TAGS = ("achievable", "unachievable", "today", "previous", "future", "completed",
+# the dialog shows them. The web frontend has the same list (web/js/search.js). "inTitle" depends on
+# the query (see title_matches); the others on the todo only (see event_tags).
+SEARCH_TAGS = ("inTitle", "achievable", "unachievable", "today", "previous", "future", "completed",
                "notCompleted", "location", "repeat", "alarm", "notes", "images")
+
+
+def title_matches(query: str, title: str) -> bool:
+    """Whether the query is in the title itself (the "inTitle" tag: checked alone, only title
+    matches are listed)."""
+    needle = normalize_query(query).lower()
+    return bool(needle) and needle in str(title or "").lower()
 
 
 def event_tags(todo, today: str, last_day: str) -> list:

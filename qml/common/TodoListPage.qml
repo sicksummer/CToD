@@ -880,8 +880,9 @@ Page {
             return page.todoModel.search(searchDialog.query)
         }
         // Tag filter (see ctod/common/search.py SEARCH_TAGS): a match is listed when it has any of
-        // the checked tags; all are checked when the dialog opens (everything is listed).
-        readonly property var allTags: ["achievable", "unachievable", "today", "previous", "future",
+        // the checked tags; all are checked when the dialog opens (everything is listed). "In
+        // title": the query is in the title, so checking only it lists only title matches.
+        readonly property var allTags: ["inTitle", "achievable", "unachievable", "today", "previous", "future",
             "completed", "notCompleted", "location", "repeat", "alarm", "notes", "images"]
         property var checkedTags: allTags.slice()
         readonly property bool allChecked: checkedTags.length === allTags.length
@@ -892,6 +893,7 @@ Page {
 
         function tagLabel(tag) {
             switch (tag) {
+            case "inTitle": return qsTr("In title")
             case "achievable": return qsTr("Achievable")
             case "unachievable": return qsTr("Unachievable")
             case "today": return qsTr("Today")

@@ -2,7 +2,7 @@ import { store } from "./store.js";
 import { t } from "./i18n.js";
 import { h, clear } from "./util.js";
 import { pushEsc, popEsc } from "./dialog.js";
-import { searchTodos, eventTags, SEARCH_TAGS } from "./search.js";
+import { searchTodos, eventTags, titleMatches, SEARCH_TAGS } from "./search.js";
 
 // Search titles and notes. Matches are rows like the date view's (buildRow, see
 // MainView._buildRow) with the matched text highlighted: clicking a title shows or hides its
@@ -28,6 +28,7 @@ export function openSearchView({
   });
   input.value = String(initialQuery || "");
   const tagLabels = {
+    inTitle: "In title",
     achievable: "Achievable", unachievable: "Unachievable", today: "Today", previous: "Previous",
     future: "Future", completed: "Completed", notCompleted: "Not completed", location: "Location",
     repeat: "Repeat", alarm: "Alarm", notes: "Notes", images: "Images",
@@ -97,7 +98,8 @@ export function openSearchView({
     const query = input.value;
     const today = store.state.today;
     const results = searchTodos(store.state.todos || [], query).filter(result =>
-      eventTags(result.todo, today, store.lastDay(result.todo)).some(tag => checked.has(tag)));
+      (checked.has("inTitle") && titleMatches(query, result.todo.title))
+      || eventTags(result.todo, today, store.lastDay(result.todo)).some(tag => checked.has(tag)));
     allButton.classList.toggle("on", checked.size === SEARCH_TAGS.length);
     tagButtons.forEach(button => button.classList.toggle("on", checked.has(button.dataset.tag)));
     const trimmed = query.trim();
