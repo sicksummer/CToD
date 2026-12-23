@@ -931,7 +931,37 @@ Page {
         width: parent ? parent.width : page.width
         height: parent ? parent.height : page.height
         modal: true
-        title: qsTr("Search")
+        // Like the details page and the web: the title in the middle, ✕ at the top right (Esc too).
+        header: Item {
+            implicitHeight: 64
+
+            Label {
+                anchors.centerIn: parent
+                text: qsTr("Search")
+                font.pixelSize: 17
+                font.bold: true
+            }
+            RoundButton {
+                objectName: "searchCloseButton"
+                anchors.right: parent.right
+                anchors.rightMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                width: 48
+                height: 48
+                text: "✕"
+                font.pixelSize: 18
+                Material.background: "white"
+                onClicked: searchDialog.close()
+            }
+        }
+
+        // Esc closes the search (not while a dialog above it, e.g. the delete confirmation, is open).
+        Shortcut {
+            objectName: "searchEscShortcut"
+            sequences: ["Esc", StandardKey.Back]
+            enabled: searchDialog.opened
+            onActivated: searchDialog.close()
+        }
         onOpened: {
             searchField.forceActiveFocus()
             searchField.cursorPosition = searchField.text.length
@@ -1101,15 +1131,6 @@ Page {
                     onExpandToggled: function(expanded) { searchDialog.setCollapsed(searchRow.todoId, !expanded) }
                     onLinkCopyRequested: function(content) { linkCopyDialog.openWith(content) }
                 }
-            }
-        }
-
-        footer: DialogButtonBox {
-            Button {
-                objectName: "searchCloseButton"
-                text: qsTr("Close")
-                flat: true
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             }
         }
     }

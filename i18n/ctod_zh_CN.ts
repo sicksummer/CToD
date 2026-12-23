@@ -1060,22 +1060,22 @@
         <translation>图片</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="934"/>
+        <location filename="../qml/common/TodoListPage.qml" line="940"/>
         <source>Search</source>
         <translation>搜索</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="984"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1014"/>
         <source>Search title and notes</source>
         <translation>搜索标题和备注</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="997"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1027"/>
         <source>All</source>
         <translation>全部</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1015"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1045"/>
         <source>Type to search</source>
         <translation>输入关键字搜索</translation>
     </message>
@@ -1085,58 +1085,53 @@
         <translation>同步</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1023"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1053"/>
         <source>No matching events</source>
         <translation>没有匹配的事件</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1033"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1063"/>
         <source>1 match</source>
         <translation>1 个匹配项</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1033"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1063"/>
         <source>%1 matches</source>
         <translation>%1 个匹配项</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1110"/>
-        <source>Close</source>
-        <translation>关闭</translation>
-    </message>
-    <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1155"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1176"/>
         <source>Version %1</source>
         <translation>版本 %1</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1164"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1185"/>
         <source>Author: %1</source>
         <translation>作者：%1</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1170"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1191"/>
         <source>Test mode is on until the app restarts: tasks can be added on earlier days, and completed tasks there can be edited or reopened.</source>
         <translation>测试模式已开启，重启应用后恢复正常：可以在今天之前的日期添加任务，并可编辑或取消完成那些日期中已完成的任务。</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1181"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1202"/>
         <source>OK</source>
         <translation>确定</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1206"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1227"/>
         <source>Delete task?</source>
         <translation>删除任务？</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1220"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1241"/>
         <source>“%1” will be moved to the trash, where it can be restored.</source>
         <translation>“%1”将移到垃圾箱，可以从垃圾箱恢复。</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1228"/>
-        <location filename="../qml/common/TodoListPage.qml" line="1299"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1249"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1320"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
@@ -1146,32 +1141,32 @@
         <translation>测试模式</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1234"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1255"/>
         <source>Delete</source>
         <translation>删除</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1262"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1283"/>
         <source>AMap key</source>
         <translation>高德地图 Key</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1276"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1297"/>
         <source>Web service key from the AMap console, needed for place search and address lookup. Without it the map can still be dragged and navigation opens an AMap search.</source>
         <translation>高德开放平台控制台中的「Web服务」Key，用于地点搜索和地址查询。没有 Key 时仍可拖动地图选点，导航会打开高德搜索。</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1284"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1305"/>
         <source>Web service key</source>
         <translation>Web服务 Key</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1291"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1312"/>
         <source>Signature secret (optional)</source>
         <translation>数字签名私钥（可选）</translation>
     </message>
     <message>
-        <location filename="../qml/common/TodoListPage.qml" line="1305"/>
+        <location filename="../qml/common/TodoListPage.qml" line="1326"/>
         <source>Save</source>
         <translation>保存</translation>
     </message>
