@@ -57,45 +57,22 @@ export function highlightMatches(root, query) {
   }
 }
 
-// The search's tag filter (an event is listed when it has any of the checked tags), in the order
-// the page shows them; the same list as SEARCH_TAGS in ctod/common/search.py. "inTitle" depends on
-// the query (see titleMatches); the others on the todo only (see eventTags).
-export const SEARCH_TAGS = ["inTitle", "achievable", "unachievable", "today", "previous", "future", "completed",
-  "notCompleted", "location", "repeat", "alarm", "notes", "images"];
+// Where the search looks, in the order the page shows the tags (In title / In notes / In address);
+// all by default. "address" is the todo's location. Same list as SEARCH_FIELDS in
+// ctod/common/search.py.
+export const SEARCH_FIELDS = ["title", "notes", "address"];
 
-// Whether the query is in the title itself (the "inTitle" tag: checked alone, only title matches
-// are listed).
-export function titleMatches(query, title) {
-  const needle = String(query || "").trim().toLowerCase();
-  return Boolean(needle) && String(title || "").toLowerCase().includes(needle);
-}
-
-// The SEARCH_TAGS a todo has (see event_tags in ctod/common/search.py). today: "YYYY-MM-DD";
-// lastDay: the last day it shows on (store.lastDay), so an uncompleted todo carried over to today
-// is also "today".
-export function eventTags(todo, today, lastDay) {
-  const achievable = todo.achievable !== false;
-  const due = String(todo.dueDate || "");
-  const tags = [achievable ? "achievable" : "unachievable"];
-  if (due && due <= today && today <= (lastDay || due)) tags.push("today");
-  if (due && due < today) tags.push("previous");
-  if (due > today) tags.push("future");
-  tags.push(todo.done ? "completed" : "notCompleted");
-  if (todo.location) tags.push("location");
-  if (achievable && todo.repeat) tags.push("repeat");
-  if (achievable && due && todo.dueTime) tags.push("alarm");
-  if (plainNotes(todo.notes).trim()) tags.push("notes");
-  if (Array.isArray(todo.images) && todo.images.length) tags.push("images");
-  return tags;
-}
-export function searchTodos(todos, query) {
+// The todos with the query (case-insensitive) in any of the fields (an array or a Set).
+export function searchTodos(todos, query, fields = SEARCH_FIELDS) {
   const needle = String(query || "").trim().toLowerCase();
   if (!needle) return [];
+  const checked = new Set(fields);
   const results = [];
   for (const todo of todos || []) {
     const title = String(todo.title || "");
     const notes = plainNotes(todo.notes);
-    if (!title.toLowerCase().includes(needle) && !notes.toLowerCase().includes(needle)) continue;
+    const texts = { title, notes, address: String(todo.location || "") };
+    if (!SEARCH_FIELDS.some(field => checked.has(field) && texts[field].toLowerCase().includes(needle))) continue;
     results.push({ todo, title, notesSnippet: makeSnippet(notes, query) });
   }
   return results;

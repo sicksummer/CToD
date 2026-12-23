@@ -2108,7 +2108,14 @@ input, textarea {
   padding: 0 1px;
 }
 
-/* Search tag chips (All + each tag): blue while checked. */
+/* A search result's location, above its details. */
+.search-location {
+  font-size: 13px;
+  color: var(--gray);
+  overflow-wrap: anywhere;
+}
+
+/* Search tag chips (where to look): blue while checked. */
 .search-tags {
   flex: 0 0 auto;
   display: flex;

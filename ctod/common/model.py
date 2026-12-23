@@ -26,7 +26,7 @@ from .notes import (
     drop_markers,
     segments,
 )
-from .search import event_tags, make_snippet, matches, normalize_query, plain_notes, title_matches
+from .search import SEARCH_FIELDS, make_snippet, matches, normalize_query, plain_notes
 from .storage import REPEAT_LIMITS, Todo, TodoRepository
 
 # Keys used by QML for a todo's editable fields (see get()/save()).
@@ -298,28 +298,32 @@ class TodoListModel(QAbstractListModel):
         return {"total": total, "done": done}
 
     @Slot(str, result="QVariantList")
-    def search(self, query):
-        """Todos whose title or notes contain `query` (case-insensitive), in list order."""
+    @Slot(str, "QVariantList", result="QVariantList")
+    def search(self, query, fields=SEARCH_FIELDS):
+        """Todos with `query` (case-insensitive) in any of `fields` (see search.SEARCH_FIELDS:
+        title, notes, address), in list order. Matches are highlighted in those fields only."""
         if not normalize_query(query):
             return []
         results = []
         query_text = normalize_query(query)
+        in_title, in_notes, in_address = (query_text if field in fields else ""
+                                          for field in SEARCH_FIELDS)
         for item in self._items:
-            if not matches(query, item.title, item.notes):
+            if not matches(query, item.title, item.notes, item.location, fields):
                 continue
             results.append({
                 "todoId": item.id,
                 "title": item.title,
-                "titleHtml": _highlight_escaped(item.title, query_text),
+                "titleHtml": _highlight_escaped(item.title, in_title),
                 "notesSnippet": make_snippet(item.notes, query),
                 "notesText": plain_notes(item.notes),
                 "hasNotes": bool(item.notes),
                 "notesRich": notes_rich_text(item.notes, self._inline_images(item),
-                                             item.notes_format, highlight=query_text),
+                                             item.notes_format, highlight=in_notes),
                 "dueDate": item.due_date or "",
                 "dueTime": item.due_time or "",
                 "location": item.location or "",
-                "locationHtml": _highlight_escaped(item.location or "", query_text),
+                "locationHtml": _highlight_escaped(item.location or "", in_address),
                 "repeat": bool(item.repeat),
                 "repeatUnit": item.repeat_unit,
                 "repeatEvery": int(item.repeat_every),
@@ -340,9 +344,6 @@ class TodoListModel(QAbstractListModel):
                 "carried": bool(item.carried),
                 "reopenedAt": "" if item.done else (item.reopened_at or ""),
                 "conflict": item.uuid in self._conflict_uuids,
-                # The search dialog's tag filter (see search.SEARCH_TAGS).
-                "tags": ((["inTitle"] if title_matches(query, item.title) else [])
-                         + event_tags(item, self._today.isoformat(), shown_until(item, self._today))),
             })
         return results
 

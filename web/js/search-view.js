@@ -2,20 +2,20 @@ import { store } from "./store.js";
 import { t } from "./i18n.js";
 import { h, clear } from "./util.js";
 import { pushEsc, popEsc } from "./dialog.js";
-import { searchTodos, eventTags, titleMatches, SEARCH_TAGS } from "./search.js";
+import { searchTodos, SEARCH_FIELDS } from "./search.js";
 
-// Search titles and notes. Matches are rows like the date view's (buildRow, see
+// Search titles, notes and addresses. Matches are rows like the date view's (buildRow, see
 // MainView._buildRow) with the matched text highlighted: clicking a title shows or hides its
 // details (all shown at first; collapsed lists the todo ids hidden when coming back from the
 // details); swiping left offers Edit (not for a locked todo), Copy to, View and Delete. The tag
-// chips filter the matches: one is listed when it has any of the checked tags (tags: the checked
-// ones when coming back from the details, else all).
+// chips choose where to look: an event is listed when the text is in any of the checked ones (tags:
+// the checked ones when coming back from the details, else all).
 export function openSearchView({
   onOpenDetail, buildRow, initialQuery = "", collapsed = [], tags = null,
 } = {}) {
   let closed = false;
   const hidden = new Set(collapsed);
-  const checked = new Set(Array.isArray(tags) ? tags : SEARCH_TAGS);
+  const checked = new Set(Array.isArray(tags) ? tags : SEARCH_FIELDS);
   const closeButton = h("button", { type: "button", class: "round-button", text: "✕", "aria-label": "Close" });
   const header = h("div", { class: "overlay-header" },
     h("div", { class: "overlay-spacer" }),
@@ -23,33 +23,23 @@ export function openSearchView({
     closeButton);
   const input = h("input", {
     type: "search", class: "text-input search-input",
-    placeholder: t("Search title and notes"),
+    placeholder: t("Search title, notes and address"),
     autocomplete: "off", spellcheck: false,
   });
   input.value = String(initialQuery || "");
-  const tagLabels = {
-    inTitle: "In title",
-    achievable: "Achievable", unachievable: "Unachievable", today: "Today", previous: "Previous",
-    future: "Future", completed: "Completed", notCompleted: "Not completed", location: "Location",
-    repeat: "Repeat", alarm: "Alarm", notes: "Notes", images: "Images",
-  };
-  const tagButton = (key, label, onClick) => {
-    const button = h("button", { type: "button", class: "search-tag", text: t(label), dataset: { tag: key } });
-    button.addEventListener("click", onClick);
+  const tagLabels = { title: "In title", notes: "In notes", address: "In address" };
+  const tagButtons = SEARCH_FIELDS.map(tag => {
+    const button = h("button", {
+      type: "button", class: "search-tag", text: t(tagLabels[tag]), dataset: { tag },
+    });
+    button.addEventListener("click", () => {
+      if (checked.has(tag)) checked.delete(tag);
+      else checked.add(tag);
+      render();
+    });
     return button;
-  };
-  // "All": checks every tag, or unchecks them all when they already are.
-  const allButton = tagButton("all", "All", () => {
-    if (checked.size === SEARCH_TAGS.length) checked.clear();
-    else SEARCH_TAGS.forEach(tag => checked.add(tag));
-    render();
   });
-  const tagButtons = SEARCH_TAGS.map(tag => tagButton(tag, tagLabels[tag], () => {
-    if (checked.has(tag)) checked.delete(tag);
-    else checked.add(tag);
-    render();
-  }));
-  const tagsRow = h("div", { class: "search-tags" }, allButton, tagButtons);
+  const tagsRow = h("div", { class: "search-tags" }, tagButtons);
   const hint = h("div", { class: "search-hint", text: t("Type to search") });
   const empty = h("div", { class: "search-empty", text: t("No matching events") });
   // How many events match.
@@ -96,11 +86,7 @@ export function openSearchView({
   function render() {
     if (closed || !store.state) return;
     const query = input.value;
-    const today = store.state.today;
-    const results = searchTodos(store.state.todos || [], query).filter(result =>
-      (checked.has("inTitle") && titleMatches(query, result.todo.title))
-      || eventTags(result.todo, today, store.lastDay(result.todo)).some(tag => checked.has(tag)));
-    allButton.classList.toggle("on", checked.size === SEARCH_TAGS.length);
+    const results = searchTodos(store.state.todos || [], query, checked);
     tagButtons.forEach(button => button.classList.toggle("on", checked.has(button.dataset.tag)));
     const trimmed = query.trim();
     hint.style.display = trimmed === "" ? "" : "none";
@@ -114,6 +100,7 @@ export function openSearchView({
       list.appendChild(buildRow(todo, list, {
         search: true,
         query,
+        fields: checked,
         expanded: !hidden.has(todo.id),
         onToggle: expanded => {
           if (expanded) hidden.delete(todo.id);

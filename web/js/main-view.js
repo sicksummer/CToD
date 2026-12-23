@@ -438,10 +438,10 @@ export class MainView {
     return button;
   }
 
-  // options: a search result (see search-view.js), { search: true, query, expanded,
-  // onToggle(expanded), onEdit(), onView() }: the title and notes with the matches highlighted, the
-  // details shown or hidden by the search (all shown at first), the date first and the uuid last in
-  // them, and the actions Edit (not when locked), Copy to, View and Delete.
+  // options: a search result (see search-view.js), { search: true, query, fields, expanded,
+  // onToggle(expanded), onEdit(), onView() }: the title, notes and location with the matches
+  // highlighted (fields: the Set of the searched ones), the details shown or hidden by the search
+  // (all shown at first), the date first and the uuid last in them, and the actions Edit (not when locked), Copy to, View and Delete.
   _buildRow(todo, viewKind, list, options = null) {
     const search = Boolean(options && options.search);
     const locked = store.locked(todo);
@@ -475,7 +475,7 @@ export class MainView {
     const titleEl = h("span", {
       class: "row-title" + (todo.done || todo.carried ? " muted" : "") + (search ? " wrap" : ""),
     });
-    if (search) appendHighlighted(titleEl, todo.title, options.query);
+    if (search) appendHighlighted(titleEl, todo.title, options.fields.has("title") ? options.query : "");
     else titleEl.textContent = todo.title;
     titleLine.appendChild(titleEl);
     // Status icons (location, repeat, alarm) on the right of the title, whether expanded or not.
@@ -520,7 +520,7 @@ export class MainView {
         onImageClick: url => showImageViewer(url),
         onLinkClick: href => openNoteLink(href),
       }));
-      if (search) highlightMatches(notesEl, options.query);
+      if (search && options.fields.has("notes")) highlightMatches(notesEl, options.query);
       // Right-clicking notes shows no menu (the browser's default one included).
       notesEl.addEventListener("contextmenu", event => {
         event.preventDefault();
@@ -549,6 +549,11 @@ export class MainView {
     }
 
     if (expanded) {
+      if (search && todo.location) {
+        const locationEl = h("div", { class: "search-location", text: t("Location") + ": " });
+        appendHighlighted(locationEl, todo.location, options.fields.has("address") ? options.query : "");
+        main.appendChild(locationEl);
+      }
       const details = h("div", { class: "row-details" });
       details.appendChild(h("div", {
         class: "history-label",

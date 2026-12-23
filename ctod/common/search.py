@@ -1,4 +1,4 @@
-"""Matching todos by title and notes for the search dialog."""
+"""Matching todos by title, notes and address for the search dialog."""
 
 from .notes import OBJECT
 
@@ -11,51 +11,18 @@ def plain_notes(notes: str) -> str:
     return str(notes or "").replace(OBJECT, "")
 
 
-def matches(query: str, title: str, notes: str) -> bool:
+# Where the search looks, in the order the dialog shows the tags (In title / In notes / In address);
+# all by default. "address" is the todo's location. Same list in web/js/search.js.
+SEARCH_FIELDS = ("title", "notes", "address")
+
+
+def matches(query: str, title: str, notes: str, address: str = "", fields=SEARCH_FIELDS) -> bool:
+    """Whether the query is in any of the given fields (none given: no match)."""
     needle = normalize_query(query).lower()
     if not needle:
         return False
-    return needle in str(title or "").lower() or needle in plain_notes(notes).lower()
-
-
-# The search's tag filter (an event is listed when it has any of the checked tags), in the order
-# the dialog shows them. The web frontend has the same list (web/js/search.js). "inTitle" depends on
-# the query (see title_matches); the others on the todo only (see event_tags).
-SEARCH_TAGS = ("inTitle", "achievable", "unachievable", "today", "previous", "future", "completed",
-               "notCompleted", "location", "repeat", "alarm", "notes", "images")
-
-
-def title_matches(query: str, title: str) -> bool:
-    """Whether the query is in the title itself (the "inTitle" tag: checked alone, only title
-    matches are listed)."""
-    needle = normalize_query(query).lower()
-    return bool(needle) and needle in str(title or "").lower()
-
-
-def event_tags(todo, today: str, last_day: str) -> list:
-    """The SEARCH_TAGS a todo has. today: "YYYY-MM-DD"; last_day: the last day it shows on (see
-    model.shown_until), so an uncompleted todo carried over to today is also "today". Repeat and
-    alarm count only for a todo that can be completed (one that cannot has neither)."""
-    tags = ["achievable" if todo.achievable else "unachievable"]
-    due = todo.due_date or ""
-    if due and due <= today <= (last_day or due):
-        tags.append("today")
-    if due and due < today:
-        tags.append("previous")
-    if due > today:
-        tags.append("future")
-    tags.append("completed" if todo.done else "notCompleted")
-    if todo.location:
-        tags.append("location")
-    if todo.achievable and todo.repeat:
-        tags.append("repeat")
-    if todo.achievable and due and todo.due_time:
-        tags.append("alarm")
-    if plain_notes(todo.notes).strip():
-        tags.append("notes")
-    if todo.images:
-        tags.append("images")
-    return tags
+    texts = {"title": str(title or ""), "notes": plain_notes(notes), "address": str(address or "")}
+    return any(needle in texts[field].lower() for field in SEARCH_FIELDS if field in fields)
 
 
 def make_snippet(text: str, query: str, length: int = 80, context: int = 30) -> str:

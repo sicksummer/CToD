@@ -71,10 +71,11 @@ SwipeDelegate {
                                                && !testMode)
 
     // A search result (see TodoListPage's search dialog): the title with the matches highlighted
-    // (RichText, wrapped), the date first and the uuid last in the details, and the swipe actions
-    // Edit (not when locked), Copy to, View and Delete.
+    // (RichText, wrapped), the location above the details, the date first and the uuid last in
+    // them, and the swipe actions Edit (not when locked), Copy to, View and Delete.
     property bool searchMode: false
     property string titleHtml: ""
+    property string locationHtml: ""
     property string uuid: ""
     readonly property real actionWidth: searchMode ? 64 : 72
 
@@ -684,6 +685,18 @@ SwipeDelegate {
                     id: plainClipboard
                     visible: false
                     textFormat: TextEdit.PlainText
+                }
+
+                // A search result shows its location (the matches highlighted), which is searched too.
+                Label {
+                    objectName: "searchLocationLabel"
+                    visible: delegate.searchMode && delegate.expanded && delegate.location !== ""
+                    text: visible ? qsTr("Location") + ": " + delegate.locationHtml : ""
+                    textFormat: Text.RichText
+                    color: "#8E8E93"
+                    font.pixelSize: 13
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
                 }
 
                 // Expanded, at the bottom: when the todo was created, completed (or reopened), how

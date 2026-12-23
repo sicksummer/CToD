@@ -850,7 +850,7 @@ Page {
         syncService: page.syncService
     }
 
-    // A tag of the search's filter: a rounded chip, blue while checked (on).
+    // A tag of the search (where to look): a rounded chip, blue while checked (on).
     component SearchTag: AbstractButton {
         id: searchTag
         property bool on: false
@@ -870,44 +870,23 @@ Page {
         }
     }
 
-    // Search titles and notes; matching events are listed below the input.
+    // Search titles, notes and addresses; matching events are listed below the input and the tags.
     Dialog {
         id: searchDialog
         objectName: "searchDialog"
         property string query: ""
+        // Where to look (see ctod/common/search.py SEARCH_FIELDS): an event is listed when the text
+        // is in any of the checked ones; all are checked when the dialog opens.
+        readonly property var allTags: ["title", "notes", "address"]
+        property var checkedTags: allTags.slice()
         readonly property var searchResults: {
             page.todoModel.revision
-            return page.todoModel.search(searchDialog.query)
-        }
-        // Tag filter (see ctod/common/search.py SEARCH_TAGS): a match is listed when it has any of
-        // the checked tags; all are checked when the dialog opens (everything is listed). "In
-        // title": the query is in the title, so checking only it lists only title matches.
-        readonly property var allTags: ["inTitle", "achievable", "unachievable", "today", "previous", "future",
-            "completed", "notCompleted", "location", "repeat", "alarm", "notes", "images"]
-        property var checkedTags: allTags.slice()
-        readonly property bool allChecked: checkedTags.length === allTags.length
-        readonly property var shownResults: {
-            const checked = checkedTags
-            return searchResults.filter(item => item.tags.some(tag => checked.indexOf(tag) >= 0))
+            return page.todoModel.search(searchDialog.query, searchDialog.checkedTags)
         }
 
         function tagLabel(tag) {
-            switch (tag) {
-            case "inTitle": return qsTr("In title")
-            case "achievable": return qsTr("Achievable")
-            case "unachievable": return qsTr("Unachievable")
-            case "today": return qsTr("Today")
-            case "previous": return qsTr("Previous")
-            case "future": return qsTr("Future")
-            case "completed": return qsTr("Completed")
-            case "notCompleted": return qsTr("Not completed")
-            case "location": return qsTr("Location")
-            case "repeat": return qsTr("Repeat")
-            case "alarm": return qsTr("Alarm")
-            case "notes": return qsTr("Notes")
-            case "images": return qsTr("Images")
-            }
-            return tag
+            return tag === "title" ? qsTr("In title")
+                 : tag === "notes" ? qsTr("In notes") : qsTr("In address")
         }
 
         function toggleTag(tag) {
@@ -920,10 +899,6 @@ Page {
             checkedTags = next
         }
 
-        // "All": checks every tag, or unchecks them all when they already are.
-        function toggleAllTags() {
-            checkedTags = allChecked ? [] : allTags.slice()
-        }
         // As large as the main window (it follows the window's size).
         parent: Overlay.overlay
         x: 0
@@ -1011,23 +986,16 @@ Page {
             TextField {
                 id: searchField
                 objectName: "searchField"
-                placeholderText: qsTr("Search title and notes")
+                placeholderText: qsTr("Search title, notes and address")
                 selectByMouse: true
                 Layout.fillWidth: true
                 onTextChanged: searchDialog.query = text
             }
-            // Tag chips: All, then each tag; checked ones are blue.
             Flow {
                 objectName: "searchTags"
                 spacing: 6
                 Layout.fillWidth: true
 
-                SearchTag {
-                    objectName: "searchTag_all"
-                    text: qsTr("All")
-                    on: searchDialog.allChecked
-                    onClicked: searchDialog.toggleAllTags()
-                }
                 Repeater {
                     model: searchDialog.allTags
                     delegate: SearchTag {
@@ -1049,7 +1017,7 @@ Page {
             }
             Label {
                 objectName: "searchEmpty"
-                visible: searchDialog.query.trim() !== "" && searchDialog.shownResults.length === 0
+                visible: searchDialog.query.trim() !== "" && searchDialog.searchResults.length === 0
                 text: qsTr("No matching events")
                 color: "#8E8E93"
                 font.pixelSize: 13
@@ -1058,7 +1026,7 @@ Page {
             // How many events match.
             Label {
                 objectName: "searchCount"
-                readonly property int count: searchDialog.shownResults.length
+                readonly property int count: searchDialog.searchResults.length
                 visible: count > 0
                 text: count === 1 ? qsTr("1 match") : qsTr("%1 matches").arg(count)
                 color: "#8E8E93"
@@ -1068,8 +1036,8 @@ Page {
             ListView {
                 id: searchResultsList
                 objectName: "searchResultsList"
-                visible: searchDialog.shownResults.length > 0
-                model: searchDialog.shownResults
+                visible: searchDialog.searchResults.length > 0
+                model: searchDialog.searchResults
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 spacing: 2
@@ -1088,6 +1056,7 @@ Page {
                     todoId: modelData.todoId
                     title: modelData.title
                     titleHtml: modelData.titleHtml
+                    locationHtml: modelData.locationHtml
                     notes: modelData.notes
                     done: modelData.done
                     dueDate: modelData.dueDate
@@ -1131,6 +1100,11 @@ Page {
                     onExpandToggled: function(expanded) { searchDialog.setCollapsed(searchRow.todoId, !expanded) }
                     onLinkCopyRequested: function(content) { linkCopyDialog.openWith(content) }
                 }
+            }
+            // Without results: takes the rest of the height, so the input and the tags stay at the top.
+            Item {
+                visible: !searchResultsList.visible
+                Layout.fillHeight: true
             }
         }
     }
