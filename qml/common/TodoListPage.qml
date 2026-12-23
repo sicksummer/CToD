@@ -620,6 +620,15 @@ Page {
             Item {
                 Layout.fillWidth: true
             }
+            // The selected day, immediately left of the day switching buttons.
+            Label {
+                objectName: "selectedDateLabel"
+                text: Qt.formatDate(dayCalendar.selectedDate, "yyyy/MM/dd")
+                color: "#3A3A3C"
+                font.pixelSize: 14
+                font.bold: true
+                Layout.alignment: Qt.AlignVCenter
+            }
             // Which day's todos are shown: the day before, today, the day after (the calendar
             // follows; also while it is hidden).
             Repeater {

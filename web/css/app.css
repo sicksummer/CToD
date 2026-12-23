@@ -547,6 +547,16 @@ input, textarea {
   overflow: hidden;
 }
 
+.selected-date {
+  flex: 0 0 auto;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .day-status {
   display: flex;
   align-items: center;
@@ -585,6 +595,11 @@ input, textarea {
   justify-content: center;
   flex: 0 0 36px;
   border-radius: 50%;
+}
+
+.icon-button:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 .icon-button .icon-active-bg {

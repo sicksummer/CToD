@@ -22,6 +22,12 @@ function repeatText(todo) {
   return t("Repeat") + ": " + repeatEveryText(todo.repeatUnit, todo.repeatEvery);
 }
 
+function selectedDateText(iso) {
+  const [year, month, day] = String(iso || "").split("-");
+  if (!year || !month || !day) return "";
+  return `${year}/${month.padStart(2, "0")}/${day.padStart(2, "0")}`;
+}
+
 function dueLabel(todo) {
   if (!todo.dueDate) return "";
   const day = parseIsoDate(todo.dueDate);
@@ -147,6 +153,15 @@ export class MainView {
     store.emit({ kind: "date" });
     // The picked day: today's event when it is today or earlier, else on that later day.
     this.callbacks.onOpenDetail(-1, { defaultDate: date });
+  }
+
+  _shiftDay(delta) {
+    const state = store.state;
+    if (!state) return;
+    const target = delta === 0 ? state.today : addDaysIso(state.selectedDate, delta);
+    if (!target || target === state.selectedDate) return;
+    state.selectedDate = target;
+    store.emit({ kind: "date" });
   }
 
   // The main page has no sub-views to go back from (the back gesture leaves it to the browser).
@@ -797,8 +812,25 @@ export class MainView {
         .catch(err => showToast(err.detail || err.code));
     });
 
+    const dayButton = (className, icon, label, delta, disabled = false) => {
+      const button = h("button", {
+        type: "button",
+        class: "icon-button day-nav " + className,
+        title: label, "aria-label": label, disabled,
+      }, iconEl(icon, icon === "today" ? 20 : 24, "#007AFF"));
+      button.addEventListener("click", () => this._shiftDay(delta));
+      return button;
+    };
+    const isToday = state.selectedDate === state.today;
+
     clear(this.dayHeader);
     this.dayHeader.appendChild(h("div", { class: "day-title-wrap" }));
+    this.dayHeader.appendChild(h("div", {
+      class: "selected-date", text: selectedDateText(state.selectedDate),
+    }));
+    this.dayHeader.appendChild(dayButton("previous-day", "chevronLeft", t("Previous day"), -1));
+    this.dayHeader.appendChild(dayButton("today-day", "today", t("Today"), 0, isToday));
+    this.dayHeader.appendChild(dayButton("next-day", "chevronRight", t("Next day"), 1));
     this.dayHeader.appendChild(completedToggle);
     this.dayHeader.appendChild(calendarToggle);
   }
