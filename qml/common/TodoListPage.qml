@@ -263,8 +263,16 @@ Page {
         return true
     }
 
-    // Asks to delete the row under the mouse (same confirmation as its swipe action "Delete").
+    // Asks to delete the row under the mouse (same confirmation as its swipe action "Delete"):
+    // a search result while the search is open, otherwise a row of the date view.
     function deleteHovered() {
+        if (searchDialog.opened) {
+            const result = searchDialog.hoveredRow as TodoDelegate
+            if (!result || !result.pointerOver)
+                return false
+            deleteDialog.ask(result)
+            return true
+        }
         const row = hoveredRow as TodoDelegate
         if (!row || !row.pointerOver || !row.ListView.view || !row.ListView.view.visible)
             return false
@@ -929,6 +937,17 @@ Page {
 
         // Results whose details were hidden (todo id -> true); kept when returning from details.
         property var collapsed: ({})
+        // The result under the mouse (null when none), for Ctrl+D (see page.deleteHovered).
+        property var hoveredRow: null
+
+        // Ctrl+D deletes the hovered result after confirmation. The date view's Ctrl+D (Main.qml)
+        // does not reach a modal popup, so the search has its own.
+        Shortcut {
+            objectName: "searchDeleteShortcut"
+            sequence: "Ctrl+D"
+            enabled: searchDialog.opened
+            onActivated: page.deleteHovered()
+        }
 
         function setCollapsed(todoId, hidden) {
             const next = Object.assign({}, collapsed)
@@ -1068,6 +1087,12 @@ Page {
                     onViewRequested: page.openSearchResult(searchRow.todoId, true)
                     onCopyRequested: copyDialog.openFor(searchRow.todoId)
                     onDeleteRequested: deleteDialog.ask(searchRow)
+                    onPointerOverChanged: {
+                        if (pointerOver)
+                            searchDialog.hoveredRow = searchRow
+                        else if (searchDialog.hoveredRow === searchRow)
+                            searchDialog.hoveredRow = null
+                    }
                     onConflictRequested: page.conflictRequested(searchRow.todoId)
                     onImageRequested: function(url) { page.imageRequested(url) }
                     onDoneToggled: function(done) { page.todoModel.setDone(searchRow.todoId, done) }
