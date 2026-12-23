@@ -26,7 +26,7 @@ from .notes import (
     drop_markers,
     segments,
 )
-from .search import make_snippet, matches, normalize_query
+from .search import make_snippet, matches, normalize_query, plain_notes
 from .storage import REPEAT_LIMITS, Todo, TodoRepository
 
 # Keys used by QML for a todo's editable fields (see get()/save()).
@@ -46,34 +46,63 @@ IMAGE_LINK = "ctod-image:"
 InlineImage = Tuple[str, int, int]
 
 
-def _linkify(text: str, link_style: str = "") -> str:
+def _highlight_escaped(text: str, query: str = "") -> str:
+    """HTML-escaped text with every case-insensitive occurrence of query highlighted."""
+    raw = str(text or "")
+    needle = str(query or "").strip()
+    if not needle or not raw:
+        return html.escape(raw)
+    lower = raw.lower()
+    target = needle.lower()
+    parts = []
+    pos = 0
+    while True:
+        index = lower.find(target, pos)
+        if index < 0:
+            break
+        parts.append(html.escape(raw[pos:index]))
+        parts.append(f'<span style="{_HIGHLIGHT_STYLE}">'
+                     f'{html.escape(raw[index:index + len(needle)])}</span>')
+        pos = index + len(needle)
+    parts.append(html.escape(raw[pos:]))
+    return "".join(parts)
+
+
+_HIGHLIGHT_STYLE = "background-color:#FFE066;color:#1C1C1E;"
+
+
+def _linkify(text: str, link_style: str = "", highlight: str = "") -> str:
     """HTML-escaped text with browser-openable addresses turned into links."""
     parts = []
     pos = 0
     style = f' style="{link_style}"' if link_style else ""
     for start, end, url in browser_link_spans(text):
         href = goto_url(url)
-        parts.append(html.escape(text[pos:start]))
-        parts.append(f'<a href="{html.escape(href, quote=True)}"{style}>{html.escape(url)}</a>')
+        parts.append(_highlight_escaped(text[pos:start], highlight))
+        parts.append(f'<a href="{html.escape(href, quote=True)}"{style}>'
+                     f'{_highlight_escaped(url, highlight)}</a>')
         pos = end
-    parts.append(html.escape(text[pos:]))
+    parts.append(_highlight_escaped(text[pos:], highlight))
     return "".join(parts)
 
 
-def _with_images(text: str, images: Sequence[InlineImage], link_style: str, image_tag) -> str:
+def _with_images(text: str, images: Sequence[InlineImage], link_style: str, image_tag,
+                 highlight: str = "") -> str:
     parts = align_notes(text, len(images)).split(OBJECT)
     out = []
     for i, part in enumerate(parts):
-        out.append(_linkify(part, link_style))
+        out.append(_linkify(part, link_style, highlight))
         if i < len(images):
             out.append(image_tag(i, *images[i]))
     return "".join(out)
 
 
-def notes_rich_text(text: str, images: Sequence[InlineImage] = (), fmt: str = "") -> str:
+def notes_rich_text(text: str, images: Sequence[InlineImage] = (), fmt: str = "",
+                    highlight: str = "") -> str:
     """Notes as RichText that keeps tabs, indentation and line breaks exactly as typed, with the
     images inline where they are in the text (each linked to IMAGE_LINK + index), and the links
-    of fmt (see notes.parse_format); links are not coloured or underlined."""
+    of fmt (see notes.parse_format); links are not coloured or underlined. highlight wraps
+    matching text in search highlights (visual only, not stored in the notes)."""
     def tag(i, url, width, height):
         return (f'<a href="{IMAGE_LINK}{i}"><img src="{html.escape(url, quote=True)}" '
                 f'width="{width}" height="{height}"></a>')
@@ -81,7 +110,7 @@ def notes_rich_text(text: str, images: Sequence[InlineImage] = (), fmt: str = ""
     # Browser-openable addresses and link icons are blue without underline.
     link_style = "color:#007AFF;text-decoration:none;"
     if not fmt:
-        body = _with_images(text, images, link_style, tag)
+        body = _with_images(text, images, link_style, tag, highlight)
         return f'<div style="white-space:pre-wrap;">{body}</div>'
     text = align_notes(text, len(images))
     out = []
@@ -91,9 +120,9 @@ def notes_rich_text(text: str, images: Sequence[InlineImage] = (), fmt: str = ""
         for i, part in enumerate(parts):
             if part and href:
                 out.append(f'<a href="{html.escape(href, quote=True)}" '
-                           f'style="{link_style}">{html.escape(part)}</a>')
+                           f'style="{link_style}">{_highlight_escaped(part, highlight)}</a>')
             elif part:
-                out.append(_linkify(part, link_style))
+                out.append(_linkify(part, link_style, highlight))
             if i < len(parts) - 1:
                 if image < len(images):
                     out.append(tag(image, *images[image]))
@@ -274,19 +303,37 @@ class TodoListModel(QAbstractListModel):
         if not normalize_query(query):
             return []
         results = []
+        query_text = normalize_query(query)
         for item in self._items:
             if not matches(query, item.title, item.notes):
                 continue
             results.append({
                 "todoId": item.id,
                 "title": item.title,
+                "titleHtml": _highlight_escaped(item.title, query_text),
                 "notesSnippet": make_snippet(item.notes, query),
+                "notesText": plain_notes(item.notes),
+                "hasNotes": bool(item.notes),
+                "notesRich": notes_rich_text(item.notes, self._inline_images(item),
+                                             item.notes_format, highlight=query_text),
                 "dueDate": item.due_date or "",
+                "dueTime": item.due_time or "",
+                "location": item.location or "",
+                "locationHtml": _highlight_escaped(item.location or "", query_text),
+                "repeat": bool(item.repeat),
+                "repeatUnit": item.repeat_unit,
+                "repeatEvery": int(item.repeat_every),
+                "repeatAt": item.repeat_at or "",
+                "achievable": bool(item.achievable),
+                "plain": bool(item.plain),
+                "locked": bool(self._locked(item)),
                 "done": bool(item.done),
                 "createdAt": item.created_at[:16].replace("T", " "),
                 "modifiedAt": item.modified_at or "",
+                "hasModified": bool(item.modified_at),
                 "doneAt": (item.done_at or item.done_date or "") if item.done else "",
                 "delayTimes": delayed_days(item, self._today),
+                "uuid": item.uuid,
             })
         return results
 

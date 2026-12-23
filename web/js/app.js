@@ -130,6 +130,9 @@ async function enterApp() {
       openDetailView({
         todoId,
         defaultDate: options.defaultDate || "",
+        onClose: options.returnToSearchQuery !== undefined
+          ? () => { if (store.state && mainView) mainView.openSearch(options.returnToSearchQuery); }
+          : null,
       });
     },
     onOpenTrash: () => {

@@ -148,6 +148,13 @@ export class MainView {
     this.callbacks.onOpenDetail(-1, { defaultDate: state.selectedDate });
   }
 
+  openSearch(initialQuery = "") {
+    return openSearchView({
+      initialQuery,
+      onOpenDetail: (todoId, options = {}) => this.callbacks.onOpenDetail(todoId, options),
+    });
+  }
+
   _handleDayHold(date) {
     store.state.selectedDate = date;
     store.emit({ kind: "date" });
@@ -175,9 +182,7 @@ export class MainView {
       items: [
         { text: t("Trash"), onClick: () => this.callbacks.onOpenTrash() },
         { text: t("AMap key…"), onClick: () => this.openAmapDialog() },
-        { text: t("Search…"), onClick: () => openSearchView({
-          onOpenDetail: todoId => this.callbacks.onOpenDetail(todoId, {}),
-        }) },
+        { text: t("Search…"), onClick: () => this.openSearch() },
         { text: t("About"), onClick: () => this.openAboutDialog() },
         { separator: true },
         { text: t("Log out"), danger: true, onClick: () => this.callbacks.onLogout() },

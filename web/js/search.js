@@ -17,6 +17,30 @@ export function makeSnippet(text, query, context = 30) {
   return (start > 0 ? "…" : "") + plain.slice(start, end) + (end < plain.length ? "…" : "");
 }
 
+// Appends text with every case-insensitive occurrence of query wrapped in <mark>.
+export function appendHighlighted(parent, text, query) {
+  const source = String(text || "");
+  const needle = String(query || "").trim();
+  if (!needle) {
+    parent.appendChild(document.createTextNode(source));
+    return;
+  }
+  const lower = source.toLowerCase();
+  const target = needle.toLowerCase();
+  let pos = 0;
+  while (true) {
+    const index = lower.indexOf(target, pos);
+    if (index < 0) break;
+    if (index > pos) parent.appendChild(document.createTextNode(source.slice(pos, index)));
+    const mark = document.createElement("mark");
+    mark.className = "search-match";
+    mark.textContent = source.slice(index, index + needle.length);
+    parent.appendChild(mark);
+    pos = index + needle.length;
+  }
+  if (pos < source.length) parent.appendChild(document.createTextNode(source.slice(pos)));
+}
+
 export function searchTodos(todos, query) {
   const needle = String(query || "").trim().toLowerCase();
   if (!needle) return [];

@@ -102,7 +102,7 @@ function makeValueRow(labelSource, onClick) {
   return row;
 }
 
-export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
+export async function openDetailView({ todoId = -1, defaultDate = "", onClose = null } = {}) {
   let todo = null;
   if (todoId >= 0) {
     try {
@@ -955,6 +955,7 @@ export async function openDetailView({ todoId = -1, defaultDate = "" } = {}) {
     window.removeEventListener("pagehide", onPageHide);
     if (dateCalendar) { dateCalendar.destroy(); dateCalendar = null; }
     overlay.remove();
+    if (onClose) onClose();
   }
 
   function cancel() {
